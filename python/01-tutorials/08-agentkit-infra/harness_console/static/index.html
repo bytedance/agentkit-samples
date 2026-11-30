@@ -66,7 +66,7 @@
               <button class="starter-card selected" data-start="config" aria-pressed="true"><span class="card-title"><span class="card-icon">⌘</span>从本地配置开始<span class="card-check">✓</span></span><span class="card-copy">复用 config.yaml 中的模型、系统提示词与工具配置，逐步创建 Harness 和执行环境。</span><span class="tag-row"><span>按配置预填</span><span>创建前可编辑</span></span></button>
               <button class="starter-card" data-start="existing" aria-pressed="false"><span class="card-title"><span class="card-icon">◈</span>连接已有资源<span class="card-check">✓</span></span><span class="card-copy">选择已有的 Harness、Environment 和 RuntimeTemplate，连接环境密钥，开始一次会话。</span></button>
               <h3 class="quick-links-title">管理你的资源</h3>
-              <div class="quick-links"><button data-go="harnesses"><strong>⌘ Harness</strong><span>模型、系统提示词与工具配置</span></button><button data-go="sessions"><strong>▣ Sessions</strong><span>查看会话状态与历史记录</span></button><button data-go="environments"><strong>⬡ Environments</strong><span>管理 Sandbox 与环境资源</span></button><button data-go="templates"><strong>▤ RuntimeTemplates</strong><span>配置模型运行所需的计算资源</span></button></div>
+              <div class="quick-links"><button data-go="harnesses"><strong>⌘ Harness</strong><span>模型、系统提示词与工具配置</span></button><button data-go="sessions"><strong>▣ Sessions</strong><span>查看会话状态与历史记录</span></button><button data-go="environments"><strong>⬡ Environments</strong><span>管理 Sandbox 与环境资源</span></button><button data-go="templates"><strong>▤ Runtime</strong><span>配置模型运行所需的计算资源</span></button></div>
             </div>
             <div class="quick-stage" data-stage="1" hidden>
               <h2>配置 Harness</h2><p class="stage-description">选择一个 Active Harness，或按本地配置创建。已归档的 Harness 不能用于新 Session。</p>
@@ -74,13 +74,13 @@
               <div id="quick-harness-summary" class="selection-summary"></div>
             </div>
             <div class="quick-stage" data-stage="2" hidden>
-              <h2>配置 Environment</h2><p class="stage-description">选择执行环境、Ready 的 SERVERLESS_PG SessionStore 和绑定该存储的运行模板，再选择匹配的 API Key。</p>
+              <h2>配置 Environment</h2><p class="stage-description">选择执行环境和 Ready 的 Runtime，再选择匹配的 API Key。创建 Runtime 时需要 SERVERLESS_PG SessionStore。</p>
               <div class="setup-card"><label>Endpoint<select id="quick-endpoints"></select></label><button data-quick-create="endpoints">＋ 创建</button></div>
               <div class="setup-card"><label>Environment<select id="quick-environments"></select></label><button data-quick-create="environments">＋ 创建</button></div>
               <div class="setup-card"><label>SessionStore<select id="quick-stores"></select></label><button data-quick-create="stores">＋ 创建</button></div>
-              <div class="setup-card"><label>RuntimeTemplate<select id="quick-templates"></select></label><button data-quick-create="templates">＋ 创建</button></div>
+              <div class="setup-card"><label>Runtime<select id="quick-templates"></select></label><button data-quick-create="templates">＋ 创建</button></div>
               <div class="setup-card"><label>Environment API Key<select id="quick-keys"></select></label><button data-quick-create="keys">＋ 创建</button><button id="quick-import">导入密钥</button></div>
-              <p class="muted">密钥列表仅显示本机持有明文且绑定所选 Endpoint 与 Environment 的 Key。新资源准备好后可点击“刷新资源”。先创建 SessionStore，再创建 RuntimeTemplate。已有未绑定存储的旧模板仍可在 Session 管理页使用。</p>
+              <p class="muted">密钥列表仅显示本机持有明文且绑定所选 Endpoint 与 Environment 的 Key。新资源准备好后可点击“刷新资源”。先创建 SessionStore，再通过 CreateRuntimeTemplate 创建 Runtime。</p>
               <button data-go="resources" class="text-button">管理 EnvironmentResource ↗</button>
             </div>
             <div class="quick-stage" data-stage="3" hidden>

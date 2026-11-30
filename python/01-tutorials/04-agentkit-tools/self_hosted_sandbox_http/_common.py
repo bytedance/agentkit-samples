@@ -94,16 +94,15 @@ def emit(event: dict[str, Any], *, json_output: bool = False) -> None:
         event.get("action")
         in {
             "CreateEnvironmentResource",
-            "GetEnvironmentResource",
             "ListEnvironmentResources",
         }
         and "body" in event
     ):
-        workspace = os.getenv(
-            "HARNESS_INFRA_WORKSPACE_ID", os.getenv("AGENTKIT_WORKSPACE_ID", "")
+        project = os.getenv(
+            "HARNESS_INFRA_PROJECT_NAME", os.getenv("AGENTKIT_PROJECT_NAME", "")
         ).strip()
-        if workspace:
-            event = {**event, "body": {**event["body"], "workspace_id": workspace}}
+        if project:
+            event = {**event, "body": {**event["body"], "project_name": project}}
     if json_output:
         print_json(event)
         return
@@ -225,9 +224,10 @@ def parser(
     resource: bool = False,
     mutation: bool = False,
 ) -> argparse.ArgumentParser:
-    result = WorkspaceArgumentParser(description=description)
+    result = ProjectArgumentParser(description=description)
     result.add_argument(
-        "--workspace-id", help="Workspace ID；省略时由服务端选择 DEFAULT"
+        "--project-name",
+        help="创建和列表的项目名称；创建省略为 default，列表省略查账号范围",
     )
     result.add_argument(
         "--json",
@@ -260,13 +260,13 @@ def parser(
     return result
 
 
-class WorkspaceArgumentParser(argparse.ArgumentParser):
+class ProjectArgumentParser(argparse.ArgumentParser):
     """将本次脚本参数传递给公共 HTTP 客户端，轮询始终复用同一范围。"""
 
     def parse_args(self, args=None, namespace=None):
         parsed = super().parse_args(args, namespace)
-        if parsed.workspace_id is not None:
-            os.environ["HARNESS_INFRA_WORKSPACE_ID"] = parsed.workspace_id.strip()
+        if parsed.project_name is not None:
+            os.environ["HARNESS_INFRA_PROJECT_NAME"] = parsed.project_name.strip()
         return parsed
 
 
@@ -349,16 +349,6 @@ def load_state() -> dict[str, Any]:
             "state belongs to another endpoint; select another AGENTKIT_RESOURCE_STATE "
             "or supply the resource ID explicitly"
         )
-    selected = os.getenv(
-        "HARNESS_INFRA_WORKSPACE_ID", os.getenv("AGENTKIT_WORKSPACE_ID", "")
-    ).strip()
-    saved = state.get("workspace_id", "")
-    if saved and selected and saved != selected:
-        raise RuntimeError(
-            "state belongs to another Workspace; use a separate state file"
-        )
-    if saved and not selected:
-        os.environ["HARNESS_INFRA_WORKSPACE_ID"] = saved
     return state
 
 

@@ -1,4 +1,4 @@
-"""调用 UpdateRuntimeTemplate 更新受管模板的描述或元数据。"""
+"""调用 UpdateRuntime 更新运行时描述或标签，再用 GetRuntime 回读。"""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from _http_client import RuntimeTemplateHttpClient
 def main() -> None:
     config = load_config()
     args_parser = parser(
-        "更新 RuntimeTemplate 的 Description/Meta",
+        "更新 Runtime 的 Description/Tags",
         resource=True,
         mutation=True,
     )
@@ -37,22 +37,19 @@ def main() -> None:
 
     template_id = resolve_template_id(args.runtime_template_id, dry_run=args.dry_run)
     body = {
-        "RuntimeTemplateId": template_id,
-        "UpdateMask": [],
-        "ClientToken": args.client_token,
+        "RuntimeId": template_id,
     }
     if args.description is not None or args.clear_description:
-        body["UpdateMask"].append("Description")
-        body["Description"] = None if args.clear_description else args.description
+        body["Description"] = "" if args.clear_description else args.description
     if args.meta is not None or args.clear_meta:
-        body["UpdateMask"].append("Meta")
-        body["Meta"] = None if args.clear_meta else string_map(args.meta, "Meta")
-    if not body["UpdateMask"]:
+        metadata = {} if args.clear_meta else string_map(args.meta, "Meta")
+        body["Tags"] = [{"Key": key, "Value": value} for key, value in metadata.items()]
+    if len(body) == 1:
         raise RuntimeError(
             "pass --description, --clear-description, --meta, or --clear-meta"
         )
 
-    action = "UpdateRuntimeTemplate"
+    action = "UpdateRuntime"
     event(
         action,
         "dry-run" if args.dry_run else "request",
@@ -62,11 +59,16 @@ def main() -> None:
     if args.dry_run:
         return
     client = RuntimeTemplateHttpClient()
-    response = validate_template(client.call(action, body))
-    save_state(response)
-    if args.wait and response["Status"] != "Ready":
+    accepted = client.call(action, body)
+    if accepted.get("RuntimeId") != template_id:
+        raise RuntimeError("UpdateRuntime returned an unexpected RuntimeId")
+    if args.wait:
         response = poll_template(client, template_id, wanted="Ready")
-        save_state(response)
+    else:
+        response = validate_template(
+            client.call("GetRuntime", {"RuntimeId": template_id})
+        )
+    save_state(response)
     event(
         action,
         "response",

@@ -1,11 +1,10 @@
 # EnvironmentResource HTTP 示例
 
-每个脚本新增 `--workspace-id <id>`，优先于 `HARNESS_INFRA_WORKSPACE_ID`
-（兼容 `AGENTKIT_WORKSPACE_ID`）。Create/Get/List 在签名前发送 `WorkspaceId`，
-轮询和所有分页使用同一选择器；响应内部保留 `workspace_id`。
-省略/空值使用服务端唯一 ACTIVE DEFAULT。跨 Workspace Get 返回不存在，
-NextToken 不能跨 Workspace 使用。缓存记录归属，跨 Workspace 请使用独立
-`AGENTKIT_RESOURCE_STATE`。Update/Delete 仍按 ID 定位；云项目归属由服务端解析。
+每个脚本支持 `--project-name <name>`，优先于 `HARNESS_INFRA_PROJECT_NAME`
+（兼容 `AGENTKIT_PROJECT_NAME`）。Create/List 在签名前发送 `ProjectName`，
+创建省略为 `default`，列表省略查询账号范围，所有分页保持相同筛选条件。
+Get/Update/Delete 及轮询按认证账号和 ResourceId 定位，不发送项目或 Workspace
+选择器；响应不要求返回 Workspace。状态继续检查签名入口。
 
 本目录通过 Volcengine/BytePlus TOP 签名入口或账号级 API Key 直连入口，演示
 EnvironmentResource 的创建、查询、分页、更新和删除。
@@ -23,6 +22,9 @@ EnvironmentResource 的创建、查询、分页、更新和删除。
 - 网络请求使用公开 TOP JSON 契约：字段递归转换为 PascalCase。
 - 响应从 `Result` 解包，并在脚本内部归一化为 snake_case。
 - `EnvVars` 是用户字典，变量名原样保留。
+- Create 的 `--sandbox-networking` 映射到 `Sandbox.AgentKit.Networking`，
+  内部使用 `EnablePublicNetwork`、`EnablePrivateNetwork`、`VpcConfiguration`。
+  网络配置只在创建时设置，Update 不接受 Networking 掩码。
 - List 使用 `MaxResults`、`NextToken`，响应为 `Items`、`NextToken`。
 - Create 必须包含 `Name`；脚本默认使用 `AGENTKIT_RESOURCE_NAME` 或
   `self-hosted-sandbox-http`。
@@ -172,7 +174,7 @@ python 04_update_environment_resource.py \
 ```
 
 支持的字段为 `Name`、`Description`、`Sandbox.ImageUrl`、
-`Sandbox.Resources`、`Sandbox.Networking`、`Sandbox.EnvVars`、
+`Sandbox.Resources`、`Sandbox.EnvVars`、
 `Runtime.Resources` 和 `RoleName`。脚本自动生成 PascalCase `UpdateMask`。Ark
 规格更新自动补交 Environment Key；纯元数据更新不发送密钥。
 

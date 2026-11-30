@@ -1,4 +1,4 @@
-"""调用 ListRuntimeTemplates，并演示 MaxResults/NextToken 分页。"""
+"""调用 ListRuntimes，并演示 MaxResults/NextToken 分页。"""
 
 from __future__ import annotations
 
@@ -10,18 +10,18 @@ from _http_client import RuntimeTemplateHttpClient
 
 
 def _validate_page(value: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
-    items = value.get("Items")
+    items = value.get("AgentKitRuntimes")
     if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
-        raise RuntimeError("ListRuntimeTemplates Result.Items must be an array")
+        raise RuntimeError("ListRuntimes Result.AgentKitRuntimes must be an array")
     token = value.get("NextToken") or ""
     if not isinstance(token, str):
-        raise RuntimeError("ListRuntimeTemplates Result.NextToken must be a string")
+        raise RuntimeError("ListRuntimes Result.NextToken must be a string")
     return items, token
 
 
 def main() -> None:
     config = load_config()
-    args_parser = parser("列出 RuntimeTemplate")
+    args_parser = parser("列出 Runtime")
     args_parser.add_argument("--max-results", type=positive_int, default=20)
     args_parser.add_argument("--next-token", default="")
     args_parser.add_argument("--all", action="store_true", help="自动获取后续全部分页")
@@ -30,7 +30,7 @@ def main() -> None:
     body: dict[str, Any] = {"MaxResults": args.max_results}
     if args.next_token:
         body["NextToken"] = args.next_token
-    action = "ListRuntimeTemplates"
+    action = "ListRuntimes"
     event(
         action,
         "dry-run" if args.dry_run else "request",
@@ -53,7 +53,7 @@ def main() -> None:
             print(f"[第 {page_number} 页] {len(items)} 条，累计 {len(collected)} 条")
             for item in items:
                 print(
-                    f"  {item.get('RuntimeTemplateId', '-')} | "
+                    f"  {item.get('RuntimeId', '-')} | "
                     f"{item.get('Status', '-')} | {item.get('Name', '-')}"
                 )
         if not args.all or not next_token:
@@ -63,7 +63,7 @@ def main() -> None:
         seen_tokens.add(next_token)
         body = {"MaxResults": args.max_results, "NextToken": next_token}
 
-    result = {"Items": collected, "NextToken": next_token}
+    result = {"AgentKitRuntimes": collected, "NextToken": next_token}
     if args.json_output:
         print_json(result)
     elif next_token:

@@ -490,7 +490,8 @@ def create_environment(
     environment_id = environment.get("EnvironmentId")
     if not isinstance(environment_id, str) or not environment_id:
         raise RuntimeError("CreateEnvironment response is missing EnvironmentId")
-    workspace_id = environment.get("WorkspaceId") or config.control.workspace_id
+    # 新公开接口不返回 Workspace；Direct 运行配置仍可使用显式的旧绑定。
+    workspace_id = config.control.workspace_id
     if workspace_id:
         if config.control.workspace_id and config.control.workspace_id != workspace_id:
             raise RuntimeError("Environment belongs to another Workspace")
@@ -916,8 +917,7 @@ def create_queue_session(
             body={
                 "agent": {"type": "agent", "id": resources["harness"]["id"]},
                 "environment_id": resources["environment"]["id"],
-                "workspace_id": state.get("workspace_id")
-                or config.control.workspace_id,
+                "project_name": config.control.project_name or "default",
                 "runtime_id": resources["runtime"]["id"],
                 "runtime_type": "agentkit_runtime",
                 "title": config.session.title,

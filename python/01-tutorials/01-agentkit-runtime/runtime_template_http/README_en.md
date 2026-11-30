@@ -1,28 +1,33 @@
-# BytePlus RuntimeTemplate HTTP API Example
+# BytePlus Runtime Quick Create and Lifecycle HTTP Example
 
-Select a Workspace with `--workspace-id <id>`, `HARNESS_INFRA_WORKSPACE_ID`
-(also `AGENTKIT_WORKSPACE_ID`), then top-level YAML `workspace_id`, in that order.
-Create/Get/List send `WorkspaceId`; returned ownership is saved to the config.
-Omission/empty selection uses the unique ACTIVE DEFAULT Workspace.
-Keep polling and pagination in the same scope. Cross-Workspace Get returns not
-found and NextToken cannot be reused in another Workspace. Update/Delete locate
-templates by ID. The server resolves cloud ProjectName from Workspace.
+Select a project with `--project-name <name>`, `HARNESS_INFRA_PROJECT_NAME`
+(also `AGENTKIT_PROJECT_NAME`), then top-level YAML `project_name`, in that order.
+CreateRuntimeTemplate and ListRuntimes send ProjectName before signing.
+Creation defaults to `default`; an omitted list project keeps account scope.
+Pagination keeps the same project. Get/Update/Delete use RuntimeId without
+project or Workspace selectors. Local state records the creation project and
+endpoint without changing the configured list scope.
+`--min-replicas 0` or YAML `min_replicas: 0` enables scaling to zero.
 
-New templates require a Ready account-level SessionStore reference via
+Storage can use a Ready SessionStore reference via
 `--session-store-id`, `AGENTKIT_SESSION_STORE_ID`, or
-`runtime_template.session_store_id`. It cannot be combined with
-`DATABASE_POSTGRESQL_*` / `DATABASE_MYSQL_*` environment variables.
+`runtime_template.session_store_id`, or database environment variables.
+The reference cannot be combined with `DATABASE_POSTGRESQL_*` /
+`DATABASE_MYSQL_*` environment variables. Creation fails if both sources are omitted.
 
 [火山引擎中文](README.md)
 
-This example calls the complete RuntimeTemplate lifecycle through the BytePlus
+This example calls Runtime quick creation and lifecycle through the BytePlus
 TOP HTTP endpoint without the AgentKit SDK:
 
 1. `CreateRuntimeTemplate`
-2. `GetRuntimeTemplate`
-3. `ListRuntimeTemplates`
-4. `UpdateRuntimeTemplate`
-5. `DeleteRuntimeTemplate`
+2. `GetRuntime`
+3. `ListRuntimes`
+4. `UpdateRuntime`
+5. `DeleteRuntime`
+
+Script filenames remain compatible. The four old RuntimeTemplate management
+Actions have been retired; quick creation now returns only `RuntimeId`.
 
 Requests use API Version `2025-10-30` and are sent to
 `https://agentkit.ap-southeast-1.byteplusapi.com`. The field-level contract follows
@@ -88,12 +93,12 @@ python 01_create_runtime_template.py --wait
 When YAML contains `image_url: null` and `runtime: {}`, the service defaults
 are used. Supply an image only when the current account can pull it.
 
-The service stores `Envs` in plaintext and returns them from Get. Never put API
+The service stores `Envs` in plaintext. Never put API
 keys, tokens, passwords, or other secrets in this field.
 
-After Create succeeds, the script writes the template ID, status, and Endpoint
-to `runtime_template.id/status/endpoint` in `config.yaml`. Subsequent commands
-read these fields automatically without a separate local state path.
+Once Create is accepted, the script saves `RuntimeId` to `runtime_template.id`.
+Status remains empty until Get returns it; `--wait` polls `GetRuntime` until Ready.
+The YAML node name is retained for compatibility and now stores Runtime state.
 
 ## 5. Get and Paginate
 
@@ -105,7 +110,7 @@ python 03_list_runtime_templates.py --max-results 1 --all
 For a single page, pass the returned cursor to
 `--next-token '<previous-next-token>'`.
 
-## 6. Update Description and Meta
+## 6. Update Description and Tags
 
 ```bash
 python 04_update_runtime_template.py \
@@ -114,10 +119,9 @@ python 04_update_runtime_template.py \
   --wait
 ```
 
-This API creates and manages the associated Runtime, so only `Description` and
-`Meta` can be updated. `Resources`, `ImageUrl`, `Runtime`, `Name`, `RoleName`,
-and `Envs` cannot be updated in place. Create a replacement template when these
-settings must change.
+The script calls `UpdateRuntime`. `--meta` becomes a `Tags` array with `Key` and
+`Value` fields. Requests contain `RuntimeId` and the selected Description/Tags,
+without UpdateMask, Meta, or ClientToken. GetRuntime reads the actual state.
 
 To clear description and metadata:
 
@@ -129,7 +133,7 @@ python 04_update_runtime_template.py \
 
 ## 7. Delete and Verify
 
-Remove active Session and Environment references before deletion:
+Remove Session and other workload references to the Runtime before deletion:
 
 ```bash
 python 05_delete_runtime_template.py \
@@ -138,20 +142,23 @@ python 05_delete_runtime_template.py \
 ```
 
 `--wait` calls Get until the service returns `404 ResourceNotFound`. After
-confirmation, the script clears `id/status/endpoint` in `config.yaml`.
+confirmation, the script clears `id/status/endpoint` in `config.yaml`. Without
+`--wait`, state remains available for recovery. Delete sends only RuntimeId;
+`--reason` is retained as a local compatibility option.
 
 ## Idempotent Retries
 
-Create, Update, and Delete use `ClientToken`. If a result is uncertain, reuse
-the original token and every original request field. Use a new token for a new
-operation.
+Only quick creation uses ClientToken; reuse it with the identical body when
+recovering an uncertain result. UpdateRuntime and DeleteRuntime do not support
+ClientToken and writes are not replayed automatically. Reads allow bounded retries.
 
 ## State, Security, and Tests
 
-At runtime, only Endpoint, RuntimeTemplateId, and Status are written back to
+At runtime, only the signing endpoint, RuntimeId, and Status are written back to
 `config.yaml`. Response `Envs` and complete request bodies are not persisted.
-The configuration mode is fixed at `0600`. Select a template explicitly with
-`AGENTKIT_RUNTIME_TEMPLATE_ID` or `--runtime-template-id`.
+The configuration mode is fixed at `0600`. Select a Runtime explicitly with
+`AGENTKIT_RUNTIME_ID` or `--runtime-id`. The old `--runtime-template-id` option
+accepts a RuntimeId for command-line compatibility.
 
 ```bash
 uv run --with-requirements requirements.txt \

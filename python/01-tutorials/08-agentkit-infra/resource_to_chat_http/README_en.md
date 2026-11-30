@@ -1,20 +1,25 @@
 # Harness Infra: From Resource Creation to a Real Conversation
 
-Set optional top-level `workspace_id` in the shared YAML or override it with
-`HARNESS_INFRA_WORKSPACE_ID` (`AGENTKIT_WORKSPACE_ID` is also supported).
-Omission/empty selection uses the unique ACTIVE DEFAULT Workspace.
-Create/Get/List, including versions, for Harness, Environment,
-EnvironmentResource and Skills use this scope; `CreateRuntimeTemplate` still
-accepts the Workspace selector but returns only a `RuntimeId` (template
-Get/List/Update/Delete are retired). Responses retain
-`WorkspaceId`; the workflow pins the Environment's returned ownership and sends
-`workspace_id` when creating Sessions. Keep pagination, polling and cleanup in
-the same Workspace and use separate config/state files. Cross-Workspace Get
-returns not found; NextToken is bound to its original Workspace.
-Endpoint, APIKey, SessionStore and Runtime remain account resources; track and
-delete a Runtime by its `r-` ID with `GetRuntime`/`DeleteRuntime`. Update/Delete/Archive
-locate resources by ID. The server resolves cloud ProjectName from Workspace;
+Deployment requests use `AgentID` / `AgentVersion`, referencing the ID/version
+returned by CreateHarness when applicable. All Deployment and DeploymentRun
+creation and listing requests carry ProjectName. Skill management Actions are retired;
+existing SkillVersion content is read through the data plane.
+
+Set optional top-level `project_name` in the shared YAML or override it with
+`HARNESS_INFRA_PROJECT_NAME` (`AGENTKIT_PROJECT_NAME` is also supported).
+Create/List for Harness/Agent, Environment, EnvironmentResource and Deployment
+use ProjectName. Creation defaults to `default`; an omitted list project keeps
+account scope. Pagination keeps the same project and filters.
+Get/Update/Delete/Archive/Run and version lists use account and resource ID,
+without project or Workspace selectors. Responses need not include Workspace.
+CreateRuntimeTemplate uses the project and returns only RuntimeId; subsequent
+lifecycle operations use GetRuntime/ListRuntimes/UpdateRuntime/DeleteRuntime.
+Session creation sends `project_name`; local runs are separated by project.
+Legacy workspace_id is only used for existing Direct bindings. Devbox keeps its
+original contract. Endpoint, APIKey and SessionStore keep their own contracts;
 SessionStore's project_name remains independently configured.
+Legacy Harness Actions are supported but deprecated; new integrations should
+use Agent Actions. This tutorial keeps the existing entry points.
 
 This pure HTTP example covers the complete Harness Infra onboarding flow:
 

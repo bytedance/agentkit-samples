@@ -31,7 +31,7 @@ const icons = {
 const descriptions = {
   endpoints: "管理账号的数据面访问入口。",
   harnesses: "定义 Harness 的模型、系统提示词与工具能力。",
-  templates: "管理模型执行模板、会话存储绑定与计算资源。",
+  templates: "快速创建 Runtime，并管理模型运行所需的计算资源。",
   stores: "管理 SERVERLESS_PG 会话存储；就绪后可绑定新 RuntimeTemplate。",
   environments: "管理 Sandbox 环境及其配置。",
   keys: "管理环境访问密钥与 Endpoint 绑定。",
@@ -42,10 +42,6 @@ const descriptions = {
 const pretty = (obj) => JSON.stringify(obj, null, 2);
 const statusFilters = {
   harnesses: { field: "Status", values: ["Active", "Archived"] },
-  templates: {
-    field: "Status",
-    values: ["Building", "Ready", "Updating", "Failed", "Deleting"],
-  },
   sessions: {
     field: "statuses",
     values: ["idle", "running", "rescheduling", "terminated"],
@@ -380,6 +376,7 @@ function renderRows() {
       item.ProviderType ||
       item.RoleName ||
       item.BaseUrl ||
+      item.runtime_id ||
       item.runtime_template_id ||
       item.Description ||
       "—";
@@ -524,6 +521,7 @@ function resetContext() {
 }
 const fieldSpecs = {
   endpoints: [
+    ["ApigGatewayId", "APIG 网关 ID"],
     ["CustomDomain", "自定义域名（可选）"],
     ["UserId", "业务用户标识（可选）"],
   ],
@@ -568,7 +566,7 @@ const fieldSpecs = {
     ["title", "会话标题"],
     ["agent.id", "Harness", "harnesses"],
     ["environment_id", "Environment", "environments"],
-    ["runtime_template_id", "RuntimeTemplate", "templates"],
+    ["runtime_id", "Runtime", "templates"],
   ],
 };
 function getPath(obj, path) {
@@ -625,7 +623,7 @@ async function openEditor(kind) {
     if (editing === "sessions") {
       preset.agent.id = quick.ids.harnesses;
       preset.environment_id = quick.ids.environments;
-      preset.runtime_template_id = quick.ids.templates;
+      preset.runtime_id = quick.ids.templates;
     }
   }
   const fields = $("editor-fields");
@@ -786,9 +784,8 @@ function confirmDelete(kind, item, operation = "delete") {
           ? "撤销后使用该密钥的数据面访问将失效。"
           : "此操作会影响引用该资源的工作负载。");
   $("confirm-id").value = "";
-  const needsReason = kind === "templates" && operation === "delete";
-  $("delete-reason-field").hidden = !needsReason;
-  $("delete-reason").required = needsReason;
+  $("delete-reason-field").hidden = true;
+  $("delete-reason").required = false;
   $("delete-reason").value = "";
   $("delete-error").textContent = "";
   $("confirm").showModal();
@@ -798,16 +795,6 @@ $("confirm-form").addEventListener("submit", async (e) => {
   if ($("confirm-id").value !== deleting.id) {
     $("delete-error").textContent = "输入的资源 ID 不一致";
     return;
-  }
-  if (deleting.kind === "templates" && deleting.operation === "delete") {
-    const reason = $("delete-reason").value.trim();
-    if (!reason || new TextEncoder().encode(reason).length > 1024) {
-      $("delete-error").textContent = "请填写删除原因（1–1024 UTF-8 字节）";
-      return;
-    }
-    if (deleting.reason !== undefined && deleting.reason !== reason)
-      deleting.token = crypto.randomUUID();
-    deleting.reason = reason;
   }
   await busy($("confirm-delete"), async () => {
     try {
@@ -1189,7 +1176,7 @@ function quickItems(kind) {
   let items = state.cache[kind] || [];
   if (kind === "harnesses") items = items.filter(x => x.Status === "Active");
   if (kind === "stores") items = items.filter(x => x.Status === "Ready" && x.ProviderType === "SERVERLESS_PG");
-  if (kind === "templates") items = items.filter(x => x.Status === "Ready" && x.SessionStoreId === quick.ids.stores && quick.ids.stores);
+  if (kind === "templates") items = items.filter(x => x.Status === "Ready");
   if (kind === "environments") items = items.filter(x => !/archived|deleted|failed|deleting/i.test(x.Status || ""));
   if (kind === "keys") {
     const local = new Set(state.boot.local_keys.map(x => x.id));

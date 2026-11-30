@@ -4,11 +4,11 @@ const {webcrypto} = require('node:crypto');
 global.crypto ||= webcrypto;
 const cleanup = require('../static/cleanup.js');
 function fixture() {
-  const ids = {sessions:'id', templates:'RuntimeTemplateId', stores:'SessionStoreId', resources:'ResourceId', keys:'ApiKeyId', environments:'EnvironmentId', harnesses:'HarnessId', endpoints:'EndpointId'};
+  const ids = {sessions:'id', templates:'RuntimeId', stores:'SessionStoreId', resources:'ResourceId', keys:'ApiKeyId', environments:'EnvironmentId', harnesses:'HarnessId', endpoints:'EndpointId'};
   const boot = {local_keys:[{id:'key'}], catalog:Object.fromEntries(Object.entries(ids).map(([k,id]) => [k,{id,label:k,delete:k !== 'endpoints'}]))};
   const rows = {
-    sessions:[{id:'session',environment_id:'env',runtime_template_id:'rt',agent:{id:'h'},status:'idle'}],
-    templates:[{RuntimeTemplateId:'rt',SessionStoreId:'ss',Status:'Ready'}],
+    sessions:[{id:'session',environment_id:'env',runtime_id:'rt',agent:{id:'h'},status:'idle'}],
+    templates:[{RuntimeId:'rt',SessionStoreId:'ss',Status:'Ready'}],
     stores:[{SessionStoreId:'ss',Status:'Ready'}],
     resources:[{ResourceId:'res',Target:{EnvironmentId:'env'},Status:'Ready'}],
     keys:[{ApiKeyId:'key',EnvironmentId:'env',EndpointId:'ep'}],
@@ -39,7 +39,7 @@ test('scan is read-only, covers archived resources, binds Sessions and completes
   assert.ok(f.calls.every(([path]) => path === 'list'));
   assert.equal(f.calls.find(([,b])=>b.kind==='sessions')[1].context.key_id,'key');
   assert.equal(f.calls.find(([,b])=>b.kind==='harnesses')[1].filters.IncludeArchived,true);
-  assert.ok(result.entries.find(e=>e.id==='old-h').blocked);
+  assert.equal(result.entries.find(e=>e.id==='old-h').blocked, '');
 });
 test('incomplete Session visibility protects dependencies and exposes missing credentials', async () => {
   const f=fixture(); f.boot.local_keys=[];
@@ -63,16 +63,16 @@ test('plan rejects unselected dependents and orders full cleanup before revoking
   assert.throws(()=>cleanup.plan(entries,new Set(['templates:rt'])),/session/);
   assert.throws(()=>cleanup.plan(entries,new Set(['environments:env'])),/未勾选/);
   const plan=cleanup.plan(entries,new Set(entries.filter(e=>!e.blocked).map(e=>e.key)));
-  assert.deepEqual(plan.map(e=>e.kind),['sessions','templates','stores','resources','keys','environments','harnesses']);
+  assert.deepEqual(plan.map(e=>e.kind),['sessions','templates','stores','resources','keys','environments','harnesses','harnesses']);
   const updates=[];
   const result=await cleanup.run(f.api,plan,'test reason',(...u)=>updates.push(u));
-  assert.equal(result.completed,7);
+  assert.equal(result.completed,8);
   const mutations=f.calls.filter(([p])=>['delete','archive'].includes(p));
-  assert.equal(mutations.length,7);
+  assert.equal(mutations.length,8);
   assert.equal(mutations[1][1].reason,'test reason');
-  assert.equal(mutations[6][0],'archive');
-  assert.equal(f.rows.harnesses[0].Status,'Archived');
-  assert.ok(updates.filter(([,s])=>s==='完成').length===7);
+  assert.equal(mutations[6][0],'delete');
+  assert.equal(f.rows.harnesses.length,0);
+  assert.ok(updates.filter(([,s])=>s==='完成').length===8);
 });
 test('accepted async deletion waits for disappearance before touching its parent', async () => {
   const f=fixture(), {entries}=await cleanup.scan(f.api,f.boot);
@@ -86,7 +86,7 @@ test('accepted async deletion waits for disappearance before touching its parent
     return f.api(path,b);
   };
   const result=await cleanup.run(api,plan,'reason',()=>{},()=>false,{sleep:async()=>{}});
-  assert.equal(result.completed,7);
+  assert.equal(result.completed,8);
 });
 test('timeout stops all downstream mutations and never reports accepted as completed', async () => {
   const f=fixture(), {entries}=await cleanup.scan(f.api,f.boot);
@@ -108,4 +108,10 @@ test('permission errors stop the batch and are not treated as absence; stop send
   let calls=0;
   const result=await cleanup.run(async()=>{calls++;},plan,'reason',()=>{},()=>true);
   assert.equal(result.stopped,true);assert.equal(calls,0);
+});
+test('unknown Runtime storage binding blocks deletion of its possible SessionStore', async () => {
+  const f = fixture();
+  delete f.rows.templates[0].SessionStoreId;
+  const {entries} = await cleanup.scan(f.api, f.boot);
+  assert.throws(() => cleanup.plan(entries, new Set(['stores:ss'])), /rt/);
 });

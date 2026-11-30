@@ -2,7 +2,7 @@
 control:
   host: open.volcengineapi.com
   region: cn-beijing
-  workspace_id: "" # 条件必填：账号开启 Workspace 隔离且无默认 Workspace 时，填目标 ACTIVE Workspace
+  project_name: "" # 创建省略为 default；列表省略查询账号范围；按 ID 操作不传项目
   access_key: "" # 必填：或设置 VOLCENGINE_ACCESS_KEY，两者选一
   secret_key: "" # 必填：或设置 VOLCENGINE_SECRET_KEY，两者选一
   session_token: "" # 可选 VOLCENGINE_SESSION_TOKEN

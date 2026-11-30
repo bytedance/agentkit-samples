@@ -60,15 +60,14 @@ const HarnessCleanup = (() => {
       seen.add(key);
       let blocked = "";
       if (status(row) === "deleted") blocked = "已删除";
-      else if (kind === "harnesses" && status(row) === "archived") blocked = "已归档，当前接口不支持永久删除";
-      else if (kind !== "harnesses" && !boot.catalog[kind].delete) blocked = "未配置删除接口";
+      else if (!boot.catalog[kind].delete) blocked = "未配置删除接口";
       else if (unknown.size && (
         ["templates", "stores", "harnesses", "endpoints"].includes(kind) ||
         unknown.has(environment(row)) ||
         (kind === "resources" && !environment(row))
       )) blocked = "存在未扫描的 Session，补齐环境密钥后再清理";
       entries.push({key, kind, id, row, context: row._cleanupContext || {}, blocked,
-        action: kind === "harnesses" ? "archive" : "delete"});
+        action: "delete"});
     }
     return {entries, warnings};
   }
@@ -82,8 +81,8 @@ const HarnessCleanup = (() => {
         const row = other.row;
         if (entry.kind === "environments") return ["sessions", "resources", "keys"].includes(other.kind) && environment(row) === entry.id;
         if (entry.kind === "resources") return other.kind === "sessions" && environment(row) === environment(entry.row);
-        if (entry.kind === "templates") return other.kind === "sessions" && row.runtime_template_id === entry.id;
-        if (entry.kind === "stores") return other.kind === "templates" && row.SessionStoreId === entry.id;
+        if (entry.kind === "templates") return other.kind === "sessions" && row.runtime_id === entry.id;
+        if (entry.kind === "stores") return other.kind === "templates" && (!row.SessionStoreId || row.SessionStoreId === entry.id);
         if (entry.kind === "harnesses") return other.kind === "sessions" && (row.agent?.id || row.agent_id) === entry.id;
         if (entry.kind === "endpoints") return other.kind === "keys" && row.EndpointId === entry.id;
         if (entry.kind === "keys") return other.kind === "sessions" && other.context.key_id === entry.id;

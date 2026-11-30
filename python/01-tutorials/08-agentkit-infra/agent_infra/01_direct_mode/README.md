@@ -35,7 +35,8 @@ test -f ../config.yaml ||
 编辑 `agent_infra/` 下的 `../config.yaml`：
 
 - `volcengine`：填写账号 AK/SK 和地域。AK/SK 留空时读取 `HARNESS_INFRA_ACCESS_KEY`、`HARNESS_INFRA_SECRET_KEY`。
-- `workspace_id`：填写目标 Workspace；留空时使用服务端默认 Workspace。
+- `project_name`：公开 AKX 创建和列表的项目名称，创建省略为 `default`。
+- `workspace_id`：Direct Harness App 绑定所需的已有 Workspace，须显式填写；公开 AKX 不再解析或返回该绑定。
 - `harness.model`：填写方舟模型 ID 和模型地址。本例通过 Runtime 执行角色访问模型，`api_key_name` 可留空。
 - `harness.agent_loop`：使用 `adk`；`harness.system_prompt` 填写 Agent 的系统提示词。
 - `runtime_template`：填写 Runtime 镜像、执行角色和规格；`environment.resources` 配置 Cloud Sandbox 的 CPU 和内存规格。

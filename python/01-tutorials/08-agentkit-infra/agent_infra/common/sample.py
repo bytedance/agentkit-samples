@@ -63,13 +63,19 @@ def save_environment_key(key_id, key):
 
 
 def restore_run_config(config, client, state):
-    """从本轮状态恢复默认 Workspace，只加载 ID 匹配的环境密钥。"""
+    """按控制面项目校验本轮状态，恢复 Direct 绑定并只加载 ID 匹配的环境密钥。"""
     workspace = state.get("workspace_id")
+    if (
+        workspace
+        and config.control.workspace_id
+        and workspace != config.control.workspace_id
+    ):
+        raise RuntimeError("本轮状态与共享配置中的 Direct Workspace 绑定不一致")
     if workspace and not config.control.workspace_id:
         client.config = replace(client.config, workspace_id=workspace)
         config = replace(config, control=client.config)
     if state.get("control_scope") != client.scope:
-        raise RuntimeError("本轮状态与共享配置中的控制面地址或 Workspace 不一致")
+        raise RuntimeError("本轮状态与共享配置中的控制面地址或项目不一致")
     key_id = state["resources"].get("api_key", {}).get("id")
     key = ""
     if key_id and key_path().is_file():

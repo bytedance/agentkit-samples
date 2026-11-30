@@ -1,5 +1,6 @@
 version: 1
-workspace_id: "" # 可选：省略/为空时使用服务端唯一 ACTIVE DEFAULT Workspace
+project_name: "" # 创建省略为 default；列表省略查询账号范围；按 ID 操作不传项目
+workspace_id: "" # 仅已有 Direct 运行绑定使用；不发送给公开 AKX 接口
 
 volcengine:
   access_key: "your-volcengine-access-key" # 必填：火山账号 Access Key

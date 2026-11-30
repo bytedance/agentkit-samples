@@ -198,16 +198,19 @@ class ProtocolTests(unittest.TestCase):
             )
         )
 
-    def test_workspace_parameter_reaches_get_and_list_but_not_update(self):
+    def test_project_parameter_reaches_list_but_not_id_operations(self):
         self.responses = [
-            (200, {"Result": {**resource(), "WorkspaceId": "ws-selected"}}),
+            (200, {"Result": resource()}),
             (200, {"Result": {"Items": [], "NextToken": None}}),
-            (200, {"Result": {**resource(), "WorkspaceId": "ws-selected"}}),
+            (200, {"Result": resource()}),
         ]
-        self.call("get", "--resource-id", "er_demo", "--workspace-id", "ws-selected")
-        self.assertEqual(self.requests[-1]["body"]["WorkspaceId"], "ws-selected")
-        self.call("list", "--workspace-id", "ws-selected")
-        self.assertEqual(self.requests[-1]["body"]["WorkspaceId"], "ws-selected")
+        self.call(
+            "get", "--resource-id", "er_demo", "--project-name", "project-selected"
+        )
+        self.assertNotIn("ProjectName", self.requests[-1]["body"])
+        self.assertNotIn("WorkspaceId", self.requests[-1]["body"])
+        self.call("list", "--project-name", "project-selected")
+        self.assertEqual(self.requests[-1]["body"]["ProjectName"], "project-selected")
         self.call(
             "update",
             "--resource-id",
@@ -216,10 +219,11 @@ class ProtocolTests(unittest.TestCase):
             "1",
             "--name",
             "workspace-update",
-            "--workspace-id",
-            "ws-selected",
+            "--project-name",
+            "project-selected",
         )
         self.assertNotIn("WorkspaceId", self.requests[-1]["body"])
+        self.assertNotIn("ProjectName", self.requests[-1]["body"])
 
     def test_complete_lifecycle_uses_latest_wire_contract(self):
         self.responses = [
@@ -237,7 +241,7 @@ class ProtocolTests(unittest.TestCase):
             "--sandbox-env-vars",
             '{"APP_MODE":"private-value"}',
             "--sandbox-networking",
-            '{"CustomVPC":"vpc-demo"}',
+            '{"enable_public_network":true}',
             "--runtime-resources",
             '{"cpu_milli":2000,"memory_mb":4096}',
             "--wait",
@@ -261,7 +265,10 @@ class ProtocolTests(unittest.TestCase):
             {"CpuMilli": 2000, "MemoryMb": 4096},
         )
         self.assertEqual(created["Sandbox"]["EnvVars"], {"APP_MODE": "private-value"})
-        self.assertEqual(created["Sandbox"]["Networking"], {"CustomVPC": "vpc-demo"})
+        self.assertEqual(
+            created["Sandbox"]["AgentKit"]["Networking"], {"EnablePublicNetwork": True}
+        )
+        self.assertNotIn("Networking", created["Sandbox"])
         self.assertNotIn("ResourceMode", created)
         self.assertNotIn("Profile", created["Sandbox"])
         self.assertEqual(self.requests[1]["body"], {"ResourceId": "er_demo"})

@@ -15,7 +15,8 @@ Environment、Runtime、SessionStore 和 Session 的完整资源编排。
 
 - 已准备火山账号 AK/SK，并拥有 Harness Infra `CreateHarness` 权限。
 - 已确认目标 Region，默认 `cn-beijing`。
-- 如账号启用 Workspace 隔离，需要提供 `WorkspaceId`。
+- 可通过 `--project-name` 或 `AGENTKIT_PROJECT_NAME` 指定项目，省略为 `default`。
+- `CreateHarness` 当前兼容但已弃用；新接入应使用 `CreateAgent`。
 - 如果要绑定运行环境，需要提前准备可用的 `RuntimeId` 和 `EnvironmentId`。
 
 凭据优先从命令行读取，也可使用环境变量：
@@ -24,7 +25,7 @@ Environment、Runtime、SessionStore 和 Session 的完整资源编排。
 export VOLCENGINE_ACCESS_KEY="..."
 export VOLCENGINE_SECRET_KEY="..."
 export VOLCENGINE_REGION="cn-beijing"
-export AGENTKIT_WORKSPACE_ID="ws-xxxxxxxxxxxxxxxxxxxx"
+export AGENTKIT_PROJECT_NAME="default"
 ```
 
 如使用临时 STS 凭据，还需要设置：

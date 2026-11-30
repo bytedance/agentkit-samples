@@ -1,5 +1,5 @@
 version: 1
-workspace_id: "" # 可选：为空时由服务端选择 DEFAULT Workspace
+project_name: "" # 创建省略为 default，列表省略查询账号范围；按 ID 操作不传项目
 
 volcengine:
   access_key: "your-volcengine-access-key" # 必填：火山账号 Access Key
@@ -8,8 +8,8 @@ volcengine:
 
 runtime_template:
   session_store_id: "" # 新模板必需：引用已 Ready 的账号级 SessionStore
-  id: "" # 禁止手填：Create 写入，Delete 清空
-  status: "" # 禁止手填：Create/Get/Update 写入，Delete 清空
+  id: "" # CreateRuntimeTemplate 返回的 RuntimeId；兼容保留节点名
+  status: "" # GetRuntime 回读后写入；删除确认 404 后清空
   endpoint: "" # 禁止手填：用于防止跨 Endpoint 误操作
   name_prefix: "runtime-template-http" # 自动追加时间和随机后缀
   description: "RuntimeTemplate HTTP 示例"

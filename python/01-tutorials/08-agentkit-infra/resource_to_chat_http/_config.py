@@ -264,6 +264,13 @@ def _control_config(raw: dict[str, Any], *, require_credentials: bool) -> Contro
         access_key = _reject_placeholder("volcengine.access_key", access_key)
         secret_key = _reject_placeholder("volcengine.secret_key", secret_key)
     return ControlConfig(
+        project_name=_first_env(
+            "HARNESS_INFRA_PROJECT_NAME",
+            "AGENTKIT_PROJECT_NAME",
+            default=_string(
+                raw.get("project_name", ""), "project_name", allow_empty=True
+            ),
+        ),
         workspace_id=_first_env(
             "HARNESS_INFRA_WORKSPACE_ID",
             "AGENTKIT_WORKSPACE_ID",

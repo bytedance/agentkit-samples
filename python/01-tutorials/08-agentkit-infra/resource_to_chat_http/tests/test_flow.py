@@ -625,6 +625,37 @@ class FlowTests(unittest.TestCase):
         )
         return responses
 
+    def test_project_creation_reaches_top_and_session_without_workspace_response(self):
+        """用真实本地 HTTP 验证项目从配置到资源创建及 Session 的完整传递。"""
+        raw = json.loads(self.config.read_text())
+        raw["project_name"] = "project-test"
+        raw["workspace_id"] = "ws-legacy"
+        self.config.write_text(json.dumps(raw))
+        self.responses = self.create_responses()
+        self.call("create")
+        scoped = {
+            "CreateEnvironment",
+            "ListEnvironmentResources",
+            "CreateHarness",
+            "CreateRuntimeTemplate",
+        }
+        for request in self.requests:
+            action = request["query"].get("Action")
+            if action:
+                body = request["body"] or {}
+                self.assertNotIn("WorkspaceId", body)
+                if action in scoped:
+                    self.assertEqual(body["ProjectName"], "project-test")
+                elif action.startswith(("Get", "Update", "Delete", "Archive")):
+                    self.assertNotIn("ProjectName", body)
+            elif request["method"] == "POST" and request["path"].endswith(
+                "/v1/sessions"
+            ):
+                self.assertEqual(request["body"]["project_name"], "project-test")
+                self.assertNotIn("workspace_id", request["body"])
+        state = json.loads(self.state.read_text())
+        self.assertTrue(state["control_scope"].endswith("/project/project-test"))
+
     def test_full_control_chat_cleanup_lifecycle(self):
         self.responses = self.create_responses()
         self.call("create", "--prefix", "offline")

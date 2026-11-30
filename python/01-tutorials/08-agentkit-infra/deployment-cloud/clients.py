@@ -18,15 +18,23 @@ CREDENTIAL_FIELDS = (
     "session_token",
 )
 
-WORKSPACE_ACTIONS = {
+PROJECT_ACTIONS = {
     "CreateEnvironment",
-    "GetEnvironment",
+    "CreateEnvironmentWithImageBuild",
+    "ListEnvironments",
+    "CreateEnvironmentResource",
     "ListEnvironmentResources",
-    "GetEnvironmentResource",
     "CreateRuntimeTemplate",
     "CreateHarness",
-    "GetHarness",
+    "ListHarnesses",
     "CreateDeployment",
+    "ListDeployments",
+    "ListDeploymentRuns",
+    "CreateAgent",
+    "ListAgents",
+    "CreateMemoryStore",
+    "ListMemoryStores",
+    "ListRuntimes",
 }
 
 
@@ -55,7 +63,7 @@ def digest(key: bytes, value: str) -> bytes:
 
 
 class TopClient:
-    """使用账号 AK/SK 签名请求；Workspace 选择器在签名前注入。"""
+    """使用账号 AK/SK 签名请求；创建和列表的项目选择器在签名前注入。"""
 
     def __init__(self, config: dict[str, Any]):
         self.config = config
@@ -80,8 +88,31 @@ class TopClient:
         """调用一次 TOP；不自动重发写请求，调用者使用持久化 ClientToken 恢复。"""
         cfg = self.config
         body = dict(body)
-        if cfg.get("workspace_id") and action in WORKSPACE_ACTIONS:
-            body["WorkspaceId"] = cfg["workspace_id"]
+        if "Devbox" not in action:
+            body.pop("WorkspaceId", None)
+            body.pop("workspace_id", None)
+        if action in PROJECT_ACTIONS:
+            selectors = [
+                body[key] for key in ("ProjectName", "project_name") if key in body
+            ]
+            if cfg.get("project_name"):
+                selectors.append(cfg["project_name"])
+            if any(not isinstance(value, str) for value in selectors):
+                raise TypeError("ProjectName 必须为字符串")
+            selectors = [value.strip() for value in selectors]
+            if len(set(selectors)) > 1:
+                raise ValueError("ProjectName 与配置的项目不一致")
+            body.pop("project_name", None)
+            if selectors:
+                body["ProjectName"] = selectors[0]
+        elif "Devbox" not in action and action not in {
+            "CreateSessionStore",
+            "ListSessionStores",
+            "CreateTool",
+            "ListTools",
+        }:
+            body.pop("ProjectName", None)
+            body.pop("project_name", None)
         data = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
         query = urlencode(sorted({"Action": action, "Version": "2025-10-30"}.items()))
         now = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")

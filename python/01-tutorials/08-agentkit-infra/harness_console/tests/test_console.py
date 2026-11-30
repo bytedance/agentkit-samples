@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 import json
 import os
 import sys
@@ -47,6 +48,16 @@ class Upstream(BaseHTTPRequestHandler):
         self.calls.append(("POST", self.path, body, dict(self.headers)))
         if action:
             result = {}
+            if action == "DeleteEndpoint":
+                if set(body) != {"ApigGatewayId"}:
+                    return self.respond(
+                        {"ResponseMetadata": {"Error": {"Code": "InvalidParameter"}}},
+                        400,
+                    )
+                self.rows["endpoints"].pop("ep-one", None)
+                return self.respond(
+                    {"Result": {"EndpointId": "ep-one", "Type": "endpoint_deleted"}}
+                )
             for kind, spec in CATALOG.items():
                 if kind == "sessions":
                     continue
@@ -67,6 +78,11 @@ class Upstream(BaseHTTPRequestHandler):
                 if action == spec["list"]:
                     if kind == "stores":
                         result = {"SessionStores": list(rows.values()), "NextToken": ""}
+                    elif kind == "templates":
+                        result = {
+                            "AgentKitRuntimes": list(rows.values()),
+                            "NextToken": "",
+                        }
                     elif kind == "endpoints" and not body.get("NextToken"):
                         result = {"Items": [], "NextToken": "page-2"}
                     else:
@@ -98,6 +114,8 @@ class Upstream(BaseHTTPRequestHandler):
                     if kind == "keys":
                         result["Key"] = "new-environment-secret"
                     rows[rid] = {k: v for k, v in result.items() if k != "Key"}
+                    if kind == "templates":
+                        result = {"RuntimeId": rid}
                     break
                 if action == spec.get("archive"):
                     rid = body[spec["id"]]
@@ -217,7 +235,7 @@ def fixture(directory):
     }
     Upstream.rows["templates"] = {
         "runtime-one": {
-            "RuntimeTemplateId": "runtime-one",
+            "RuntimeId": "runtime-one",
             "SessionStoreId": "ss-one",
             "Name": "default",
             "Status": "Ready",
@@ -241,6 +259,7 @@ def fixture(directory):
         "value": "local-environment-secret",
     }
     config["environment"]["endpoint_id"] = "ep-one"
+    config["environment"]["apig_gateway_id"] = "gateway-fixture"
     config["console"] = {"control_rest_base_url": f"http://{host}"}
     path = Path(directory) / "config.yaml"
     path.write_text(yaml.safe_dump(config))
@@ -382,6 +401,23 @@ class ConsoleTests(unittest.TestCase):
         ]
         self.assertIn("ArchiveHarness", actions)
         self.assertNotIn("DeleteHarness", actions)
+
+    def test_project_scope_reaches_lists_and_session_preset_but_not_get(self):
+        """检查控制台实际发送的 TOP/REST 请求，不依赖 Workspace 响应字段。"""
+        self.console.control.config = replace(
+            self.console.control.config, project_name="console-project"
+        )
+        preset = self.console.make_presets(self.console.raw)["sessions"]
+        self.assertEqual(preset["project_name"], "console-project")
+        self.assertNotIn("workspace_id", preset)
+        self.console.list("harnesses")
+        self.assertEqual(Upstream.calls[-1][2]["ProjectName"], "console-project")
+        self.console.get("harnesses", "harness-one")
+        self.assertEqual(Upstream.calls[-1][2], {"HarnessId": "harness-one"})
+        self.console.list("sessions", context=self.ctx)
+        query = parse_qs(urlsplit(Upstream.calls[-1][1]).query)
+        self.assertEqual(query["project_name"], ["console-project"])
+        self.assertNotIn("workspace_id", query)
 
     def test_session_store_config_and_crud_contract(self):
         preset = self.boot["presets"]["stores"]
@@ -545,32 +581,19 @@ class ConsoleTests(unittest.TestCase):
         )
         self.assertEqual(len(Upstream.calls), before)
 
-    def test_runtime_delete_requires_reason_and_forwards_it(self):
-        before = len(Upstream.calls)
+    def test_runtime_delete_sends_only_runtime_id(self):
         body = {"kind": "templates", "id": "runtime-one", "token": "delete-token"}
-        for reason in (None, "", "   ", "测" * 342):
-            response = self.post("delete", {**body, "reason": reason})
-            self.assertEqual(response.status_code, 400)
-            self.assertEqual(len(Upstream.calls), before)
         response = self.post("delete", {**body, "reason": "  清理不再使用的模板  "})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             Upstream.calls[-1][2],
             {
-                "RuntimeTemplateId": "runtime-one",
-                "Reason": "清理不再使用的模板",
-                "ClientToken": "delete-token",
+                "RuntimeId": "runtime-one",
             },
         )
 
     def test_harness_delete_never_calls_archive(self):
         before = len(Upstream.calls)
-        response = self.post(
-            "delete", {"kind": "harnesses", "id": "harness-one", "token": "t"}
-        )
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(len(Upstream.calls), before)
-        self.assertEqual(Upstream.rows["harnesses"]["harness-one"]["Status"], "Active")
         archived = self.post(
             "archive", {"kind": "harnesses", "id": "harness-one", "token": "t"}
         )
@@ -578,6 +601,14 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(
             Upstream.rows["harnesses"]["harness-one"]["Status"], "Archived"
         )
+        before = len(Upstream.calls)
+        response = self.post(
+            "delete", {"kind": "harnesses", "id": "harness-one", "token": "t"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(Upstream.calls), before + 1)
+        self.assertEqual(Upstream.calls[-1][2], {"HarnessId": "harness-one"})
+        self.assertNotIn("harness-one", Upstream.rows["harnesses"])
 
     def test_session_chat_and_delete_protocol(self):
         body = {
@@ -655,13 +686,15 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(any("/gateway" in c[1] for c in Upstream.calls))
 
-    def test_endpoint_delete_rest_or_explicit_unavailable(self):
+    def test_endpoint_delete_uses_top_gateway_contract(self):
         response = self.post("delete", {"kind": "endpoints", "id": "ep-one"})
         self.assertEqual(response.status_code, 200)
         call = Upstream.calls[-1]
-        self.assertEqual(call[:2], ("DELETE", "/v1/endpoint/ep-one"))
+        self.assertEqual(call[0], "POST")
+        self.assertIn("Action=DeleteEndpoint", call[1])
+        self.assertEqual(call[2], {"ApigGatewayId": "gateway-fixture"})
         self.assertIn("Authorization", call[3])
-        self.console.rest_base = ""
+        self.console.presets["endpoints"]["ApigGatewayId"] = ""
         self.assertEqual(
             self.post("delete", {"kind": "endpoints", "id": "ep-one"}).status_code, 400
         )

@@ -46,8 +46,10 @@ class DeploymentSpecTests(unittest.TestCase):
             metadata={"owner": "tutorial"},
         )
         self.assertEqual(body["Name"], "nightly-triage")
-        self.assertEqual(body["HarnessId"], "agent_123")
-        self.assertEqual(body["HarnessVersion"], 3)
+        self.assertEqual(body["AgentID"], "agent_123")
+        self.assertEqual(body["AgentVersion"], 3)
+        self.assertNotIn("HarnessId", body)
+        self.assertNotIn("HarnessVersion", body)
         self.assertEqual(body["EnvironmentId"], "env_123")
         self.assertEqual(body["RuntimeId"], "r-123")
         self.assertEqual(body["ArkApiKeyName"], "api-key-123")
@@ -82,7 +84,7 @@ class DeploymentSpecTests(unittest.TestCase):
             cron=None,
         )
         self.assertNotIn("Schedule", body)
-        self.assertNotIn("HarnessVersion", body)
+        self.assertNotIn("AgentVersion", body)
 
     def test_rejects_empty_name_or_prompt_before_network(self) -> None:
         with self.assertRaises(ValueError):

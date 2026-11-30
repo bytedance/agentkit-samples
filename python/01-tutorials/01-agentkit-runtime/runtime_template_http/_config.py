@@ -32,7 +32,7 @@ class ControlConfig:
     access_key: str
     secret_key: str
     region: str
-    workspace_id: str = ""
+    project_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,7 @@ class RuntimeTemplateConfig:
     port: int | None
     start_command: str | None
     session_store_id: str = ""
-    workspace_id: str = ""
+    project_name: str = ""
 
     def generated_name(self) -> str:
         """生成账号内唯一且便于定位来源的模板名称。"""
@@ -106,6 +106,13 @@ def _positive_integer(value: Any, name: str) -> int:
     return value
 
 
+def _non_negative_integer(value: Any, name: str) -> int:
+    """校验允许缩容至零的最小副本数，拒绝布尔值和负数。"""
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise RuntimeError(f"{name} must be an integer >= 0")
+    return value
+
+
 def _string_map(value: Any, name: str) -> dict[str, str]:
     result = _mapping(value, name)
     if not all(
@@ -129,7 +136,7 @@ def _runtime_config(raw: dict[str, Any]) -> RuntimeTemplateConfig:
         runtime.get("runtime", {}),
         "runtime_template.runtime",
     )
-    min_replicas = _positive_integer(
+    min_replicas = _non_negative_integer(
         resources.get("min_replicas"),
         "runtime_template.resources.min_replicas",
     )
@@ -158,9 +165,9 @@ def _runtime_config(raw: dict[str, Any]) -> RuntimeTemplateConfig:
             "runtime_template.runtime.start_command is not in the supported allowlist"
         )
     return RuntimeTemplateConfig(
-        workspace_id=_string(
-            runtime.get("workspace_id", ""),
-            "runtime_template.workspace_id",
+        project_name=_string(
+            runtime.get("project_name", ""),
+            "runtime_template.project_name",
             allow_empty=True,
         ),
         session_store_id=_string(
@@ -241,8 +248,8 @@ def load_config(argv: list[str] | None = None) -> ExampleConfig:
     return ExampleConfig(
         path=path,
         control=ControlConfig(
-            workspace_id=_string(
-                root.get("workspace_id", ""), "workspace_id", allow_empty=True
+            project_name=_string(
+                root.get("project_name", ""), "project_name", allow_empty=True
             ),
             access_key=_string(
                 volcengine.get("access_key"),
@@ -284,15 +291,14 @@ def persist_runtime_state(
     runtime_template_id: str,
     status: str,
     endpoint: str,
-    workspace_id: str | None = None,
+    project_name: str | None = None,
 ) -> Path:
     """将服务端返回的最小运行时状态写回 config.yaml。"""
     path = config_path()
     root = _read_yaml(path)
-    if workspace_id:
-        root["workspace_id"] = workspace_id
-        _mapping(root.get("runtime_template"), "runtime_template")["workspace_id"] = (
-            workspace_id
+    if project_name:
+        _mapping(root.get("runtime_template"), "runtime_template")["project_name"] = (
+            project_name
         )
     runtime = _mapping(root.get("runtime_template"), "runtime_template")
     runtime["id"] = runtime_template_id
@@ -319,23 +325,15 @@ def activate_control(config: ExampleConfig, *, require_credentials: bool) -> Non
     """将 YAML 控制面配置注入现有 HTTP/IAM 客户端的环境接口。"""
     control = config.control
     pre_parser = argparse.ArgumentParser(add_help=False)
-    pre_parser.add_argument("--workspace-id")
+    pre_parser.add_argument("--project-name")
     selected, _ = pre_parser.parse_known_args()
-    workspace = selected.workspace_id
-    if workspace is None:
-        workspace = os.getenv(
-            "HARNESS_INFRA_WORKSPACE_ID",
-            os.getenv("AGENTKIT_WORKSPACE_ID", control.workspace_id),
+    project = selected.project_name
+    if project is None:
+        project = os.getenv(
+            "HARNESS_INFRA_PROJECT_NAME",
+            os.getenv("AGENTKIT_PROJECT_NAME", control.project_name),
         )
-    os.environ["HARNESS_INFRA_WORKSPACE_ID"] = workspace.strip()
-    if (
-        config.runtime_template.id
-        and config.runtime_template.workspace_id
-        and workspace.strip() != config.runtime_template.workspace_id
-    ):
-        raise RuntimeError(
-            "runtime state belongs to another Workspace; use a separate configuration"
-        )
+    os.environ["HARNESS_INFRA_PROJECT_NAME"] = project.strip()
     provider = os.getenv("AGENTKIT_CLOUD_PROVIDER", "volcengine").strip().lower()
     if require_credentials and provider == "volcengine":
         for name, value in (

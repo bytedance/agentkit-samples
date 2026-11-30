@@ -162,9 +162,6 @@ def validate_connection(client: TopClient, conn: dict[str, str]) -> None:
         or env.get("Config", {}).get("Type") != "SelfHosted"
     ):
         raise RuntimeError("target Environment must be Active SelfHosted")
-    workspace = client.config.workspace_id
-    if workspace and env.get("WorkspaceId") != workspace:
-        raise RuntimeError("SelfHosted Environment belongs to another Workspace")
     data = DataPlaneClient(conn["base_url"], conn["environment_key"])
     remote = data.call(
         "GET",

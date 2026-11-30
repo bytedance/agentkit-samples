@@ -118,7 +118,7 @@ def main() -> None:
     if args.sandbox_resources is not None:
         sandbox["resources"] = args.sandbox_resources
     if args.sandbox_networking is not None:
-        sandbox["networking"] = args.sandbox_networking
+        sandbox["agentkit"] = {"networking": args.sandbox_networking}
     if sandbox:
         body["sandbox"] = sandbox
     if args.target_type == "ark":

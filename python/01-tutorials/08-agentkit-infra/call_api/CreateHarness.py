@@ -63,7 +63,7 @@ class ControlConfig:
     session_token: str = ""
     forward_env: str = ""
     api_version: str = API_VERSION
-    workspace_id: str = ""
+    project_name: str = ""
     timeout_seconds: int = 60
     retries: int = 2
 
@@ -408,8 +408,8 @@ def control_config_from_args(args: argparse.Namespace) -> ControlConfig:
             "VOLCENGINE_AGENTKIT_API_VERSION",
             default=API_VERSION,
         ),
-        workspace_id=args.workspace_id
-        or env("HARNESS_INFRA_WORKSPACE_ID", "AGENTKIT_WORKSPACE_ID"),
+        project_name=args.project_name
+        or env("HARNESS_INFRA_PROJECT_NAME", "AGENTKIT_PROJECT_NAME"),
         timeout_seconds=args.timeout_seconds,
         retries=args.retries,
     )
@@ -422,8 +422,19 @@ def create_harness_body(
         body = dict(args.body)
         if "ClientToken" not in body:
             body["ClientToken"] = args.client_token
-        if config.workspace_id and "WorkspaceId" not in body:
-            body["WorkspaceId"] = config.workspace_id
+        body.pop("WorkspaceId", None)
+        body.pop("workspace_id", None)
+        values = ([config.project_name] if config.project_name else []) + [
+            body[key] for key in ("ProjectName", "project_name") if key in body
+        ]
+        if any(not isinstance(value, str) for value in values):
+            raise TypeError("ProjectName must be a string")
+        values = [value.strip() for value in values]
+        if len(set(values)) > 1:
+            raise ValueError("ProjectName selectors must match")
+        body.pop("project_name", None)
+        if values:
+            body["ProjectName"] = values[0]
         return body
 
     payload = args.payload
@@ -461,8 +472,8 @@ def create_harness_body(
         body["RuntimeId"] = args.runtime_id
     if args.environment_id:
         body["EnvironmentId"] = args.environment_id
-    if config.workspace_id:
-        body["WorkspaceId"] = config.workspace_id
+    if config.project_name:
+        body["ProjectName"] = config.project_name.strip()
     return body
 
 
@@ -483,7 +494,9 @@ def parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", default="", help=f"Default: {DEFAULT_HOST}.")
     parser.add_argument("--scheme", choices=["http", "https"], default="")
     parser.add_argument("--api-version", default="", help=f"Default: {API_VERSION}.")
-    parser.add_argument("--workspace-id", default="", help="Optional WorkspaceId.")
+    parser.add_argument(
+        "--project-name", default="", help="创建资源的项目名称，省略为 default。"
+    )
     parser.add_argument(
         "--body-json-file",
         dest="body",

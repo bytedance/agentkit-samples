@@ -40,8 +40,8 @@ def redact(value: Any) -> Any:
                 and key not in VISIBLE_TOKEN_FIELDS
             ):
                 result[key] = "<redacted>"
-            elif key == "Envs" and isinstance(item, dict):
-                result[key] = {name: "<redacted>" for name in item}
+            elif key == "Envs":
+                result[key] = "<redacted>"
             else:
                 result[key] = redact(item)
         return result
@@ -74,7 +74,8 @@ def parser(
 ) -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=description)
     result.add_argument(
-        "--workspace-id", help="Workspace ID；省略时由服务端选择 DEFAULT"
+        "--project-name",
+        help="创建和列表的项目名称；创建省略为 default，列表省略查账号范围",
     )
     result.add_argument(
         "--config",
@@ -97,8 +98,12 @@ def parser(
     )
     if resource:
         result.add_argument(
+            "--runtime-id",
             "--runtime-template-id",
-            help=("模板 ID；默认依次读取 AGENTKIT_RUNTIME_TEMPLATE_ID 和 config.yaml"),
+            dest="runtime_template_id",
+            help=(
+                "Runtime ID；默认读取 AGENTKIT_RUNTIME_ID 和 config.yaml；旧参数名仅兼容命令入口"
+            ),
         )
     if mutation:
         result.add_argument(
@@ -179,10 +184,14 @@ def string_map(value: dict[str, Any], name: str) -> dict[str, str]:
 def save_state(template: dict[str, Any]) -> Path:
     """将最小运行时状态写回 config.yaml。"""
     return persist_runtime_state(
-        template["RuntimeTemplateId"],
+        template["RuntimeId"],
         str(template.get("Status") or ""),
         endpoint_scope(),
-        workspace_id=template.get("WorkspaceId"),
+        project_name=(
+            os.getenv("HARNESS_INFRA_PROJECT_NAME") or "default"
+            if set(template) == {"RuntimeId"}
+            else None
+        ),
     )
 
 
@@ -191,34 +200,41 @@ def clear_state(runtime_template_id: str) -> None:
 
 
 def resolve_template_id(explicit: str | None, *, dry_run: bool) -> str:
+    """解析兼容配置中的 RuntimeId，拒绝把历史 rt_* 模板 ID 发给 Runtime 接口。"""
+
+    def runtime_id(value: str) -> str:
+        if value.startswith("rt_"):
+            raise RuntimeError(
+                "旧 RuntimeTemplateId 已不能用于 Runtime 接口；"
+                "请查询实际 RuntimeId，并通过 --runtime-id 指定"
+            )
+        return value
+
     if explicit:
-        return explicit
-    from_env = os.getenv("AGENTKIT_RUNTIME_TEMPLATE_ID", "").strip()
+        return runtime_id(explicit)
+    from_env = os.getenv("AGENTKIT_RUNTIME_ID", "").strip()
     if from_env:
-        return from_env
+        return runtime_id(from_env)
     runtime = load_config().runtime_template
     if runtime.id:
         if runtime.endpoint != endpoint_scope():
             raise RuntimeError(
                 "config runtime state belongs to another endpoint; pass "
-                "--runtime-template-id explicitly"
+                "--runtime-id explicitly"
             )
-        return runtime.id
+        return runtime_id(runtime.id)
     if dry_run:
-        return "<runtime-template-id>"
+        return "<runtime-id>"
     raise RuntimeError(
-        "pass --runtime-template-id, set AGENTKIT_RUNTIME_TEMPLATE_ID, "
-        "or create a template first"
+        "pass --runtime-id, set AGENTKIT_RUNTIME_ID, or create a runtime first"
     )
 
 
 def validate_template(value: dict[str, Any]) -> dict[str, Any]:
-    required = {"RuntimeTemplateId", "Name", "Status"}
+    required = {"RuntimeId", "Name", "Status"}
     missing = sorted(required - value.keys())
     if missing:
-        raise RuntimeError(
-            "invalid RuntimeTemplate response; missing " + ", ".join(missing)
-        )
+        raise RuntimeError("invalid Runtime response; missing " + ", ".join(missing))
     return value
 
 
@@ -232,14 +248,13 @@ def event(
 ) -> None:
     if action in {
         "CreateRuntimeTemplate",
-        "GetRuntimeTemplate",
-        "ListRuntimeTemplates",
+        "ListRuntimes",
     }:
-        workspace = os.getenv(
-            "HARNESS_INFRA_WORKSPACE_ID", os.getenv("AGENTKIT_WORKSPACE_ID", "")
+        project = os.getenv(
+            "HARNESS_INFRA_PROJECT_NAME", os.getenv("AGENTKIT_PROJECT_NAME", "")
         ).strip()
-        if workspace:
-            body = {**body, "WorkspaceId": workspace}
+        if project:
+            body = {**body, "ProjectName": project}
     value: dict[str, Any] = {
         "Action": action,
         "Phase": phase,
@@ -253,25 +268,25 @@ def event(
         return
     labels = {
         "CreateRuntimeTemplate": "创建",
-        "GetRuntimeTemplate": "查询",
-        "ListRuntimeTemplates": "列出",
-        "UpdateRuntimeTemplate": "更新",
-        "DeleteRuntimeTemplate": "删除",
+        "GetRuntime": "查询",
+        "ListRuntimes": "列出",
+        "UpdateRuntime": "更新",
+        "DeleteRuntime": "删除",
     }
     if phase == "dry-run":
-        print(f"[预览] {labels[action]}模板，不发送请求。")
+        print(f"[预览] {labels[action]} Runtime，不发送请求。")
         print_json({"Url": value["Url"], "Body": body})
     elif phase == "request":
-        print(f"[请求] 正在{labels[action]} RuntimeTemplate...")
+        print(f"[请求] 正在{labels[action]} Runtime...")
         if body.get("ClientToken"):
             print(f"ClientToken: {body['ClientToken']}（重试原请求时复用）")
     elif response is not None:
-        template_id = response.get("RuntimeTemplateId", "-")
-        if action == "DeleteRuntimeTemplate":
-            print(f"[完成] 已删除 RuntimeTemplate：{template_id}")
+        template_id = response.get("RuntimeId", "-")
+        if action == "DeleteRuntime":
+            print(f"[完成] 已受理删除 Runtime：{template_id}")
             return
         status = response.get("Status", "-")
-        print(f"[完成] {labels[action]} RuntimeTemplate：{template_id}，状态 {status}")
+        print(f"[完成] {labels[action]} Runtime：{template_id}，状态 {status}")
 
 
 def poll_template(
@@ -288,14 +303,14 @@ def poll_template(
         try:
             value = validate_template(
                 client.call(
-                    "GetRuntimeTemplate",
-                    {"RuntimeTemplateId": runtime_template_id},
+                    "GetRuntime",
+                    {"RuntimeId": runtime_template_id},
                 )
             )
         except AgentKitHttpError as exc:
             if deleting and exc.status_code == 404:
                 return {
-                    "RuntimeTemplateId": runtime_template_id,
+                    "RuntimeId": runtime_template_id,
                     "Status": "Deleted",
                 }
             raise
@@ -306,8 +321,6 @@ def poll_template(
         if value["Status"] == wanted:
             return value
         if value["Status"] in TERMINAL_FAILURE:
-            raise RuntimeError(
-                f"RuntimeTemplate entered terminal status {value['Status']}"
-            )
+            raise RuntimeError(f"Runtime entered terminal status {value['Status']}")
         time.sleep(interval)
-    raise RuntimeError(f"timed out waiting for RuntimeTemplate status {wanted}")
+    raise RuntimeError(f"timed out waiting for Runtime status {wanted}")

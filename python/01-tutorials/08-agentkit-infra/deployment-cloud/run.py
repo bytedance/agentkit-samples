@@ -193,6 +193,14 @@ def load_config(path: Path, command: str = "all") -> dict[str, Any]:
     if not isinstance(cfg, dict):
         raise ValueError("配置必须是 YAML 对象")
     control = cfg["control"]
+    control["project_name"] = (
+        os.getenv("HARNESS_INFRA_PROJECT_NAME")
+        or os.getenv("AGENTKIT_PROJECT_NAME")
+        or control.get("project_name", "")
+    )
+    if not isinstance(control["project_name"], str):
+        raise TypeError("control.project_name 必须为字符串")
+    control["project_name"] = control["project_name"].strip()
     for key in CREDENTIAL_FIELDS:
         env = "VOLCENGINE_" + key.upper()
         control[key] = os.getenv(env) or control.get(key, "")
@@ -288,13 +296,13 @@ class Sample:
         )
         scope = {
             key: cfg["control"].get(key, "")
-            for key in ("host", "region", "workspace_id", "access_key")
+            for key in ("host", "region", "project_name", "access_key")
         }
         scope_hash = hashlib.sha256(
             json.dumps(scope, sort_keys=True).encode()
         ).hexdigest()
         if self.state.get("scope_hash", scope_hash) != scope_hash:
-            raise RuntimeError("状态与控制面账号/Workspace 不匹配；请使用另一状态文件")
+            raise RuntimeError("状态与控制面账号/项目不匹配；请使用另一状态文件")
         self.state["scope_hash"] = scope_hash
         cfg["runtime"]["user_id"] = cfg["runtime"].get("user_id") or self.state.get(
             "deployment_user_id", ""
@@ -688,8 +696,8 @@ class Sample:
         )
         body = {
             "Name": prefix,
-            "HarnessId": harness_id,
-            "HarnessVersion": version,
+            "AgentID": harness_id,
+            "AgentVersion": version,
             "EnvironmentId": env_id,
             "RuntimeId": runtime_id,
             "ArkApiKeyName": cfg["model"]["ark_api_key_name"],
@@ -1075,7 +1083,7 @@ class Sample:
             {
                 "recorded_at": dt.datetime.now(dt.UTC).isoformat(),
                 "control_host": self.cfg["control"]["host"],
-                "workspace_id": self.cfg["control"].get("workspace_id", ""),
+                "project_name": self.cfg["control"].get("project_name") or "default",
                 "source_commit": revision.stdout.strip(),
                 "source_sha256": hashes,
                 "python_version": sys.version,

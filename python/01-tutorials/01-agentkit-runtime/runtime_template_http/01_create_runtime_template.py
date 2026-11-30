@@ -1,4 +1,4 @@
-"""调用 CreateRuntimeTemplate 创建由服务管理的 AGENTKIT Runtime 模板。"""
+"""调用 CreateRuntimeTemplate 快速创建 Runtime，返回 RuntimeId 后查询就绪状态。"""
 
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ from _common import (
     parser,
     poll_template,
     positive_int,
+    non_negative_int,
     run,
     save_state,
     string_map,
-    validate_template,
 )
 from _config import activate_control, load_config
 from _http_client import RuntimeTemplateHttpClient
@@ -56,7 +56,7 @@ def main() -> None:
     )
     args_parser.add_argument(
         "--min-replicas",
-        type=positive_int,
+        type=non_negative_int,
         default=template.min_replicas,
     )
     args_parser.add_argument(
@@ -93,14 +93,15 @@ def main() -> None:
     )
     args = args_parser.parse_args()
     activate_control(config, require_credentials=not args.dry_run)
-    if not args.session_store_id and not args.dry_run:
+    database_envs = any(
+        name.upper().startswith(("DATABASE_POSTGRESQL_", "DATABASE_MYSQL_"))
+        for name in args.envs
+    )
+    if not args.session_store_id and not database_envs and not args.dry_run:
         raise RuntimeError(
             "Set --session-store-id or runtime_template.session_store_id before creating a template"
         )
-    if args.session_store_id and any(
-        name.upper().startswith(("DATABASE_POSTGRESQL_", "DATABASE_MYSQL_"))
-        for name in args.envs
-    ):
+    if args.session_store_id and database_envs:
         raise RuntimeError("SessionStoreId cannot be combined with database Envs")
 
     if args.min_replicas > args.max_replicas:
@@ -150,10 +151,12 @@ def main() -> None:
         operation = "复用" if role_reused else "创建"
         print(f"[IAM] 已{operation} Runtime Role：{role_name}")
     client = RuntimeTemplateHttpClient()
-    response = validate_template(client.call(action, body))
+    response = client.call(action, body)
+    if not isinstance(response.get("RuntimeId"), str) or not response["RuntimeId"]:
+        raise RuntimeError("CreateRuntimeTemplate response is missing RuntimeId")
     config_file = save_state(response)
-    if args.wait and response["Status"] != "Ready":
-        response = poll_template(client, response["RuntimeTemplateId"], wanted="Ready")
+    if args.wait:
+        response = poll_template(client, response["RuntimeId"], wanted="Ready")
         save_state(response)
     event(
         action,

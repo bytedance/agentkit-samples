@@ -1,5 +1,10 @@
 # Deployment Cloud 模式
 
+本案例对齐 2026-11-28 AKX `02d528b1`：CreateDeployment 使用 `AgentID` /
+`AgentVersion`，可引用 CreateHarness 返回的 HarnessId/HarnessVersion；
+Deployment/DeploymentRun 仅创建和列表在签名前固定 ProjectName；
+Get/Update/Archive/Pause/Unpause/Run 按账号和资源 ID 定位，不发送项目或 Workspace。
+
 本案例按资源依赖顺序演示创建 Cloud Deployment、触发运行、读取 Session、验证真实工具
 调用、在同一 Session 中继续对话，以及清理资源。当前目录可单独复制运行，不依赖其他项目代码。
 
@@ -53,7 +58,7 @@ export VOLCENGINE_SECRET_KEY=
 | `model.id` | **创建 Runtime、Harness 时必填** | 账号可用的模型 ID；模板默认 `doubao-seed-evolving`，请确认可用 |
 | `model.base_url` | **创建 Runtime、Harness 时必填** | 可保留默认 `https://ark.cn-beijing.volces.com/api/v3` |
 | `runtime.role_name` | **新建 Runtime 时必填** | 已存在并授权的执行角色；模板名称不表示脚本会自动创建该角色 |
-| `control.workspace_id` | **开启 Workspace 隔离且无默认 Workspace 时必填** | 当前账号可见、状态为 ACTIVE 的目标 Workspace；开启隔离时建议始终显式填写 |
+| `control.project_name` | 可选 | 创建省略为 default，列表省略查询账号范围；仅用于创建和列表 |
 | `route.apig_gateway_id` | **账号没有 Endpoint、需要创建路由时必填** | 目标账号的 APIG Gateway ID；已有 Endpoint 时可留空 |
 | `route.endpoint_id` | **账号有多个 Endpoint 时必填** | 明确指定本次复用的 Ready Endpoint；只有一个时可留空 |
 | `runtime.user_id` | **新建 Harness 未返回 creator 元数据时必填** | Deployment 触发者的 Runtime 用户标识；IAM 用户填 IAM UserId，主账号填 AccountId |

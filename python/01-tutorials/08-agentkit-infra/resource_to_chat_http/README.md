@@ -1,18 +1,22 @@
 # Harness Infra：从资源创建到真实对话
 
-共享 YAML 新增可选的顶层 `workspace_id`；`HARNESS_INFRA_WORKSPACE_ID`
-（兼容 `AGENTKIT_WORKSPACE_ID`）优先。省略或为空时使用服务端唯一 ACTIVE DEFAULT。
-Harness、Environment、EnvironmentResource 和 Skills 的
-Create/Get/List（含版本）使用此范围，响应保留 `WorkspaceId`；
-`CreateRuntimeTemplate` 仍接受 Workspace 选择器，但只返回 `RuntimeId`，模板的
-Get/List/Update/Delete 已下线。
-首次 Environment 创建后会固定实际 Workspace；Session 请求使用 `workspace_id`，
-分页、轮询和清理保持同一范围。跨 Workspace 的 Get 返回资源不存在，
-`NextToken` 不能跨 Workspace 复用，请为每个 Workspace 使用独立配置和状态文件。
-Endpoint、APIKey、SessionStore 和 Runtime 是账号级资源；Runtime 用
+共享 YAML 使用可选的顶层 `project_name`；`HARNESS_INFRA_PROJECT_NAME`
+（兼容 `AGENTKIT_PROJECT_NAME`）优先。Harness/Agent、Environment、
+EnvironmentResource、Deployment 的创建和列表使用 `ProjectName`。
+创建省略为 `default`，列表省略查询账号范围，分页保持原项目和筛选条件。
+Get/Update/Delete/Archive/Run 及版本列表按账号和资源 ID 定位，不携带项目或
+Workspace 选择器。响应不要求返回 Workspace。
+`CreateRuntimeTemplate` 使用项目并只返回 `RuntimeId`，模板的
+Get/List/Update/Delete 已下线，后续使用 Runtime 生命周期接口。
+Deployment 使用 AgentID/AgentVersion（可引用 CreateHarness 返回的 ID 和版本），
+Deployment/DeploymentRun 仅创建和列表发送项目。Skill 管理
+Action 已下线，现有技能内容读取走数据面 SkillVersion 接口。
+Session 创建使用 `project_name`，本地运行状态按项目分隔。
+旧 `workspace_id` 仅供已有 Direct 绑定使用，不发送给公开 AKX 接口。
+Devbox 保留原 Workspace 契约。Endpoint、APIKey 和 SessionStore 使用各自契约；Runtime 用
 `GetRuntime`/`DeleteRuntime` 按 `r-` ID 跟踪和回收。
-云 Tool/Runtime/Skill 的 ProjectName 由服务端根据 Workspace 解析，
-SessionStore 的 `project_name` 则独立配置。
+SessionStore 的 `project_name` 独立配置。旧 Harness Action 当前仍受支持但已弃用，
+新接入应使用 Agent Action；本教程保留既有入口。
 
 本案例使用纯 HTTP 完成 Harness Infra 的完整接入流程：
 

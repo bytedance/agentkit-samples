@@ -1,12 +1,15 @@
-# EnvironmentResource HTTP examples
+# EnvironmentResource HTTP Examples
 
-All scripts accept `--workspace-id <id>`, ahead of `HARNESS_INFRA_WORKSPACE_ID`
-(also `AGENTKIT_WORKSPACE_ID`). Create/Get/List send PascalCase `WorkspaceId`
-before signing; polling and pagination reuse the same selection. Responses
-retain `workspace_id`. Omission/empty selection uses the unique ACTIVE DEFAULT
-Workspace. Cross-Workspace Get returns not found; NextToken is Workspace-bound.
-Use separate `AGENTKIT_RESOURCE_STATE` files for separate Workspaces.
-Update/Delete still locate resources by ID; the server resolves cloud ProjectName.
+Creation maps `--sandbox-networking` to `Sandbox.AgentKit.Networking`, using
+`EnablePublicNetwork`, `EnablePrivateNetwork`, and `VpcConfiguration`. Networking
+is configured at creation; the update API does not accept networking masks.
+
+All scripts accept `--project-name <name>`, ahead of `HARNESS_INFRA_PROJECT_NAME`
+(also `AGENTKIT_PROJECT_NAME`). Create/List send PascalCase ProjectName before
+signing. Creation defaults to `default`; an omitted list project keeps account
+scope. Pagination keeps the same filters. Get/Update/Delete and polling use
+the authenticated account and ResourceId without project or Workspace selectors.
+Responses need not include Workspace. State still checks the endpoint.
 
 These scripts call EnvironmentResource through a signed Volcengine/BytePlus TOP
 endpoint or a direct endpoint authenticated with an account-scoped API key.
@@ -178,7 +181,7 @@ python 04_update_environment_resource.py \
 ```
 
 Supported paths are `Name`, `Description`, `Sandbox.ImageUrl`,
-`Sandbox.Resources`, `Sandbox.Networking`, `Sandbox.EnvVars`,
+`Sandbox.Resources`, `Sandbox.EnvVars`,
 `Runtime.Resources`, and `RoleName`. The script generates the PascalCase
 `UpdateMask`. Ark specification updates inject the Environment Key; metadata-only
 updates do not.

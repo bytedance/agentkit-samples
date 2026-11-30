@@ -15,7 +15,7 @@
 
 ## Agent 能力
 
-后端负责执行 Harness 配置中的可用工具；模型、系统提示词、工具定义、Skills、Workspace 和 Runtime 由 MA 资源配置管理。模型可直接回答，也可产生工具请求，由 Worker 执行并提交结果。
+后端负责执行 Harness 配置中的可用工具；模型、系统提示词、工具定义、Skills、项目和 Runtime 由 MA 资源配置管理。模型可直接回答，也可产生工具请求，由 Worker 执行并提交结果。
 
 Worker 是同一容器里的进程，不为每个 Session 创建独立 Pod。该方案使用普通进程隔离，适用于可信会话；各 Worker 共享容器 CPU / 内存上限，不提供强多租户沙箱。
 
@@ -79,7 +79,7 @@ ANTHROPIC_ENVIRONMENT_ID=<SelfHosted Environment ID>
 ANTHROPIC_ENVIRONMENT_KEY=<Environment Key 明文>
 ```
 
-Environment Key 与账号 AK/SK、模型 API Key 是不同凭据，不能互换。Harness、Environment、Runtime 和 Session 需满足同一 Workspace 的绑定要求。
+Environment Key 与账号 AK/SK、模型 API Key 是不同凭据，不能互换。创建 Harness、Environment、Runtime 和 Session 时应选择同一项目；按 ID 操作使用账号与资源 ID，Environment Key 仍限定环境访问范围。
 
 回到部署目录：
 

@@ -1,5 +1,6 @@
 version: 1
-workspace_id: "" # 可选：为空时使用服务端唯一 ACTIVE DEFAULT Workspace
+project_name: "" # 创建省略为 default；列表省略查询账号范围；按 ID 操作不传项目
+workspace_id: "" # 仅 Direct 运行绑定使用；Direct 模式需显式填写已有绑定
 route:
   endpoint_id: "" # 可选：账号存在多个 Endpoint 时指定复用目标
   apig_gateway_id: "platform-managed" # 无可复用 Endpoint 时用于 CreateRoute

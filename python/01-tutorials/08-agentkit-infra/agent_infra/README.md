@@ -159,7 +159,7 @@ test -f config.yaml ||
   install -m 600 config.yaml.example config.yaml
 ```
 
-填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。Workspace 使用顶层 `workspace_id`，SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Harness 前须填写 `harness.model.api_key_name`，即方舟 Key 的名称。Direct 使用 `harness.model.api_key` 或 Runtime IAM，填写 Key 名称时按名称取 Key；镜像要求见该模式教程。`${变量名}` 在本地执行命令时解析，因此应在创建 Runtime 前设置相应环境变量。
+填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。公开 AKX 创建和列表使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目，响应不要求返回 Workspace。Direct Harness App 的 `workspaceId` 绑定契约保持不变，须通过 `workspace_id` 显式提供已有绑定。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Harness 前须填写 `harness.model.api_key_name`，即方舟 Key 的名称。Direct 使用 `harness.model.api_key` 或 Runtime IAM，填写 Key 名称时按名称取 Key；镜像要求见该模式教程。`${变量名}` 在本地执行命令时解析，因此应在创建 Runtime 前设置相应环境变量。
 
 顶层 `route` 描述 APIG Endpoint 的复用和创建参数。API 调用凭据留在 `volcengine`，Runtime、Environment、SessionStore 的规格和网络留在各自配置段。旧的 `environment` 下的 Route 字段仍兼容读取，但不能与顶层 `route` 配置不同值。
 

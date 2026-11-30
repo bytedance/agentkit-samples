@@ -1,6 +1,18 @@
 # EnvironmentResource 契约与 PPE 验证记录
 
-本文记录 2026-10-14 按 akx 最新公开契约完成的样例改造与验证结果。
+当前样例按 2026-12-01 `akx origin/master`
+`0aaf4e92e1eb7424c33bee23b53ba8618084f54e` 更新。Create/List 使用 ProjectName，
+创建省略为 default，列表省略查询账号范围；Get/Update/Delete 按账号和 ResourceId
+定位，不发送项目或 Workspace，响应不要求返回 Workspace。离线验证见仓库
+`docs/python-akx-api-migration-20261201.md`。
+
+上一轮样例按 2026-11-28 `akx origin/master`
+`02d528b15c5fcd328f02395907d6944322db02a7` 更新。网络配置位于
+`Sandbox.AgentKit.Networking`，使用公开的 PascalCase 字段；UpdateMask 不接受
+网络更新。只有 EnvVars 保留用户字典键名。本次只执行离线协议回归。
+
+下文保留 2026-10-14 的历史改造与线上验证记录；其中旧 Sandbox.Networking
+描述不适用于当前代码。
 
 ## 契约依据
 
@@ -24,7 +36,7 @@
 | Delete | 仅 `ResourceId/ClientToken`；结果仅 `ResourceId` |
 | 完成判定 | 状态终态、无 ErrorCode；ready 还要求期望/观察代次一致 |
 
-`EnvVars` 和未定义结构的 `Sandbox.Networking` 属于调用方字典，键名在 wire
+历史版本的 `EnvVars` 和未定义结构的 `Sandbox.Networking` 属于调用方字典，键名在 wire
 映射中保持不变。已定义对象，例如 Resources 和 AgentKit.Networking，按公开字段名
 转换。
 

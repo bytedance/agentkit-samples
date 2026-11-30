@@ -279,62 +279,63 @@ def _response_json(action: str, response: requests.Response) -> dict[str, Any]:
 
 
 class RuntimeTemplateHttpClient:
-    """调用 RuntimeTemplate 五个公开 Action 的轻量 HTTP 客户端。"""
+    """快速创建由 AKX 处理，其余生命周期通过 TOP 的 Runtime Action 管理。"""
 
-    def __init__(self, workspace_id: str | None = None) -> None:
-        self.workspace_id = (
-            workspace_id
-            if workspace_id is not None
+    def __init__(self, project_name: str | None = None) -> None:
+        self.project_name = (
+            project_name
+            if project_name is not None
             else os.getenv(
-                "HARNESS_INFRA_WORKSPACE_ID", os.getenv("AGENTKIT_WORKSPACE_ID", "")
+                "HARNESS_INFRA_PROJECT_NAME", os.getenv("AGENTKIT_PROJECT_NAME", "")
             )
         ).strip()
         self.timeout = _positive_int_env("AGENTKIT_HTTP_TIMEOUT_SECONDS", 30)
         self.retries = _positive_int_env("AGENTKIT_HTTP_ATTEMPTS", 3)
 
     def call(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
-        if action in {
+        if action not in {
             "CreateRuntimeTemplate",
-            "GetRuntimeTemplate",
-            "ListRuntimeTemplates",
+            "GetRuntime",
+            "ListRuntimes",
+            "UpdateRuntime",
+            "DeleteRuntime",
         }:
-            selected = body.get(
-                "WorkspaceId", body.get("workspace_id", self.workspace_id)
-            )
-            if not isinstance(selected, str):
-                raise TypeError("WorkspaceId must be a string")
-            selectors = [
-                body[key].strip()
-                for key in ("WorkspaceId", "workspace_id")
-                if key in body and isinstance(body[key], str)
+            raise ValueError(f"不支持的 Runtime Action: {action}")
+        original = body
+        body = {
+            key: value
+            for key, value in original.items()
+            if key not in {"WorkspaceId", "workspace_id", "ProjectName", "project_name"}
+        }
+        if action in {"CreateRuntimeTemplate", "ListRuntimes"}:
+            selectors = ([self.project_name] if self.project_name else []) + [
+                original[key]
+                for key in ("ProjectName", "project_name")
+                if key in original
             ]
-            if any(
-                not isinstance(body[key], str)
-                for key in ("WorkspaceId", "workspace_id")
-                if key in body
-            ):
-                raise TypeError("WorkspaceId must be a string")
-            if self.workspace_id:
-                selectors.append(self.workspace_id)
+            if any(not isinstance(value, str) for value in selectors):
+                raise TypeError("ProjectName must be a string")
+            selectors = [value.strip() for value in selectors]
             if len(set(selectors)) > 1:
-                raise ValueError("WorkspaceId selectors must match")
-            body = {key: value for key, value in body.items() if key != "workspace_id"}
-            if selected:
-                body["WorkspaceId"] = selected.strip()
+                raise ValueError("ProjectName selectors must match")
+            if selectors:
+                body["ProjectName"] = selectors[0]
         encoded = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
         endpoint = resolve_endpoint()
         query = {"Action": action, "Version": endpoint.version}
         url = f"{endpoint.scheme}://{endpoint.host}/?{_canonical_query(query)}"
-        headers = sign_headers(
-            "POST",
-            endpoint.host,
-            query,
-            encoded,
-            credentials=resolve_credentials(),
-            service=endpoint.service,
-            region=endpoint.region,
-        )
-        for attempt in range(self.retries):
+        credentials = resolve_credentials()
+        attempts = self.retries if action.startswith(("Get", "List")) else 1
+        for attempt in range(attempts):
+            headers = sign_headers(
+                "POST",
+                endpoint.host,
+                query,
+                encoded,
+                credentials=credentials,
+                service=endpoint.service,
+                region=endpoint.region,
+            )
             try:
                 response = requests.post(
                     url,
@@ -344,16 +345,16 @@ class RuntimeTemplateHttpClient:
                     allow_redirects=False,
                 )
             except requests.RequestException as exc:
-                if attempt + 1 == self.retries:
+                if attempt + 1 == attempts:
                     raise RuntimeError(
-                        f"{action} network error after {self.retries} attempts: "
+                        f"{action} network error after {attempts} attempts: "
                         f"{type(exc).__name__}"
                     ) from None
                 time.sleep(min(4.0, 0.5 * 2**attempt))
                 continue
             if (
                 response.status_code in RETRYABLE_STATUS_CODES
-                and attempt + 1 < self.retries
+                and attempt + 1 < attempts
             ):
                 time.sleep(min(4.0, 0.5 * 2**attempt))
                 continue

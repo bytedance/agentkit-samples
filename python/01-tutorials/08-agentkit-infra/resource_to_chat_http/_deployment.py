@@ -21,7 +21,7 @@ def deployment_spec(
     timezone: str = "Asia/Shanghai",
     metadata: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """构造 CreateDeployment 请求；每次触发都由服务端创建新 Session。"""
+    """构造最新 AgentID/AgentVersion 请求；Harness ID 可作为 AgentID 引用。"""
 
     if not name.strip():
         raise ValueError("deployment name is required")
@@ -29,7 +29,7 @@ def deployment_spec(
         raise ValueError("deployment prompt is required")
     body: dict[str, Any] = {
         "Name": name,
-        "HarnessId": harness_id,
+        "AgentID": harness_id,
         "EnvironmentId": environment_id,
         "RuntimeId": runtime_id,
         "ArkApiKeyName": ark_api_key_name,
@@ -42,7 +42,7 @@ def deployment_spec(
         "Metadata": metadata or {},
     }
     if harness_version is not None:
-        body["HarnessVersion"] = harness_version
+        body["AgentVersion"] = harness_version
     if cron:
         body["Schedule"] = {
             "Type": "cron",

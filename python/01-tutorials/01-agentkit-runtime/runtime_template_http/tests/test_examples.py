@@ -83,7 +83,7 @@ class ContractHandler(BaseHTTPRequestHandler):
                 )
                 return
             type(self).template = {
-                "RuntimeTemplateId": "rt_test",
+                "RuntimeId": "r-test",
                 "Name": body["Name"],
                 "Description": body.get("Description"),
                 "RoleName": body["RoleName"],
@@ -96,11 +96,9 @@ class ContractHandler(BaseHTTPRequestHandler):
                 "Runtime": body.get("Runtime", {}),
                 "Meta": body.get("Meta", {}),
             }
-            if "WorkspaceId" in body:
-                type(self).template["WorkspaceId"] = body["WorkspaceId"]
-            self._send(action, type(self).template)
+            self._send(action, {"RuntimeId": "r-test"})
             return
-        if action == "GetRuntimeTemplate":
+        if action == "GetRuntime":
             if type(self).get_error:
                 self._send(
                     action,
@@ -117,13 +115,13 @@ class ContractHandler(BaseHTTPRequestHandler):
             else:
                 self._send(action, type(self).template)
             return
-        if action == "ListRuntimeTemplates":
+        if action == "ListRuntimes":
             items = []
             if type(self).template is not None:
                 summary = {
                     key: type(self).template[key]
                     for key in (
-                        "RuntimeTemplateId",
+                        "RuntimeId",
                         "Name",
                         "Description",
                         "Status",
@@ -132,15 +130,15 @@ class ContractHandler(BaseHTTPRequestHandler):
                     )
                 }
                 if type(self).paginate_list and body.get("NextToken") == "page-2":
-                    summary["RuntimeTemplateId"] = "rt_second"
+                    summary["RuntimeId"] = "r-second"
                     summary["Name"] = "second"
                 items.append(summary)
             next_token = (
                 "page-2" if type(self).paginate_list and "NextToken" not in body else ""
             )
-            self._send(action, {"Items": items, "NextToken": next_token})
+            self._send(action, {"AgentKitRuntimes": items, "NextToken": next_token})
             return
-        if action == "UpdateRuntimeTemplate":
+        if action == "UpdateRuntime":
             if type(self).template is None:
                 self._send(
                     action,
@@ -148,21 +146,22 @@ class ContractHandler(BaseHTTPRequestHandler):
                     error=("ResourceNotFound", "template not found"),
                 )
                 return
-            if not set(body["UpdateMask"]) <= {"Description", "Meta"}:
+            if not set(body) <= {"RuntimeId", "Description", "Tags"}:
                 self._send(
                     action,
                     status=409,
                     error=("Conflict", "managed Runtime is immutable"),
                 )
                 return
-            for field in body["UpdateMask"]:
-                type(self).template[field] = body[field]
-            self._send(action, type(self).template)
+            for field in ("Description", "Tags"):
+                if field in body:
+                    type(self).template[field] = body[field]
+            self._send(action, {"RuntimeId": body["RuntimeId"]})
             return
-        if action == "DeleteRuntimeTemplate":
-            template_id = body["RuntimeTemplateId"]
+        if action == "DeleteRuntime":
+            template_id = body["RuntimeId"]
             type(self).template = None
-            self._send(action, {"RuntimeTemplateId": template_id})
+            self._send(action, {"RuntimeId": template_id})
             return
         self._send(
             action,
@@ -270,37 +269,66 @@ runtime_template:
             )
         return result
 
-    def test_workspace_is_sent_for_create_and_reads_but_not_updates(self):
+    def test_project_is_sent_to_create_and_list_but_not_id_operations(self):
         self.run_script(
-            "01_create_runtime_template.py", "--workspace-id", "ws-selected"
+            "01_create_runtime_template.py", "--project-name", "project-selected"
         )
-        self.assertEqual(ContractHandler.requests[-1][1]["WorkspaceId"], "ws-selected")
-        self.run_script("02_get_runtime_template.py", "--workspace-id", "ws-selected")
-        self.assertEqual(ContractHandler.requests[-1][1]["WorkspaceId"], "ws-selected")
+        self.assertEqual(
+            ContractHandler.requests[-1][1]["ProjectName"], "project-selected"
+        )
+        self.assertNotIn("WorkspaceId", ContractHandler.requests[-1][1])
+        self.run_script(
+            "03_list_runtime_templates.py",
+            "--project-name",
+            "project-selected",
+            "--all",
+        )
+        for action, body, _ in ContractHandler.requests:
+            if action == "ListRuntimes":
+                self.assertEqual(body["ProjectName"], "project-selected")
+        self.run_script(
+            "02_get_runtime_template.py", "--project-name", "project-selected"
+        )
+        self.assertNotIn("WorkspaceId", ContractHandler.requests[-1][1])
+        self.assertNotIn("ProjectName", ContractHandler.requests[-1][1])
         self.run_script(
             "04_update_runtime_template.py",
-            "--workspace-id",
-            "ws-selected",
+            "--project-name",
+            "project-selected",
             "--description",
             "new",
         )
         self.assertNotIn("WorkspaceId", ContractHandler.requests[-1][1])
+        self.assertNotIn("ProjectName", ContractHandler.requests[-1][1])
 
-    def test_saved_workspace_rejects_another_scope_before_update(self):
-        self.run_script("01_create_runtime_template.py", "--workspace-id", "ws-1")
+    def test_saved_project_does_not_select_id_update(self):
+        self.run_script("01_create_runtime_template.py", "--project-name", "project-1")
         root = yaml.safe_load(self.config.read_text())
-        self.assertEqual(root["workspace_id"], "ws-1")
-        self.assertEqual(root["runtime_template"]["workspace_id"], "ws-1")
+        self.assertEqual(root.get("project_name", ""), "")
+        self.assertEqual(root["runtime_template"]["project_name"], "project-1")
         before = len(ContractHandler.requests)
-        result = self.run_script(
+        self.run_script(
             "04_update_runtime_template.py",
-            "--workspace-id",
-            "ws-2",
+            "--project-name",
+            "project-2",
             "--description",
             "new",
-            ok=False,
         )
-        self.assertIn("another Workspace", result.stderr)
+        self.assertGreater(len(ContractHandler.requests), before)
+        self.assertNotIn("ProjectName", ContractHandler.requests[-1][1])
+
+    def test_zero_minimum_replicas_from_cli_and_yaml(self):
+        self.run_script("01_create_runtime_template.py", "--min-replicas", "0")
+        self.assertEqual(ContractHandler.requests[-1][1]["Resources"]["MinReplicas"], 0)
+        root = yaml.safe_load(self.config.read_text())
+        root["runtime_template"]["resources"]["min_replicas"] = 0
+        self.config.write_text(yaml.safe_dump(root))
+        self.run_script("01_create_runtime_template.py")
+        self.assertEqual(ContractHandler.requests[-1][1]["Resources"]["MinReplicas"], 0)
+        before = len(ContractHandler.requests)
+        self.run_script(
+            "01_create_runtime_template.py", "--min-replicas", "-1", ok=False
+        )
         self.assertEqual(len(ContractHandler.requests), before)
 
     def test_create_loads_defaults_from_yaml_config(self) -> None:
@@ -399,7 +427,11 @@ runtime_template:
             '{"purpose":"test"}',
             "--wait",
         )
-        action, create, headers = ContractHandler.requests[-1]
+        action, create, headers = next(
+            item
+            for item in ContractHandler.requests
+            if item[0] == "CreateRuntimeTemplate"
+        )
         self.assertEqual(action, "CreateRuntimeTemplate")
         self.assertIn("MemoryMiB", create["Resources"])
         self.assertNotIn("MemoryMb", create["Resources"])
@@ -416,10 +448,16 @@ runtime_template:
             "--clear-meta",
             "--wait",
         )
-        update = ContractHandler.requests[-1][1]
-        self.assertEqual(update["UpdateMask"], ["Description", "Meta"])
-        self.assertIsNone(update["Description"])
-        self.assertIsNone(update["Meta"])
+        update = next(
+            body
+            for action, body, _ in ContractHandler.requests
+            if action == "UpdateRuntime"
+        )
+        self.assertEqual(update["RuntimeId"], "r-test")
+        self.assertEqual(update["Description"], "")
+        self.assertEqual(update["Tags"], [])
+        self.assertNotIn("UpdateMask", update)
+        self.assertNotIn("ClientToken", update)
         self.assertFalse(
             {"Resources", "ImageUrl", "Runtime", "Envs"}.intersection(update)
         )
@@ -431,7 +469,7 @@ runtime_template:
             "--wait",
         )
         delete = ContractHandler.requests[-2][1]
-        self.assertEqual(delete["Reason"], "test cleanup")
+        self.assertEqual(delete, {"RuntimeId": "r-test"})
         runtime = yaml.safe_load(self.config.read_text())["runtime_template"]
         self.assertEqual(runtime["id"], "")
         self.assertEqual(runtime["status"], "")
@@ -450,8 +488,8 @@ runtime_template:
         mode = stat.S_IMODE(self.config.stat().st_mode)
         self.assertEqual(mode, 0o600)
         runtime = yaml.safe_load(self.config.read_text())["runtime_template"]
-        self.assertEqual(runtime["id"], "rt_test")
-        self.assertEqual(runtime["status"], "Ready")
+        self.assertEqual(runtime["id"], "r-test")
+        self.assertEqual(runtime["status"], "")
         self.assertIn("Version=2025-10-30", runtime["endpoint"])
         self.assertNotIn("PRIVATE_VALUE", runtime)
 
@@ -469,8 +507,8 @@ runtime_template:
         )
         self.assertNotEqual(result.returncode, 0)
         runtime = yaml.safe_load(self.config.read_text())["runtime_template"]
-        self.assertEqual(runtime["id"], "rt_test")
-        self.assertEqual(runtime["status"], "Building")
+        self.assertEqual(runtime["id"], "r-test")
+        self.assertEqual(runtime["status"], "")
 
     def test_volcengine_dry_run_auto_selects_default_role(self) -> None:
         self.env.pop("VOLCENGINE_AGENTKIT_HOST")
@@ -533,7 +571,7 @@ runtime_template:
         bodies = [
             body
             for action, body, _headers in ContractHandler.requests
-            if action == "ListRuntimeTemplates"
+            if action == "ListRuntimes"
         ]
         self.assertEqual(
             bodies,
@@ -542,7 +580,7 @@ runtime_template:
                 {"MaxResults": 1, "NextToken": "page-2"},
             ],
         )
-        self.assertIn('"RuntimeTemplateId": "rt_second"', result.stdout)
+        self.assertIn('"RuntimeId": "r-second"', result.stdout)
         self.assertIn('"NextToken": ""', result.stdout)
 
     def test_dry_run_does_not_access_network_or_update_config_state(self) -> None:
@@ -597,7 +635,7 @@ runtime_template:
         result = self.run_script(
             "04_update_runtime_template.py",
             "--runtime-template-id",
-            "rt_test",
+            "r-test",
             "--dry-run",
             ok=False,
         )
@@ -673,7 +711,7 @@ runtime_template:
         headers = _http_client.sign_headers(
             "POST",
             "open.example.com",
-            {"Action": "ListRuntimeTemplates", "Version": "2025-10-30"},
+            {"Action": "ListRuntimes", "Version": "2025-10-30"},
             b"{}",
             credentials=credentials,
             service="agentkit",
@@ -706,7 +744,7 @@ runtime_template:
 
     def test_source_never_exposes_existing_runtime_fields(self) -> None:
         create_source = (ROOT / "01_create_runtime_template.py").read_text()
-        for forbidden in ("ProviderConfig", "RuntimeId", '"Provider"'):
+        for forbidden in ("ProviderConfig", '"Provider"', '"RuntimeId":'):
             self.assertNotIn(forbidden, create_source)
 
     def test_redaction_keeps_pagination_and_idempotency_tokens(self) -> None:
@@ -720,6 +758,37 @@ runtime_template:
         self.assertEqual(value["NextToken"], "next-page")
         self.assertEqual(value["ClientToken"], "retry-token")
         self.assertEqual(value["SecretToken"], "<redacted>")
+
+    def test_runtime_env_array_values_are_redacted(self) -> None:
+        value = _common.redact({"Envs": [{"Key": "PRIVATE", "Value": "private-value"}]})
+        self.assertNotIn("private-value", json.dumps(value))
+
+    def test_retired_template_actions_fail_before_transport(self) -> None:
+        client = _http_client.RuntimeTemplateHttpClient()
+        with mock.patch("_http_client.requests.post") as post:
+            for action in (
+                "GetRuntimeTemplate",
+                "ListRuntimeTemplates",
+                "UpdateRuntimeTemplate",
+                "DeleteRuntimeTemplate",
+            ):
+                with self.assertRaises(ValueError):
+                    client.call(action, {})
+            post.assert_not_called()
+
+    def test_delete_without_wait_keeps_runtime_id_for_recovery(self) -> None:
+        self.run_script("01_create_runtime_template.py")
+        self.run_script("05_delete_runtime_template.py", "--runtime-id", "r-test")
+        runtime = yaml.safe_load(self.config.read_text())["runtime_template"]
+        self.assertEqual(runtime["id"], "r-test")
+
+    def test_legacy_template_id_is_rejected_before_transport(self) -> None:
+        before = len(ContractHandler.requests)
+        result = self.run_script(
+            "02_get_runtime_template.py", "--runtime-template-id", "rt_old", ok=False
+        )
+        self.assertIn("--runtime-id", result.stderr)
+        self.assertEqual(len(ContractHandler.requests), before)
 
     def test_readmes_document_yaml_config_and_have_no_placeholder_image(self) -> None:
         chinese = (ROOT / "README.md").read_text()

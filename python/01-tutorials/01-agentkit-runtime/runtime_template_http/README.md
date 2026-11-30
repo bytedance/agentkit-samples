@@ -1,26 +1,31 @@
-# 火山引擎 RuntimeTemplate HTTP API 示例
+# 火山引擎 Runtime 快速创建与生命周期 HTTP 示例
 
-使用 `--workspace-id <id>`、`HARNESS_INFRA_WORKSPACE_ID`（兼容
-`AGENTKIT_WORKSPACE_ID`）或 YAML 顶层 `workspace_id`，按此顺序优先。
-Create/Get/List 的请求发送 `WorkspaceId`，返回归属写回配置；
-未指定时使用服务端唯一 ACTIVE DEFAULT。分页和轮询必须使用同一 Workspace，
-跨 Workspace Get 返回不存在，NextToken 不能跨范围复用。
-Update/Delete 按模板 ID 定位。云 ProjectName 由服务端根据 Workspace 解析。
+使用 `--project-name <name>`、`HARNESS_INFRA_PROJECT_NAME`（兼容
+`AGENTKIT_PROJECT_NAME`）或 YAML 顶层 `project_name`，按此顺序优先。
+`CreateRuntimeTemplate` 和 `ListRuntimes` 在签名前发送 `ProjectName`；
+创建省略为 `default`，列表省略查询账号范围，分页保持相同项目。
+Get/Update/Delete 按 `RuntimeId` 定位，不发送项目或 Workspace 选择器。
+状态记录创建项目与签名入口，不改变 YAML 的列表筛选配置。
+`--min-replicas 0` 或 YAML 中 `min_replicas: 0` 允许缩容至零。
 
-新模板还必须通过 `--session-store-id`、`AGENTKIT_SESSION_STORE_ID` 或
-`runtime_template.session_store_id` 引用已 Ready 的账号级 SessionStore。
-该引用与 `DATABASE_POSTGRESQL_*` / `DATABASE_MYSQL_*` 环境变量互斥。
+存储可通过 `--session-store-id`、`AGENTKIT_SESSION_STORE_ID` 或
+`runtime_template.session_store_id` 引用已 Ready 的 SessionStore，
+也可提供数据库环境变量。该引用与 `DATABASE_POSTGRESQL_*` /
+`DATABASE_MYSQL_*` 环境变量互斥；两种来源都省略时创建失败。
 
 [BytePlus English](README_en.md)
 
-本示例通过火山引擎 TOP HTTP 接口调用 RuntimeTemplate 完整生命周期，不依赖
+本示例通过火山引擎 TOP HTTP 接口完成 Runtime 快速创建与生命周期，不依赖
 AgentKit SDK：
 
 1. `CreateRuntimeTemplate`
-2. `GetRuntimeTemplate`
-3. `ListRuntimeTemplates`
-4. `UpdateRuntimeTemplate`
-5. `DeleteRuntimeTemplate`
+2. `GetRuntime`
+3. `ListRuntimes`
+4. `UpdateRuntime`
+5. `DeleteRuntime`
+
+旧脚本文件名保留兼容。`CreateRuntimeTemplate` 现在只返回 `RuntimeId`，
+原四个 RuntimeTemplate 查询、列表、更新、删除 Action 已下线。
 
 请求使用 API Version `2025-10-30`，发送至
 `https://open.volcengineapi.com`。接口字段和边界来自 `akx` 仓库
@@ -72,11 +77,12 @@ python 01_create_runtime_template.py --wait
 `image_url: null` 且 `runtime: {}` 时使用服务端默认镜像、端口和启动命令。
 只有镜像真实存在且当前账号可拉取时才配置 `image_url`。
 
-`Envs` 会由服务明文保存并在查询响应中返回，只能放普通配置，禁止写入 API
+`Envs` 会由服务明文保存，只能放普通配置，禁止写入 API
 Key、Token 或密码。
 
-创建成功后，脚本会将模板 ID、状态和 Endpoint 写入 `config.yaml` 的
-`runtime_template.id/status/endpoint`，后续命令自动读取，无需设置本地状态路径。
+创建受理后立即将 `RuntimeId` 写入 `runtime_template.id`；此时响应没有状态，
+`status` 留空。`--wait` 使用 `GetRuntime` 等待 Ready，再保存实际状态。
+配置节点名 `runtime_template` 保留兼容，后续命令自动读取其中的 Runtime ID。
 
 ## 5. 查询和分页
 
@@ -88,7 +94,7 @@ python 03_list_runtime_templates.py --max-results 1 --all
 只查询单页时，响应中的 `NextToken` 可继续传给
 `--next-token '<previous-next-token>'`。
 
-## 6. 更新 Description 和 Meta
+## 6. 更新 Description 和 Tags
 
 ```bash
 python 04_update_runtime_template.py \
@@ -97,9 +103,9 @@ python 04_update_runtime_template.py \
   --wait
 ```
 
-本接口创建并管理关联 Runtime，因此只允许更新 `Description` 和 `Meta`。
-`Resources`、`ImageUrl`、`Runtime`、`Name`、`RoleName` 和 `Envs` 不能原地
-更新；需要修改这些字段时应创建替代模板。
+脚本调用 `UpdateRuntime`，`--meta` 转换为 `Tags: [{"Key": ..., "Value": ...}]`，
+只发送 `RuntimeId` 和选择的 `Description` / `Tags`，不发送 `UpdateMask`、
+`Meta`、`ClientToken`。更新受理后通过 `GetRuntime` 回读状态。
 
 清空描述和元数据可执行：
 
@@ -111,7 +117,7 @@ python 04_update_runtime_template.py \
 
 ## 7. 删除并验证
 
-删除前必须清理引用该模板的活动 Session 和 Environment：
+删除前清理引用该 Runtime 的 Session 和其他工作负载：
 
 ```bash
 python 05_delete_runtime_template.py \
@@ -120,18 +126,21 @@ python 05_delete_runtime_template.py \
 ```
 
 `--wait` 会持续调用 Get，直到服务返回 `404 ResourceNotFound`；确认删除后，
-脚本自动清空 `config.yaml` 中的 `id/status/endpoint`。
+脚本自动清空 `config.yaml` 中的 `id/status/endpoint`。未使用 `--wait` 时保留
+状态，以便继续查询；删除请求仅发送 `RuntimeId`，`--reason` 仅作本地兼容参数。
 
 ## 幂等重试
 
-Create、Update、Delete 会使用 `ClientToken`。请求结果不明确时，必须复用原
-token 和完全相同的请求参数；新操作必须使用新 token。
+只有 `CreateRuntimeTemplate` 使用 `ClientToken`，结果不明确时复用原 token
+和完全相同的参数。`UpdateRuntime` / `DeleteRuntime` 不支持该字段，不自动重放
+写请求；先查询状态再决定是否重试。读请求允许有限重试。
 
 ## 状态、安全和测试
 
-运行时只将 Endpoint、RuntimeTemplateId 和 Status 写回 `config.yaml`，不保存
+运行时只将签名入口、RuntimeId 和 Status 写回 `config.yaml`，不保存
 响应中的 `Envs` 或完整请求体，配置权限固定为 `0600`。可用
-`AGENTKIT_RUNTIME_TEMPLATE_ID` 或 `--runtime-template-id` 显式选择模板。
+`AGENTKIT_RUNTIME_ID` 或 `--runtime-id` 显式选择 Runtime。
+原 `--runtime-template-id` 参数名仍可使用，但值必须是 RuntimeId。
 
 ```bash
 uv run --with-requirements requirements.txt \

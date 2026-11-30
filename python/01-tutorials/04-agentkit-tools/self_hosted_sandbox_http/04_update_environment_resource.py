@@ -37,11 +37,6 @@ def main() -> None:
         "--sandbox-resources", type=json_object, help="JSON object or @file.json"
     )
     cli.add_argument(
-        "--sandbox-networking",
-        type=json_object,
-        help="JSON object or @file.json; existing environment policies still apply",
-    )
-    cli.add_argument(
         "--runtime-resources",
         type=json_object,
         help="Replace Ark Runtime CPU/memory resources (JSON or @file)",
@@ -66,7 +61,6 @@ def main() -> None:
         ("sandbox_image", "image_url"),
         ("sandbox_env_vars", "env_vars"),
         ("sandbox_resources", "resources"),
-        ("sandbox_networking", "networking"),
     ):
         value = getattr(args, argument)
         if value is not None:

@@ -1,6 +1,42 @@
 # RuntimeTemplate 客户端契约记录
 
-## 基线
+## 当前基线：2026-12-01
+
+上游 `akx origin/master` 为 `0aaf4e92e1eb7424c33bee23b53ba8618084f54e`。
+CreateRuntimeTemplate/ListRuntimes 使用 ProjectName，创建省略为 default，
+列表省略查询账号范围；按 ID 操作不发送项目或 Workspace。
+MinReplicas 支持显式 0；本地状态保留创建项目，不回填列表默认筛选条件。
+离线验证见仓库 `docs/python-akx-api-migration-20261201.md`。
+
+## 历史基线：2026-11-28
+
+上游为 `akx origin/master`，Commit
+`02d528b15c5fcd328f02395907d6944322db02a7`，API Version `2025-10-30`。
+依据 `apis/harness-infra/api.proto`、`message.proto`、
+`docs/harness-infra/api/runtime-template-api.md` 及接口退役回归测试。
+
+| 步骤 | 当前 Action | 请求与响应 |
+| --- | --- | --- |
+| 快速创建 | CreateRuntimeTemplate | 保留创建规格；Result 仅含 RuntimeId |
+| 查询 | GetRuntime | 请求 RuntimeId；返回运行时详情和状态 |
+| 列表 | ListRuntimes | MaxResults/NextToken；返回 AgentKitRuntimes/NextToken |
+| 更新 | UpdateRuntime | RuntimeId 与 Description/Tags；受理后 GetRuntime 回读 |
+| 删除 | DeleteRuntime | 仅 RuntimeId；GetRuntime 404 才清空本地状态 |
+
+创建由 AKX 处理，其他 Action 属于 TOP Runtime 服务。旧的四个 RuntimeTemplate
+管理 Action 已退役。脚本文件名及 `runtime_template` 配置节点保留兼容，但
+其中 `id` 现在保存 RuntimeId。旧 `rt_*` 模板 ID 不能当作 RuntimeId。
+
+Create 接受 WorkspaceId 和 ClientToken；Runtime 管理请求不发送 WorkspaceId、
+UpdateMask 或 ClientToken。`--meta` 转换为 Tags 数组，`--clear-description`
+发送空字符串，`--clear-meta` 发送空数组。写请求不自动重放。
+
+创建受理后先保存 ID，状态留空，再按需轮询 GetRuntime；查询失败仍能恢复。
+Envs 无论为字典还是数组都脱敏，不保存完整响应。
+
+该轮验证为本地 HTTP 协议回归；下述 2026-10-16 线上结果仅证明历史契约。
+
+## 历史基线：2026-10-16（已退役契约）
 
 - 上游仓库：`akx`
 - 远端引用：`origin/master`
@@ -12,7 +48,7 @@
 该上游快照在获取时仍保留“TOP 发布和端到端尚未验证”的说明。发布完成后，
 本示例已按下述记录完成独立线上验证。
 
-## 火山引擎线上验证
+## 历史火山引擎线上验证
 
 - 验证时间：2026-10-16
 - Provider/Region：Volcengine `cn-beijing`
@@ -30,7 +66,7 @@
 BytePlus 路由、签名、环境变量和 dry-run 由离线测试覆盖，本次未使用 BytePlus
 账号执行线上资源测试。
 
-## 路由和响应
+## 历史路由和响应
 
 TOP 请求统一发送到：
 
@@ -42,7 +78,7 @@ POST /?Action=<Action>&Version=2025-10-30
 `ResponseMetadata`/`Result`，错误位于 `ResponseMetadata.Error`。列表分页字段为
 `MaxResults` 和 `NextToken`。
 
-## 创建约束
+## 历史创建约束
 
 - `Name` 和预先存在的 `RoleName` 必填。
 - `Resources` 使用 `CpuMilli`、`MemoryMiB`、`MinReplicas`、
@@ -57,14 +93,14 @@ POST /?Action=<Action>&Version=2025-10-30
 示例默认总是发送完整 `Resources`，但不发送任何执行器选择或已有 Runtime
 引用字段。
 
-## 查询和分页
+## 历史查询和分页
 
 - Get 仅发送 `RuntimeTemplateId`。
 - List 发送 `MaxResults`，后续页原样回传 `NextToken`。
 - 状态包括 `Building`、`Ready`、`Updating`、`Failed`、`Deleting`。
 - 删除完成后 Get 返回 404，List 不再返回该模板。
 
-## 更新约束
+## 历史更新约束
 
 契约一般允许 `Description`、`Resources`、`ImageUrl`、`Runtime` 和 `Meta`
 作为顶层 UpdateMask，但本接口创建的受管 Runtime 模板只能更新
@@ -83,7 +119,7 @@ POST /?Action=<Action>&Version=2025-10-30
 `null` 用于清空。`Meta` 是整体替换，不按 key 合并。`Envs` 不支持更新；
 需要变更时创建替代模板。
 
-## 删除约束
+## 历史删除约束
 
 Delete 必须发送 `RuntimeTemplateId` 和非空 `Reason`，可发送
 `ClientToken`。成功 `Result` 只能包含：
@@ -95,7 +131,7 @@ Delete 必须发送 `RuntimeTemplateId` 和非空 `Reason`，可发送
 删除前必须清理活动 Session 和 Environment 引用。示例的 `--wait` 会继续
 调用 Get，直到观察到 404。
 
-## 本地安全边界
+## 历史本地安全边界
 
 - TOP 凭据只从环境变量读取。
 - JSON 输出会隐藏凭据字段及整个 `Envs` 的值。

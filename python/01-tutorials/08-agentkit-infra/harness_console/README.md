@@ -1,9 +1,10 @@
 # Harness Console
 
-控制台复用共享 YAML 顶层 `workspace_id` 或 `HARNESS_INFRA_WORKSPACE_ID`
-（兼容 `AGENTKIT_WORKSPACE_ID`）。Create/Get/List 使用配置范围，Session
-预设也包含 `workspace_id`；本地跟踪文件按 Workspace 分隔。
-默认选择由服务端解析，账号级资源与按 ID 更新/删除的接口保持原语义。
+控制台复用共享 YAML 顶层 `project_name` 或 `HARNESS_INFRA_PROJECT_NAME`
+（兼容 `AGENTKIT_PROJECT_NAME`）。支持项目的 Create/List 使用该范围，
+Session 创建和列表使用 `project_name`；本地跟踪文件按项目分隔。
+创建省略为 `default`，列表省略查询账号范围。Get/Delete 等按 ID 操作不携带
+项目或 Workspace 选择器，响应不要求返回 Workspace。
 
 读取本地 `config.yaml` 的资源管理网页和 Python server。复用同级 `resource_to_chat_http/_clients.py` 的 TOP 签名、HTTP 错误处理与数据面客户端，以及 `_config.py` 的配置字段转换；不改写原示例的配置或状态文件。
 
@@ -59,41 +60,41 @@ EnvironmentResource 页面提供关联资源组的查询、创建、详情与删
 
 | 资源 | Create | List / Get | Delete |
 | --- | --- | --- | --- |
-| Endpoint | `CreateEndpoint` | `ListEndpoints`；详情遍历列表按 `EndpointId` 匹配 | `DELETE /v1/endpoint/{id}`，需单独配置可信 REST 控制面入口 |
-| Harness | `CreateHarness` | `ListHarnesses` / `GetHarness` | 当前 akx 未提供独立删除接口；保留禁用的删除按钮，独立归档按钮调用 `ArchiveHarness` |
+| Endpoint | `CreateRoute` | `ListEndpoints`；详情遍历列表按 `EndpointId` 匹配 | `DeleteEndpoint`，请求 ApigGatewayId |
+| Harness | `CreateHarness` | `ListHarnesses` / `GetHarness` | `DeleteHarness`，请求 HarnessId；独立归档按钮调用 ArchiveHarness |
 | SessionStore | `CreateSessionStore` | `ListSessionStores` / `GetSessionStore` | `DeleteSessionStore` |
-| RuntimeTemplate | `CreateRuntimeTemplate` | `ListRuntimeTemplates` / `GetRuntimeTemplate` | `DeleteRuntimeTemplate` |
+| Runtime | `CreateRuntimeTemplate`，返回 RuntimeId | `ListRuntimes` / `GetRuntime` | `DeleteRuntime`，仅请求 RuntimeId |
 | Environment | `CreateEnvironment` | `ListEnvironments` / `GetEnvironment` | `DeleteEnvironment` |
 | Environment API Key | `CreateAPIKey` | `ListAPIKeys` / `GetAPIKey` | `DeleteAPIKey`，即撤销 |
 | EnvironmentResource | `CreateEnvironmentResource` | `ListEnvironmentResources` / `GetEnvironmentResource` | `DeleteEnvironmentResource` |
 | Session | `POST /v1/sessions` | `GET /v1/sessions` / `GET /v1/sessions/{id}` | 先 Archive，再 `DELETE /v1/sessions/{id}` |
 
-控制面列出当前凭据账号、地域下的资源，不局限于原脚本创建的对象。列表支持服务端 JSON 筛选、下一页、加载全部；搜索框搜索已加载项。Harness 页面默认使用 `{"IncludeArchived": true}`，归档后记录仍显示为 `Archived`，可查看详情；可直接用状态下拉框选择全部、Active 或 Archived；RuntimeTemplate 和 Session 也提供各自的状态下拉筛选。状态条件在服务端分页前生效，并与高级 JSON 筛选同步。Environment 的归档对象需用 `{"IncludeArchived": true}`，已删除 EnvironmentResource 需用 `{"IncludeDeleted": true}` 查询。Session 管理列表默认包含归档项；聊天页仍只列出未归档会话。
+控制面列出当前凭据账号、地域下的资源，不局限于原脚本创建的对象。列表支持服务端 JSON 筛选、下一页、加载全部；搜索框搜索已加载项。Harness 页面默认使用 `{"IncludeArchived": true}`，归档后仍可查看和删除；Harness 和 Session 提供状态下拉筛选。Runtime 使用 ListRuntimes 的 Filters、ProjectName、TagFilters，并按 AgentKitRuntimes/NextToken 分页。Environment 的归档对象需用 `{"IncludeArchived": true}`，已删除 EnvironmentResource 需用 `{"IncludeDeleted": true}` 查询。Session 管理列表默认包含归档项。
 
 SessionStore 对齐最新 `resource_to_chat_http` 示例：按 `session_store.project_name` 和 `session_store.network` 预填托管 `SERVERLESS_PG` 创建请求。未填写 `session_store` 的旧配置使用项目 `default` 和公网模式。私网模式需要 `VpcConfig.VpcId` 和恰好一个 `SubnetIds`；可在完整请求 JSON 中编辑。
 
 SessionStore 列表按 `SessionStores/NextToken` 分页，支持 `ProjectName`、`Filters` 和创建时间的高级 JSON 筛选。Create/DeleteSessionStore 不附加 `ClientToken`，创建超时后应先查询列表再决定是否重试。
 
-新建 RuntimeTemplate 必须选择 Ready 的 SERVERLESS_PG SessionStore，服务端提交前会再次查询并检查状态，随后原样传递 `SessionStoreId`。快速开始按 SessionStore 筛选绑定它的 Ready 模板；该绑定只放在 RuntimeTemplate，不添加到 Session 请求。旧模板仍可在资源页查询和 Session 创建表单中选择，控制台不修改既有绑定或迁移数据。
+快速创建 Runtime 必须选择 Ready 的 SERVERLESS_PG SessionStore，提交前再次检查状态，再通过 CreateRuntimeTemplate 传递 SessionStoreId。创建响应只含 RuntimeId，后续用 Runtime 接口查询。快速开始选择 Ready Runtime，Session 请求发送 runtime_id；不能将 RuntimeId 填入 runtime_template_id。
 
-删除顺序应为 Session → RuntimeTemplate → SessionStore；Environment 的 EnvironmentResource 等依赖仍需单独清理。控制台不自动级联删除，受理后需要刷新确认最终状态。
+删除顺序为 Session → Runtime → SessionStore；Environment 的关联资源仍需单独清理。Harness 支持永久删除，包括已归档对象。受理后需要刷新确认最终状态。
 
-创建窗口预填模型、工具、计算规格等本地配置。基础表单与完整 JSON 双向同步，展开 JSON 可修改其余 API 字段。模板 `Envs`、环境 `EnvVars` 默认在服务端继承，避免将本地配置密钥带到浏览器；在完整 JSON 显式填写空对象可清空。页面中的删除操作需输入准确资源 ID；删除 RuntimeTemplate 还须填写 `Reason`（去首尾空白后 1～1024 UTF-8 字节）。同一弹窗原样重试保留 ClientToken，修改原因后生成新 token。
+创建窗口预填模型、工具、计算规格等本地配置。基础表单与完整 JSON 双向同步。Runtime Envs、环境 EnvVars 默认在服务端继承；在完整 JSON 显式填写空对象可清空。删除需输入准确资源 ID。DeleteRuntime 不接受 Reason 或 ClientToken，DeleteHarness 只发送 HarnessId。支持 ClientToken 的请求在同一弹窗重试时保留原 token。
 
 云资源可能异步创建或删除。请求成功后应刷新列表/详情确认 `Ready`、`Active` 或 `404`；受理并不表示底层实例已经创建或删除完毕。删除有依赖的资源可能返回冲突，不自动级联删除其他资源。
 
 ### Endpoint 删除边界
 
-akx 的公开 TOP 契约没有 `GetEndpoint` / `DeleteEndpoint` Action。已有 `DELETE /v1/endpoint/:endpoint_id` 是 REST 控制面路由，不能直接发给普通 TOP Action 地址，也不能使用 Environment API Key 代替账号认证。
-
-若部署提供了通过 AK/SK 签名认证、能路由到该 REST 接口的可信控制面网关，可在配置里添加：
+Endpoint 使用账号 AK/SK 调用 TOP DeleteEndpoint。配置 APIG 网关标识：
 
 ```yaml
-console:
-  control_rest_base_url: "https://your-control-gateway.example.com"
+environment:
+  apig_gateway_id: "<apig-gateway-id>"
 ```
 
-server 使用当前 AK/SK、地域、service 对真实 DELETE 路径签名，保留入口路径前缀；不注入账号身份头、不更改网关认证。不配置时明确禁用 Endpoint 删除按钮。这个入口是否部署、是否允许删除 TOP 创建的账号绑定 Endpoint，需要由实际网关与后端能力决定；本次没有进行云端删除验证。
+请求仅发送 ApigGatewayId；服务按可信账号选择唯一 Ready Endpoint，不接受
+EndpointId。控制台先核对当前账号唯一 Ready Endpoint 与所选对象一致，再调用
+删除。缺少网关配置或目标不唯一时在本地拒绝。本次没有执行云端删除。
 
 ### Session 与聊天
 

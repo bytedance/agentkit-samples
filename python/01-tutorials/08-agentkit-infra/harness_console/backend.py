@@ -13,7 +13,6 @@ import threading
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-import requests
 import yaml
 
 SAMPLE = Path(__file__).resolve().parent.parent / "resource_to_chat_http"
@@ -23,8 +22,6 @@ from _clients import (  # noqa: E402
     DataPlaneClient,
     HarnessInfraError,
     TopClient,
-    _decode_json,
-    sign_headers,
 )
 from _config import (  # noqa: E402
     _control_config,
@@ -38,10 +35,10 @@ CATALOG = {
     "endpoints": {
         "label": "Endpoint",
         "id": "EndpointId",
-        "create": "CreateEndpoint",
+        "create": "CreateRoute",
         "list": "ListEndpoints",
         "get": None,
-        "delete": None,
+        "delete": "DeleteEndpoint",
         "filters": [],
     },
     "harnesses": {
@@ -51,9 +48,8 @@ CATALOG = {
         "list": "ListHarnesses",
         "get": "GetHarness",
         "archive": "ArchiveHarness",
-        "delete": None,
-        "delete_unavailable_reason": "当前 akx 契约未提供 Harness 删除接口；删除不会调用归档接口。",
-        "filters": ["IncludeArchived", "Status"],
+        "delete": "DeleteHarness",
+        "filters": ["IncludeArchived", "Status", "ProjectName"],
     },
     "stores": {
         "label": "SessionStore",
@@ -65,13 +61,13 @@ CATALOG = {
         "filters": ["ProjectName", "Filters", "CreateTimeAfter", "CreateTimeBefore"],
     },
     "templates": {
-        "label": "RuntimeTemplate",
-        "id": "RuntimeTemplateId",
+        "label": "Runtime",
+        "id": "RuntimeId",
         "create": "CreateRuntimeTemplate",
-        "list": "ListRuntimeTemplates",
-        "get": "GetRuntimeTemplate",
-        "delete": "DeleteRuntimeTemplate",
-        "filters": ["Status", "NamePrefix"],
+        "list": "ListRuntimes",
+        "get": "GetRuntime",
+        "delete": "DeleteRuntime",
+        "filters": ["Filters", "ProjectName", "TagFilters"],
     },
     "environments": {
         "label": "Environment",
@@ -80,7 +76,7 @@ CATALOG = {
         "list": "ListEnvironments",
         "get": "GetEnvironment",
         "delete": "DeleteEnvironment",
-        "filters": ["IncludeArchived"],
+        "filters": ["IncludeArchived", "ProjectName"],
     },
     "keys": {
         "label": "Environment API Key",
@@ -98,7 +94,13 @@ CATALOG = {
         "list": "ListEnvironmentResources",
         "get": "GetEnvironmentResource",
         "delete": "DeleteEnvironmentResource",
-        "filters": ["EnvironmentId", "Status", "TargetType", "IncludeDeleted"],
+        "filters": [
+            "EnvironmentId",
+            "Status",
+            "TargetType",
+            "IncludeDeleted",
+            "ProjectName",
+        ],
     },
     "sessions": {
         "label": "Session",
@@ -111,8 +113,10 @@ CATALOG = {
             "environment_id",
             "agent_id",
             "runtime_template_id",
+            "runtime_id",
             "statuses",
             "include_archived",
+            "project_name",
         ],
     },
 }
@@ -184,7 +188,7 @@ class Console:
             raise ValueError("配置须为 version: 1 的 YAML 对象")
         self.raw = raw
         self.control = TopClient(_control_config(raw, require_credentials=True))
-        # A timeout must not silently repeat a non-idempotent CreateEndpoint.
+        # CreateRoute 不支持 ClientToken，超时后应先查询而非自动重放。
         self.control.retries = 0
         scope = self.control.scope + self.control.config.access_key + str(self.path)
         digest = hashlib.sha256(scope.encode()).hexdigest()[:20]
@@ -207,12 +211,6 @@ class Console:
         self.config_key = {k: self.resolve(v) for k, v in self.config_key.items()}
         self.runtime_session_id = raw.get("session", {}).get("id", "")
         self.revoked_config_keys = set()
-        options = raw.get("console", {})
-        self.rest_base = (
-            validate_url(options["control_rest_base_url"])
-            if options.get("control_rest_base_url")
-            else ""
-        )
         self.presets = self.make_presets(raw)
 
     @staticmethod
@@ -339,7 +337,7 @@ class Console:
             if v:
                 template[k] = v
         return {
-            "endpoints": {},
+            "endpoints": {"ApigGatewayId": e.apig_gateway_id},
             "harnesses": {
                 "Name": "console-harness",
                 "Description": "",
@@ -369,11 +367,11 @@ class Console:
                 "Target": {"Type": "AgentKit", "EnvironmentId": ""},
             },
             "sessions": {
-                "workspace_id": self.control.config.workspace_id,
+                "project_name": self.control.config.project_name or "default",
                 "title": raw.get("session", {}).get("title", "Console chat"),
                 "agent": {"type": "agent", "id": ""},
                 "environment_id": "",
-                "runtime_template_id": "",
+                "runtime_id": "",
                 "runtime_type": "agentkit_runtime",
                 "initial_events": [],
             },
@@ -382,9 +380,6 @@ class Console:
     def bootstrap(self):
         config_refresh_error = self.refresh_runtime_config()
         catalog = copy.deepcopy(CATALOG)
-        catalog["endpoints"]["delete"] = (
-            "DELETE /v1/endpoint/{id}" if self.rest_base else None
-        )
         presets = copy.deepcopy(self.presets)
         presets["templates"].pop("Envs", None)
         presets["environments"]["Config"].pop("EnvVars", None)
@@ -401,7 +396,7 @@ class Console:
                 "local_keys": self.key_metadata(),
                 "default_session": self.runtime_session_id,
                 "config_refresh_error": config_refresh_error,
-                "endpoint_delete_note": "Endpoint 详情从完整列表匹配。删除使用控制面 REST 网关，需配置 console.control_rest_base_url。",
+                "endpoint_delete_note": "Endpoint 详情从完整列表匹配。删除调用 DeleteEndpoint，须配置 environment.apig_gateway_id；服务按可信账号选择唯一 Ready Endpoint。",
             }
         )
 
@@ -494,6 +489,11 @@ class Console:
             params = {
                 "limit": 100,
                 "order": "desc",
+                **(
+                    {"project_name": self.control.config.project_name}
+                    if self.control.config.project_name
+                    else {}
+                ),
                 **filters,
                 "environment_id": environment,
             }
@@ -511,12 +511,18 @@ class Console:
                 body["NextToken"] = cursor
             result = self.control.call(spec["list"], body)
             items, next_cursor = (
-                result.get("SessionStores" if kind == "stores" else "Items"),
+                result.get(
+                    "SessionStores"
+                    if kind == "stores"
+                    else "AgentKitRuntimes"
+                    if kind == "templates"
+                    else "Items"
+                ),
                 result.get("NextToken"),
             )
         if not isinstance(items, list):
             raise TypeError(
-                "上游列表响应缺少 Items/SessionStores/data 数组，请确认服务端协议版本"
+                "上游列表响应缺少 Items/SessionStores/AgentKitRuntimes/data 数组，请确认服务端协议版本"
             )
         if next_cursor and next_cursor == cursor:
             raise ValueError("上游重复返回分页游标，已停止翻页")
@@ -659,6 +665,8 @@ class Console:
         if kind not in {"endpoints", "stores"}:
             body.setdefault("ClientToken", identifier(token))
         result = self.control.call(CATALOG[kind]["create"], body)
+        if kind == "endpoints" and isinstance(body.get("ApigGatewayId"), str):
+            self.presets["endpoints"]["ApigGatewayId"] = body["ApigGatewayId"]
         if kind == "keys" and result.get("Key"):
             self.store_key(result["ApiKeyId"], result["Key"], {**body, **result})
         if kind == "keys":
@@ -694,45 +702,25 @@ class Console:
                 "result": result,
             }
         if kind == "endpoints":
-            if not self.rest_base:
-                raise ValueError(
-                    "公开 TOP 没有 DeleteEndpoint；请配置 console.control_rest_base_url 为支持该 REST 路由的可信控制面网关"
-                )
-            self.get(kind, resource_id)
-            parsed = urlsplit(self.rest_base)
-            path = parsed.path.rstrip("/") + f"/v1/endpoint/{resource_id}"
-            headers = sign_headers(
-                "DELETE", parsed.netloc, {}, b"", config=self.control.config, path=path
+            ready = [
+                item for item in self.all_items(kind) if item.get("Status") == "Ready"
+            ]
+            if len(ready) != 1 or ready[0].get("EndpointId") != resource_id:
+                raise ValueError("删除目标必须是当前账号唯一 Ready Endpoint")
+            gateway = self.presets["endpoints"].get("ApigGatewayId")
+            if not isinstance(gateway, str) or not gateway.strip():
+                raise ValueError("删除 Endpoint 须配置 environment.apig_gateway_id")
+            return self.control.call(
+                "DeleteEndpoint", {"ApigGatewayId": gateway.strip()}
             )
-            try:
-                response = requests.delete(
-                    self.rest_base + f"/v1/endpoint/{resource_id}",
-                    headers=headers,
-                    timeout=self.control.timeout,
-                    allow_redirects=False,
-                )
-            except requests.RequestException:
-                raise ValueError(
-                    "Endpoint 删除请求网络异常，请先查询状态再决定是否重试"
-                ) from None
-            return _decode_json("DeleteEndpoint", response, top_envelope=False)
         spec = CATALOG[kind]
         if not spec.get("delete"):
             raise ValueError(
                 spec.get("delete_unavailable_reason", "该资源未提供删除操作")
             )
         body = {spec["id"]: resource_id}
-        if kind != "stores":
+        if kind not in {"stores", "templates", "harnesses"}:
             body["ClientToken"] = identifier(token)
-        if kind == "templates":
-            if (
-                not isinstance(reason, str)
-                or not 1 <= len(reason.strip().encode("utf-8")) <= 1024
-            ):
-                raise ValueError(
-                    "删除 RuntimeTemplate 必须填写原因（去除首尾空白后 1–1024 UTF-8 字节）"
-                )
-            body["Reason"] = reason.strip()
         result = self.control.call(spec["delete"], body)
         if kind == "keys":
             with self.lock:
