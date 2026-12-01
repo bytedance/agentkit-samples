@@ -1,0 +1,2 @@
+Hello from AgentKit sandbox file operations!
+你好，AgentKit 沙箱！
