@@ -1,0 +1,6 @@
+modules:
+  - module: evaluation
+    business_module: Agent 评测
+    aliases:
+      - Code 评估器
+      - 安全拒答评估
