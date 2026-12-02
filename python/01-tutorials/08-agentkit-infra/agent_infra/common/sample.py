@@ -229,14 +229,13 @@ def direct_session(client, state, command, prompt):
         environment = require_resource(
             state["resources"], "environment", "Active", "create-environment"
         )
-        workspace_id = state.get("workspace_id") or client.config.workspace_id
-        if not workspace_id:
-            raise RuntimeError("缺少 WorkspaceId，请在 config.yaml 中指定 workspace_id")
         binding = {
-            "workspaceId": workspace_id,
-            "harnessId": harness["id"],
+            "agentId": harness["id"],
             "environmentId": environment["id"],
         }
+        version = harness.get("version")
+        if isinstance(version, int) and not isinstance(version, bool) and version > 0:
+            binding["agentVersion"] = version
     try:
         runtime = client.call("GetRuntime", {"RuntimeId": runtime_id})
     except HarnessInfraError as exc:
@@ -275,7 +274,7 @@ def direct_session(client, state, command, prompt):
             saved.get(name) != value for name, value in binding.items()
         ):
             raise RuntimeError(
-                "会话未绑定本轮 Harness / Environment；请检查 Runtime 镜像，"
+                "会话未绑定本轮 Agent / Environment 或 Agent 版本；请检查 Runtime 镜像，"
                 "旧会话需 cleanup 后重建"
             )
         session["ready"] = True
@@ -314,7 +313,7 @@ def execute(mode):
         **steps,
         "create-session": (
             "Runtime GET /list-apps → POST /apps/{app}/users/{user}/sessions/{id}"
-            "（绑定 workspaceId / harnessId / environmentId）"
+            "（绑定 agentId / environmentId / agentVersion）"
             if direct
             else "APIG POST /v1/sessions"
         ),

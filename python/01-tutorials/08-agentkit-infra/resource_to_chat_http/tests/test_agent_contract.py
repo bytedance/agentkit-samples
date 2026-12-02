@@ -52,7 +52,6 @@ class AgentContractTests(unittest.TestCase):
                 "runtime": {"id": "r-test", "status": "Ready"},
                 "environment": {"id": "env-test", "status": "Active"},
             },
-            "workspace_id": "ws-test",
         }
         config = SimpleNamespace(
             harness=SimpleNamespace(
@@ -87,9 +86,9 @@ class AgentContractTests(unittest.TestCase):
         self.assertEqual(state["resources"]["harness"]["version"], 3)
 
         binding = {
-            "workspaceId": "ws-test",
-            "harnessId": "agent-test",
+            "agentId": "agent-test",
             "environmentId": "env-test",
+            "agentVersion": 3,
         }
         app = MagicMock()
         apps_response = MagicMock(status_code=200)
@@ -108,5 +107,6 @@ class AgentContractTests(unittest.TestCase):
         ):
             sample.direct_session(client, state, "create-session", "")
         self.assertEqual(app.call.call_args.kwargs["json"], binding)
-        self.assertNotIn("agentId", app.call.call_args.kwargs["json"])
+        self.assertNotIn("harnessId", app.call.call_args.kwargs["json"])
+        self.assertNotIn("workspaceId", app.call.call_args.kwargs["json"])
         self.assertTrue(state["direct_session"]["ready"])

@@ -1,6 +1,6 @@
 version: 1
 project_name: "" # 创建省略为 default；列表省略查询账号范围；按 ID 操作不传项目
-workspace_id: "" # 仅 Direct 运行绑定使用；Direct 模式需显式填写已有绑定
+workspace_id: "" # 可选；仅兼容已有本地状态，当前 Direct 会话不传 Workspace
 route:
   endpoint_id: "" # 可选：账号存在多个 Endpoint 时指定复用目标
   apig_gateway_id: "platform-managed" # 无可复用 Endpoint 时用于 CreateRoute

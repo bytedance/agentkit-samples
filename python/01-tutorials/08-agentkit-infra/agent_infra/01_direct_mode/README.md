@@ -36,7 +36,7 @@ test -f ../config.yaml ||
 
 - `volcengine`：填写账号 AK/SK 和地域。AK/SK 留空时读取 `HARNESS_INFRA_ACCESS_KEY`、`HARNESS_INFRA_SECRET_KEY`。
 - `project_name`：公开 AKX 创建和列表的项目名称，创建省略为 `default`。
-- `workspace_id`：Direct Harness App 绑定所需的已有 Workspace，须显式填写；公开 AKX 不再解析或返回该绑定。
+- `workspace_id`：兼容已有本地状态的可选字段；当前 Direct 会话绑定不再传 Workspace。
 - `harness.model`：填写方舟模型 ID 和模型地址。本例通过 Runtime 执行角色访问模型，`api_key_name` 可留空。
 - `harness.agent_loop`：使用 `adk`；`harness.system_prompt` 填写 Agent 的系统提示词。
 - `runtime_template`：填写 Runtime 镜像、执行角色和规格；`environment.resources` 配置 Cloud Sandbox 的 CPU 和内存规格。
@@ -56,7 +56,7 @@ DefaultConfig:
     Type: "always_allow"
 ```
 
-Runtime 镜像需提供 `veadk.cloud.harness_app.server` 的 Harness App，支持会话绑定，并通过 Runtime KeyAuth 调用。选择未启用 Harness Identity 的镜像，Identity 模式暂不支持本例的三 ID 会话绑定。Cloud Sandbox 需支持 AIO Sandbox 接口；Runtime 执行角色需具备模型调用、读取 Harness / Environment 配置和管理工具实例的权限。
+Runtime 镜像需提供 Harness App，支持 `agentId`、`environmentId` 和 `agentVersion` 会话绑定，并通过 Runtime KeyAuth 调用。省略 `runtime_template.image_url` 使用平台当前启用的默认镜像；2026-12-02 PROD 北京回读为 `harness-runtime:0.6.6`，不代表所有环境的最新发布版本。旧版 `workspaceId` / `harnessId` 绑定协议不适用本例。Cloud Sandbox 需支持 AIO Sandbox 接口；Runtime 执行角色需具备模型调用、读取 Agent / Environment 配置和管理工具实例的权限。
 
 本例暂不透传 `environment.network` 和 `runtime_template.network`。如需访问业务 VPC，须在平台完成对应 Sandbox 的网络接入和访问权限配置。
 
@@ -88,7 +88,7 @@ python run.py create-environment
 python run.py create-agent
 ```
 
-保存模型、系统提示词和工具配置，取得 `AgentID` 和 `AgentVersion`，供运行 Direct 模式时绑定会话。Harness App 的会话协议仍使用 `harnessId` 字段，其值填写返回的 `AgentID`。
+保存模型、系统提示词和工具配置，取得 `AgentID` 和 `AgentVersion`，供运行 Direct 模式时通过 `agentId` 和 `agentVersion` 绑定会话。
 
 ### 4. CreateSessionStore
 
@@ -116,7 +116,7 @@ python run.py create-runtime-template
 python run.py create-session
 ```
 
-向 Runtime 创建会话，将 `workspaceId`、`harnessId` 和 `environmentId` 作为顶层字段传入，遵循 ADK 的驼峰命名规范。服务端加载 Harness 和 Environment 配置，并绑定到当前 Session。
+向 Runtime 创建会话，将 `agentId`、`environmentId` 和已记录的 `agentVersion` 作为顶层字段传入。服务端加载对应版本的 Agent 和 Environment 配置，并绑定到当前 Session；示例回读响应的绑定字段后才将会话标记为就绪。
 
 ### 2. 调用 run_sse
 

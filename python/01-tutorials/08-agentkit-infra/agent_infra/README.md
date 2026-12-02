@@ -16,7 +16,7 @@
 
 本例介绍手脑分离的 Direct 模式：Agent 在 Runtime 的 Harness App 中思考和编排，通过远程调用让 Sandbox 执行文件读写和命令；需要访问业务内网时，由 Sandbox 接入业务 VPC。操作主线为 `CreateAgent → 创建 Session → /run_sse`，完整步骤见 [Direct 教程](01_direct_mode/README.md)。
 
-控制面统一使用 AKX 的 Agent 接口：创建返回 `AgentID` / `AgentVersion`，清理调用 `ArchiveAgent`。旧 `create-harness` 命令作为 `create-agent` 的兼容入口；配置中的 `harness` 和本地状态键继续沿用，支持已有资源续跑。Direct 的 Harness App 协议仍使用 `harnessId` 绑定字段，其值为 `AgentID`。切换 Action 不代表自动启用工作负载身份或 TIP，相关能力取决于后端部署版本和配置。
+控制面统一使用 AKX 的 Agent 接口：创建返回 `AgentID` / `AgentVersion`，清理调用 `ArchiveAgent`。旧 `create-harness` 命令作为 `create-agent` 的兼容入口；配置中的 `harness` 和本地状态键继续沿用，支持已有资源续跑。Direct 的 Harness App 使用 `agentId` / `agentVersion` 绑定字段。切换 Action 不代表自动启用工作负载身份或 TIP，相关能力取决于后端部署版本和配置。
 
 ```mermaid
 flowchart LR
@@ -66,7 +66,7 @@ flowchart LR
 2. `CreateEnvironment`：根据模式创建 Cloud 或 SelfHosted。Cloud 等待自动创建的 Sandbox Ready；SelfHosted 只登记环境。
 3. `CreateAgent`：保存模型、提示词和工具配置，供创建 Session 时绑定。
 4. `CreateRuntimeTemplate`：先准备 SessionStore 和执行角色。模板接口返回 `RuntimeId` 后，用 `GetRuntime` 等待 Ready。
-5. `CreateSession`：Direct 在 Harness App 创建，通过顶层字段 `workspaceId`、`harnessId` 和 `environmentId` 绑定 Workspace、Harness 和 Environment；队列模式先创建 Environment API Key，再通过 APIG 创建。
+5. `CreateSession`：Direct 在 Harness App 创建，通过顶层字段 `agentId`、`environmentId` 和已记录的 `agentVersion` 绑定 Agent 版本和 Environment；队列模式先创建 Environment API Key，再通过 APIG 创建。
 6. `run-sse`：Direct 请求 `/run_sse`；队列模式把用户消息提交到 `/events`，再按回执的序号订阅 `/events/stream`，避免把历史回复误认成本轮输出。
 
 ## Agent 能力
@@ -161,7 +161,7 @@ test -f config.yaml ||
   install -m 600 config.yaml.example config.yaml
 ```
 
-填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。公开 AKX 创建和列表使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目，响应不要求返回 Workspace。Direct Harness App 的 `workspaceId` 绑定契约保持不变，须通过 `workspace_id` 显式提供已有绑定。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Harness 前须填写 `harness.model.api_key_name`，即方舟 Key 的名称。Direct 使用 `harness.model.api_key` 或 Runtime IAM，填写 Key 名称时按名称取 Key；镜像要求见该模式教程。`${变量名}` 在本地执行命令时解析，因此应在创建 Runtime 前设置相应环境变量。
+填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。公开 AKX 创建和列表使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目，响应不要求返回 Workspace。Direct Harness App 使用 Agent 绑定协议，`workspace_id` 仅保留为可选的旧状态兼容字段。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Harness 前须填写 `harness.model.api_key_name`，即方舟 Key 的名称。Direct 使用 `harness.model.api_key` 或 Runtime IAM，填写 Key 名称时按名称取 Key；镜像要求见该模式教程。`${变量名}` 在本地执行命令时解析，因此应在创建 Runtime 前设置相应环境变量。
 
 顶层 `route` 描述 APIG Endpoint 的复用和创建参数。API 调用凭据留在 `volcengine`，Runtime、Environment、SessionStore 的规格和网络留在各自配置段。旧的 `environment` 下的 Route 字段仍兼容读取，但不能与顶层 `route` 配置不同值。
 
