@@ -70,7 +70,7 @@ Runtime 镜像需提供 Harness App，支持 `agentId`、`environmentId` 和 `ag
 python run.py create-route
 ```
 
-已有 Endpoint 时复用；有多个时设置 `route.endpoint_id`，没有时设置 `route.apig_gateway_id` 后调用 `CreateRoute`。Direct 会话走 Runtime Endpoint，因此可以跳过这一步。
+已有 Endpoint 时复用；有多个时设置 `environment.endpoint_id`，没有时设置 `environment.apig_gateway_id` 后调用 `CreateRoute`。Cloud Sandbox 创建依赖就绪 Endpoint，需要先完成这一步；Direct 会话使用 Runtime 自己的 Endpoint。
 
 ### 2. CreateEnvironment（Cloud）
 
@@ -82,15 +82,7 @@ python run.py create-environment
 
 `run.py` 发送 `Config.Type=Cloud` 的环境创建命令。
 
-### 3. CreateAgent
-
-```bash
-python run.py create-agent
-```
-
-保存模型、系统提示词和工具配置，取得 `AgentID` 和 `AgentVersion`，供运行 Direct 模式时通过 `agentId` 和 `agentVersion` 绑定会话。
-
-### 4. CreateSessionStore
+### 3. CreateSessionStore
 
 ```bash
 python run.py create-session-store
@@ -98,13 +90,23 @@ python run.py create-session-store
 
 创建 `SERVERLESS_PG` 类型的 SessionStore，等待 `Ready`，保存 `SessionStoreId`。
 
-### 5. CreateRuntimeTemplate
+### 4. CreateRuntimeTemplate
 
 ```bash
 python run.py create-runtime-template
 ```
 
 准备 IAM 执行角色，使用 `SessionStoreId` 和 Sandbox `ToolId` 创建 Runtime，再通过 `GetRuntime` 等待 `Ready`。
+
+### 5. CreateAgent
+
+```bash
+python run.py create-agent
+```
+
+使用前面创建的 `RuntimeId` 和 `EnvironmentId` 创建 Agent，保存模型、系统提示词和工具配置，并核验返回的绑定。取得 `AgentID` 和 `AgentVersion`，供运行 Direct 模式时绑定会话。
+
+脚本自动从本轮状态读取两个 ID，无需在配置中手动填写。Runtime 必须为 `Ready`，Environment 必须为 `Active`。重复执行会通过 `GetAgent` 核验已有绑定；旧流程创建的未绑定 Agent 需在 `cleanup` 后按新顺序重建。
 
 五步完成后，继续下一节。资源 ID 保存在 `../.local/direct/resources.json`；Runtime 的 Endpoint 和调用凭证由脚本读取，无需手动复制。
 

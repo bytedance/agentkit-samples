@@ -603,14 +603,24 @@ def create_harness(
     state: dict[str, Any],
     config: ExampleConfig,
     *,
+    runtime_id: str = "",
+    environment_id: str = "",
     json_output: bool = False,
 ) -> None:
-    """通过 CreateAgent 创建行为配置；本地 harness 状态键保留以支持续跑。"""
+    """创建 Agent，可选绑定 Runtime 和默认环境；续跑时回读并核验指定绑定。"""
     names = state["names"]
     tokens = state["tokens"]
+    binding = {}
+    if runtime_id:
+        binding["RuntimeId"] = runtime_id
+    if environment_id:
+        binding["EnvironmentId"] = environment_id
     if not state["resources"].get("harness", {}).get("id"):
-        emit("request", "创建 Harness", json_output=json_output, step=3)
-        with wait_progress("创建 Harness", json_output=json_output):
+        emit(
+            "request", "创建 Agent", json_output=json_output,
+            step=5 if state.get("sample_mode") == "direct" else 3,
+        )
+        with wait_progress("创建 Agent", json_output=json_output):
             harness = client.call(
                 "CreateAgent",
                 {
@@ -627,6 +637,7 @@ def create_harness(
                     "Skills": config.harness.skills,
                     "Metadata": {"purpose": "resource-to-chat-tutorial"},
                     "ClientToken": tokens["harness_create"],
+                    **binding,
                 },
             )
         harness_id = harness.get("AgentID")
@@ -641,6 +652,26 @@ def create_harness(
                 "version": harness.get("AgentVersion"),
                 "status": harness.get("Status"),
                 "owned": True,
+            },
+        )
+    elif binding:
+        harness = client.call(
+            "GetAgent", {"AgentID": state["resources"]["harness"]["id"]}
+        )
+    if binding:
+        if harness.get("Status") != "Active" or any(
+            harness.get(field) != value for field, value in binding.items()
+        ):
+            raise RuntimeError(
+                "Agent 的 RuntimeId / EnvironmentId 绑定与本轮资源不一致；"
+                "请执行 cleanup 后按新顺序重建"
+            )
+        update_resource(
+            state, "harness",
+            {
+                "runtime_id": runtime_id,
+                "environment_id": environment_id,
+                "version": harness.get("AgentVersion"),
             },
         )
     report_resource(state, "harness", json_output=json_output)

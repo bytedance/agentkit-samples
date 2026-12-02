@@ -136,7 +136,10 @@ def resource_steps(environment_type, direct):
             )
         steps["create-environment"] += " → 等待 Sandbox Ready"
     if direct:
-        steps["create-harness"] = "CreateAgent → 保存 AgentID / AgentVersion"
+        steps["create-harness"] = (
+            "检查 Runtime Ready / Environment Active → "
+            "CreateAgent（RuntimeId / EnvironmentId）→ 核验绑定 → 保存 AgentID / AgentVersion"
+        )
     if not direct:
         steps.update(
             {
@@ -156,7 +159,7 @@ def require_resource(resources, key, status, step):
 
 
 def create_resource_step(client, config, state, command, *, direct):
-    """逐步执行控制面调用；仅 Direct Runtime 绑定 Sandbox ToolId。"""
+    """执行控制面步骤；Direct 先创建 Runtime，再创建绑定 Runtime 和环境的 Agent。"""
     resources = state["resources"]
     if command == "create-route":
         _prepare_endpoint(
@@ -175,12 +178,24 @@ def create_resource_step(client, config, state, command, *, direct):
     elif command == "create-session-store":
         _create_session_store(client, state, config, json_output=False)
     elif command == "create-harness":
-        require_resource(resources, "environment", "Active", "create-environment")
-        create_harness(client, state, config)
+        environment = require_resource(
+            resources, "environment", "Active", "create-environment"
+        )
+        if direct:
+            runtime = require_resource(
+                resources, "runtime", "Ready", "create-runtime-template"
+            )
+            create_harness(
+                client, state, config,
+                runtime_id=runtime["id"], environment_id=environment["id"],
+            )
+            state["status"] = "control_plane_ready"
+            save_state(state)
+        else:
+            create_harness(client, state, config)
     elif command == "create-runtime-template":
         tool_id = ""
         if direct:
-            require_resource(resources, "harness", "Active", "create-harness")
             sandbox = require_resource(
                 resources, "environment_resource", "Ready", "create-environment"
             )
@@ -191,9 +206,6 @@ def create_resource_step(client, config, state, command, *, direct):
             resources, "session_store", "Ready", "create-session-store"
         )
         create_runtime_template(client, state, config, store["id"], tool_id=tool_id)
-        if direct:
-            state["status"] = "control_plane_ready"
-            save_state(state)
     elif command == "create-api-key":
         require_resource(resources, "endpoint", "ready", "create-route")
         environment = require_resource(
@@ -398,7 +410,7 @@ def execute(mode):
         create_resource_step(client, config, state, args.command, direct=direct)
         return
     if state.get("status") not in {"control_plane_ready", "resources_ready"}:
-        step = "create-runtime-template" if direct else "create-api-key"
+        step = "create-agent" if direct else "create-api-key"
         raise RuntimeError(f"控制面资源未就绪，请先检查 {step} 的结果")
     if direct:
         direct_session(client, state, args.command, args.prompt)
