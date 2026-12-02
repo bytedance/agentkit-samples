@@ -38,13 +38,13 @@ python run.py create-environment
 
 创建 `Config.Type=SelfHosted` 的 Environment，等待 `Active`。工具 Sandbox 由后续部署的 Dispatcher 按需启动。
 
-### 3. CreateHarness
+### 3. CreateAgent
 
 ```bash
-python run.py create-harness
+python run.py create-agent
 ```
 
-保存模型、工具和 Agent Loop 配置，记录 `HarnessId` 供创建会话使用。
+保存模型、工具和 Agent Loop 配置，记录 `AgentID` 和 `AgentVersion` 供创建会话使用。
 
 ### 4. CreateSessionStore
 

@@ -1,7 +1,7 @@
 # Deployment Cloud 模式
 
 本案例对齐 2026-11-28 AKX `02d528b1`：CreateDeployment 使用 `AgentID` /
-`AgentVersion`，可引用 CreateHarness 返回的 HarnessId/HarnessVersion；
+`AgentVersion`，直接使用 CreateAgent 返回的 AgentID/AgentVersion；
 Deployment/DeploymentRun 仅创建和列表在签名前固定 ProjectName；
 Get/Update/Archive/Pause/Unpause/Run 按账号和资源 ID 定位，不发送项目或 Workspace。
 
@@ -82,7 +82,7 @@ export VOLCENGINE_SECRET_KEY=
 其他字段可保留模板默认值：`control.host`、`region`、`session_store.project_name`、
 资源规格、镜像、轮询参数等。`runtime.app_name` 保持 `harness_agent`。
 
-**各步骤返回的 EnvironmentId、ToolId、SessionStoreId、RuntimeId、HarnessId、
+**各步骤返回的 EnvironmentId、ToolId、SessionStoreId、RuntimeId、AgentID、
 DeploymentId 和 SessionId 自动保存，后续步骤直接使用，不需要手工复制回配置。**
 `runtime.session_store_id` 仅兼容旧配置，新用户使用 `session_store.id` 或前一步创建结果即可。
 
@@ -121,7 +121,7 @@ python run.py create-route
 python run.py create-environment
 python run.py create-session-store
 python run.py create-runtime
-python run.py create-harness
+python run.py create-agent
 python run.py create-deployment
 ```
 
@@ -131,7 +131,7 @@ python run.py create-deployment
 | `create-environment` | 创建或复用 Cloud Environment，等待自动 Sandbox Ready | EnvironmentId、实际 ToolId |
 | `create-session-store` | 创建或复用 SERVERLESS_PG SessionStore，等待 Ready | SessionStoreId |
 | `create-runtime` | 使用执行角色、SessionStore 和 Cloud ToolId 创建 Runtime，等待 Ready | RuntimeId |
-| `create-harness` | 配置模型和工具，绑定 Environment/Runtime | HarnessId、固定版本、触发者标识 |
+| `create-agent` | 通过 CreateAgent 配置模型和工具，绑定 Environment/Runtime | AgentID、AgentVersion、触发者标识 |
 | `create-deployment` | 固定 Harness 版本、目标资源和首轮任务 | DeploymentId |
 
 复用 Runtime 时可跳过 `create-session-store`。该 Runtime 必须已经配置实际 Cloud 工具

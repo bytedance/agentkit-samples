@@ -22,7 +22,7 @@ def main() -> None:
                 "DeleteRuntime / 等待 GetRuntime 返回 404",
                 "DeleteSessionStore / 等待删除完成",
                 "清理 Environment 及本次记录的关联资源",
-                "ArchiveHarness",
+                "ArchiveAgent",
                 "retain Endpoint",
                 "清空 YAML 运行时配置和两个 curl 脚本的连接配置",
             ],

@@ -777,7 +777,7 @@ function confirmDelete(kind, item, operation = "delete") {
   $("confirm-text").textContent =
     `${item.Name || item.title || deleting.id} (${deleting.id})。` +
     (operation === "archive"
-      ? "此操作调用 ArchiveHarness，归档后不能创建新 Session，历史版本保留。"
+      ? "此操作调用 ArchiveAgent，归档后不能创建新 Session，历史版本保留。"
       : kind === "sessions"
         ? "会先归档停止活动工作，再提交异步删除。"
         : kind === "keys"
@@ -1195,7 +1195,7 @@ function renderQuickOptions() {
     quick.ids[kind] = select.value;
   }
   const harness = quickSelected("harnesses");
-  $("quick-harness-summary").textContent = harness ? `已选择 ${harness.Name || harness.HarnessId} · Active` : "尚未选择 Harness。可创建新 Harness，或刷新资源列表。";
+  $("quick-harness-summary").textContent = harness ? `已选择 ${harness.Name || harness.AgentID} · Active` : "尚未选择 Harness。可创建新 Harness，或刷新资源列表。";
 }
 async function loadQuickResources() {
   const boot = await refreshBootstrap();

@@ -8,7 +8,7 @@ Get/Update/Delete/Archive/Run 及版本列表按账号和资源 ID 定位，不�
 Workspace 选择器。响应不要求返回 Workspace。
 `CreateRuntimeTemplate` 使用项目并只返回 `RuntimeId`，模板的
 Get/List/Update/Delete 已下线，后续使用 Runtime 生命周期接口。
-Deployment 使用 AgentID/AgentVersion（可引用 CreateHarness 返回的 ID 和版本），
+Deployment 使用 CreateAgent 返回的 AgentID/AgentVersion，
 Deployment/DeploymentRun 仅创建和列表发送项目。Skill 管理
 Action 已下线，现有技能内容读取走数据面 SkillVersion 接口。
 Session 创建使用 `project_name`，本地运行状态按项目分隔。
@@ -181,7 +181,7 @@ ANTHROPIC_ENVIRONMENT_KEY=<明文 Env Key>
   `environment.apig_gateway_id`（契约必填，实际网关由服务端配置决定）。
 - `CreateEnvironment` 使用所选模式；Cloud 使用 YAML 规格，SelfHosted 只发送 Type。
 - 两种模式都确认 Env Active，只有 Cloud 等待 Sandbox 就绪。
-- `CreateHarness` 使用 YAML 中的模型、AgentLoop、System、Tools、Skills 和 MCP。
+- `CreateAgent` 使用 YAML 中的模型、AgentLoop、System、Tools、Skills 和 MCP；清理调用 `ArchiveAgent`，本地 `harness` 状态键保留以支持续跑。
 - `CreateSessionStore` 创建托管 Serverless PostgreSQL，轮询 `GetSessionStore`
   直到 `Ready`。状态文件只保存其 ID 和公开元数据，不保存数据库凭据。
 - 准备 Runtime 时查询固定名称 Runtime Role，不存在时创建并附加 Runtime 系统策略。

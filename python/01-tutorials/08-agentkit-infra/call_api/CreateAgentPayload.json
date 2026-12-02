@@ -1,6 +1,6 @@
 {
   "Name": "Agent_script_zip_demo",
-  "Description": "CreateHarness sample with an external zip skill package.",
+  "Description": "CreateAgent sample with an external zip skill package.",
   "Model": {
     "Id": "doubao-seed-2-1-turbo-260628",
     "Provider": "openai",
@@ -29,7 +29,7 @@
   "KnowledgeContexts": [],
   "Payload": {},
   "Metadata": {
-    "source": "call_api/CreateHarness.py",
+    "source": "call_api/CreateAgent.py",
     "agentkit.console.ark_key_name": ""
   },
   "AgentLoop": "adk",

@@ -1,6 +1,6 @@
-# CreateHarness API 调用样例
+# CreateAgent API 调用样例
 
-本目录演示如何直接调用 Harness Infra 控制面 `CreateHarness` TOP API。
+本目录演示如何直接调用 AKX 控制面 `CreateAgent` TOP API。
 适合只验证 Harness 创建请求体、签名和接口返回，不包含 Endpoint、
 Environment、Runtime、SessionStore 和 Session 的完整资源编排。
 
@@ -8,15 +8,16 @@ Environment、Runtime、SessionStore 和 Session 的完整资源编排。
 
 | 文件 | 用途 |
 | --- | --- |
-| `CreateHarness.py` | 使用火山 AK/SK 签名并调用 `CreateHarness` |
-| `CreateHarnessPayload.json` | 可直接提交的完整 `CreateHarness` 请求体示例 |
+| `CreateAgent.py` | 使用火山 AK/SK 签名并调用 `CreateAgent` |
+| `CreateAgentPayload.json` | 可直接提交的完整 `CreateAgent` 请求体示例 |
+| `CreateHarness.py` | 旧文件名兼容入口，实际调用 `CreateAgent` |
 
 ## 前置条件
 
-- 已准备火山账号 AK/SK，并拥有 Harness Infra `CreateHarness` 权限。
+- 已准备火山账号 AK/SK，并拥有 AKX `CreateAgent` 权限。
 - 已确认目标 Region，默认 `cn-beijing`。
 - 可通过 `--project-name` 或 `AGENTKIT_PROJECT_NAME` 指定项目，省略为 `default`。
-- `CreateHarness` 当前兼容但已弃用；新接入应使用 `CreateAgent`。
+- `CreateHarness` 当前兼容但已弃用；本例已迁移到 `CreateAgent`，返回 `AgentID` / `AgentVersion`。
 - 如果要绑定运行环境，需要提前准备可用的 `RuntimeId` 和 `EnvironmentId`。
 
 凭据优先从命令行读取，也可使用环境变量：
@@ -39,13 +40,13 @@ export VOLCENGINE_SESSION_TOKEN="..."
 使用示例 JSON 请求体：
 
 ```bash
-python CreateHarness.py --body-json-file CreateHarnessPayload.json
+python CreateAgent.py --body-json-file CreateAgentPayload.json
 ```
 
 也可以通过参数生成请求体：
 
 ```bash
-python CreateHarness.py \
+python CreateAgent.py \
   --name "api-demo-harness" \
   --model-id "doubao-seed-2-1-turbo-260628" \
   --model-base-url "https://ark.cn-beijing.volces.com/api/v3" \
@@ -56,8 +57,8 @@ python CreateHarness.py \
 提交前可先打印请求体，不访问网络：
 
 ```bash
-python CreateHarness.py \
-  --body-json-file CreateHarnessPayload.json \
+python CreateAgent.py \
+  --body-json-file CreateAgentPayload.json \
   --dry-run
 ```
 
@@ -82,4 +83,4 @@ uv run --with rich --with requests --with pyyaml --with 'anthropic==1.5.0' \
 
 - 不要提交真实 AK/SK、STS Token、模型 Key 或 Environment Key。
 - `ClientToken` 只用于同一请求体的失败重试；修改请求体后应使用新的 token。
-- `CreateHarnessPayload.json` 中的 ID 是占位值，真实调用前需要替换为目标账号下的资源 ID。
+- `CreateAgentPayload.json` 中的 ID 是占位值，真实调用前需要替换为目标账号下的资源 ID。

@@ -1,7 +1,7 @@
 # Harness Infra: From Resource Creation to a Real Conversation
 
 Deployment requests use `AgentID` / `AgentVersion`, referencing the ID/version
-returned by CreateHarness when applicable. All Deployment and DeploymentRun
+returned by CreateAgent. All Deployment and DeploymentRun
 creation and listing requests carry ProjectName. Skill management Actions are retired;
 existing SkillVersion content is read through the data plane.
 

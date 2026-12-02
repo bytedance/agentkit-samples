@@ -381,8 +381,8 @@ class FlowTests(unittest.TestCase):
                 200,
                 top(
                     {
-                        "HarnessId": "agent_demo",
-                        "HarnessVersion": 1,
+                        "AgentID": "agent_demo",
+                        "AgentVersion": 1,
                         "Status": "Active",
                     }
                 ),
@@ -616,7 +616,7 @@ class FlowTests(unittest.TestCase):
                     200,
                     top(
                         {
-                            "HarnessId": "agent_demo",
+                            "AgentID": "agent_demo",
                             "Status": "Archived",
                         }
                     ),
@@ -636,7 +636,7 @@ class FlowTests(unittest.TestCase):
         scoped = {
             "CreateEnvironment",
             "ListEnvironmentResources",
-            "CreateHarness",
+            "CreateAgent",
             "CreateRuntimeTemplate",
         }
         for request in self.requests:
@@ -676,7 +676,7 @@ class FlowTests(unittest.TestCase):
                 "GetEnvironment",
                 "ListEnvironmentResources",
                 "GetEnvironmentResource",
-                "CreateHarness",
+                "CreateAgent",
                 "CreateSessionStore",
                 "GetSessionStore",
                 "GetRole",
@@ -777,7 +777,7 @@ class FlowTests(unittest.TestCase):
                 "GetEnvironmentResource",
                 "DeleteEnvironment",
                 "GetEnvironment",
-                "ArchiveHarness",
+                "ArchiveAgent",
             ],
         )
         cleared_config = yaml.safe_load(self.config.read_text())

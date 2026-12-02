@@ -630,7 +630,7 @@ class Sample:
         runtime_cfg = cfg["runtime"]
         harness_id = self.create(
             "harness",
-            "CreateHarness",
+            "CreateAgent",
             {
                 "Name": prefix + "-harness",
                 "Description": "Cloud Deployment 两轮 bash 验收",
@@ -659,9 +659,9 @@ class Sample:
                 "EnvironmentId": env_id,
                 "RuntimeId": runtime_id,
             },
-            "HarnessId",
+            "AgentID",
         )
-        harness = self.top.call("GetHarness", {"HarnessId": harness_id})
+        harness = self.top.call("GetAgent", {"AgentID": harness_id})
         user_id = runtime_cfg.get("user_id") or (harness.get("Metadata") or {}).get(
             "sys:agentkit:creator"
         )
@@ -669,7 +669,7 @@ class Sample:
             raise ValueError("Harness 未返回触发者标识，请显式填写 runtime.user_id")
         runtime_cfg["user_id"] = str(user_id)
         self.state["deployment_user_id"] = str(user_id)
-        version = harness.get("HarnessVersion") or harness.get("Version")
+        version = harness.get("AgentVersion")
         if not isinstance(version, int) or version <= 0:
             raise RuntimeError("Harness 响应缺少有效版本")
         resources["harness"]["version"] = version
@@ -1264,7 +1264,7 @@ class Sample:
                     self.persist()
         self.delete_logical_sessions()
         for kind, action, field in (
-            ("harness", "ArchiveHarness", "HarnessId"),
+            ("harness", "ArchiveAgent", "AgentID"),
             ("runtime", "DeleteRuntime", "RuntimeId"),
             ("session_store", "DeleteSessionStore", "SessionStoreId"),
             ("sandbox", "DeleteEnvironmentResource", "ResourceId"),
@@ -1319,6 +1319,7 @@ def main() -> None:
             "create-session-store",
             "create-runtime",
             "create-harness",
+            "create-agent",
             "create-deployment",
             "run-deployment",
             "create-session",
@@ -1349,6 +1350,9 @@ def main() -> None:
         help="get-session / verify-session 选择已有 Run，适用于定时任务；不会触发新 Run",
     )
     args = parser.parse_args()
+    # 对外推荐 Agent 命令，内部状态和旧命令继续支持已有验收记录续跑。
+    if args.command == "create-agent":
+        args.command = "create-harness"
     if args.run_id is not None and args.command not in {
         "get-session",
         "verify-session",

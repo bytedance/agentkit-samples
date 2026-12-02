@@ -32,6 +32,7 @@ NOT_FOUND_CODES = {
     "InvalidApiKey.NotFound",
     "InvalidEnvironment.NotFound",
     "InvalidHarness.NotFound",
+    "InvalidAgent.NotFound",
     "ResourceNotFound",
 }
 REQUIRED_SANDBOX_TOOLS = ("write", "edit", "read", "grep", "glob", "bash")
@@ -605,14 +606,14 @@ def create_harness(
     *,
     json_output: bool = False,
 ) -> None:
-    """创建队列模式使用的 Harness；重跑时复用已记录的 ID。"""
+    """通过 CreateAgent 创建行为配置；本地 harness 状态键保留以支持续跑。"""
     names = state["names"]
     tokens = state["tokens"]
     if not state["resources"].get("harness", {}).get("id"):
         emit("request", "创建 Harness", json_output=json_output, step=3)
         with wait_progress("创建 Harness", json_output=json_output):
             harness = client.call(
-                "CreateHarness",
+                "CreateAgent",
                 {
                     "Name": names["harness"],
                     "Description": "Harness Infra resource-to-chat HTTP tutorial",
@@ -629,16 +630,16 @@ def create_harness(
                     "ClientToken": tokens["harness_create"],
                 },
             )
-        harness_id = harness.get("HarnessId")
+        harness_id = harness.get("AgentID")
         if not isinstance(harness_id, str) or harness.get("Status") != "Active":
-            raise RuntimeError("CreateHarness did not return an active Harness")
+            raise RuntimeError("CreateAgent did not return an active Agent")
         update_resource(
             state,
             "harness",
             {
                 "id": harness_id,
                 "name": harness.get("Name") or names["harness"],
-                "version": harness.get("HarnessVersion"),
+                "version": harness.get("AgentVersion"),
                 "status": harness.get("Status"),
                 "owned": True,
             },
@@ -1433,9 +1434,9 @@ def cleanup_resources(
         try:
             with wait_progress("归档 Harness", json_output=json_output):
                 archived = client.call(
-                    "ArchiveHarness",
+                    "ArchiveAgent",
                     {
-                        "HarnessId": harness["id"],
+                        "AgentID": harness["id"],
                         "ClientToken": tokens["harness_archive"],
                     },
                 )

@@ -75,7 +75,18 @@ def restore_run_config(config, client, state):
         client.config = replace(client.config, workspace_id=workspace)
         config = replace(config, control=client.config)
     if state.get("control_scope") != client.scope:
-        raise RuntimeError("本轮状态与共享配置中的控制面地址或项目不一致")
+        # 旧版以 Workspace 记录 scope；只在地址、地域、服务、版本和绑定精确
+        # 匹配且未切换到显式项目时迁移，其他范围差异仍拒绝续跑。
+        legacy_scope = f"{client.scope}/workspace/{workspace}" if workspace else ""
+        if (
+            not client.config.project_name
+            and workspace == config.control.workspace_id
+            and state.get("control_scope") == legacy_scope
+        ):
+            state["control_scope"] = client.scope
+            save_state(state)
+        else:
+            raise RuntimeError("本轮状态与共享配置中的控制面地址或项目不一致")
     key_id = state["resources"].get("api_key", {}).get("id")
     key = ""
     if key_id and key_path().is_file():
@@ -125,11 +136,11 @@ def resource_steps(environment_type, direct):
             )
         steps["create-environment"] += " → 等待 Sandbox Ready"
     if direct:
-        steps["create-harness"] = "CreateHarness → 保存 HarnessId"
+        steps["create-harness"] = "CreateAgent → 保存 AgentID / AgentVersion"
     if not direct:
         steps.update(
             {
-                "create-harness": "CreateHarness → 保存 HarnessId",
+                "create-harness": "CreateAgent → 保存 AgentID / AgentVersion",
                 "create-api-key": "CreateAPIKey → 保存 Environment Key",
             }
         )
@@ -314,15 +325,16 @@ def execute(mode):
         ),
         "cleanup": (
             "删除 Harness App Session → DeleteRuntime → DeleteSessionStore → "
-            "DeleteEnvironmentResource → DeleteEnvironment → ArchiveHarness；保留 Route / IAM 角色"
+            "DeleteEnvironmentResource → DeleteEnvironment → ArchiveAgent；保留 Route / IAM 角色"
             if direct
             else "删除 APIG Session → DeleteAPIKey → DeleteRuntime → DeleteSessionStore → "
             + ("回收 Cloud Sandbox → " if not selfhost else "")
-            + "DeleteEnvironment → ArchiveHarness；保留 Route / IAM 角色"
+            + "DeleteEnvironment → ArchiveAgent；保留 Route / IAM 角色"
         ),
     }
     if selfhost:
         plans["dispatcher"] = "内置 Dispatcher：CreateTool → CreateRuntime → 等待 Ready"
+    plans["create-agent"] = plans["create-harness"]
     cli = argparse.ArgumentParser(description=f"AgentKit Infra / {mode}")
     cli.add_argument("command", choices=plans)
     cli.add_argument(
@@ -330,6 +342,9 @@ def execute(mode):
     )
     cli.add_argument("--prompt", default="请只回复 AGENT_INFRA_OK")
     args = cli.parse_args()
+    # 新教程使用 create-agent，旧命令复用同一执行分支和持久化状态。
+    if args.command == "create-agent":
+        args.command = "create-harness"
     path = configure_paths(mode)
     if args.dry_run:
         print(f"{mode}: {plans[args.command]}\n配置：{path}")

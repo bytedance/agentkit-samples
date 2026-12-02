@@ -61,7 +61,7 @@ EnvironmentResource 页面提供关联资源组的查询、创建、详情与删
 | 资源 | Create | List / Get | Delete |
 | --- | --- | --- | --- |
 | Endpoint | `CreateRoute` | `ListEndpoints`；详情遍历列表按 `EndpointId` 匹配 | `DeleteEndpoint`，请求 ApigGatewayId |
-| Harness | `CreateHarness` | `ListHarnesses` / `GetHarness` | `DeleteHarness`，请求 HarnessId；独立归档按钮调用 ArchiveHarness |
+| Harness（Agent 配置） | `CreateAgent` | `ListAgents` / `GetAgent` | `DeleteAgent`，请求 AgentID；独立归档按钮调用 ArchiveAgent |
 | SessionStore | `CreateSessionStore` | `ListSessionStores` / `GetSessionStore` | `DeleteSessionStore` |
 | Runtime | `CreateRuntimeTemplate`，返回 RuntimeId | `ListRuntimes` / `GetRuntime` | `DeleteRuntime`，仅请求 RuntimeId |
 | Environment | `CreateEnvironment` | `ListEnvironments` / `GetEnvironment` | `DeleteEnvironment` |
@@ -79,7 +79,7 @@ SessionStore 列表按 `SessionStores/NextToken` 分页，支持 `ProjectName`�
 
 删除顺序为 Session → Runtime → SessionStore；Environment 的关联资源仍需单独清理。Harness 支持永久删除，包括已归档对象。受理后需要刷新确认最终状态。
 
-创建窗口预填模型、工具、计算规格等本地配置。基础表单与完整 JSON 双向同步。Runtime Envs、环境 EnvVars 默认在服务端继承；在完整 JSON 显式填写空对象可清空。删除需输入准确资源 ID。DeleteRuntime 不接受 Reason 或 ClientToken，DeleteHarness 只发送 HarnessId。支持 ClientToken 的请求在同一弹窗重试时保留原 token。
+创建窗口预填模型、工具、计算规格等本地配置。基础表单与完整 JSON 双向同步。Runtime Envs、环境 EnvVars 默认在服务端继承；在完整 JSON 显式填写空对象可清空。删除需输入准确资源 ID。DeleteRuntime 不接受 Reason 或 ClientToken，DeleteAgent 只发送 AgentID。支持 ClientToken 的请求在同一弹窗重试时保留原 token。
 
 云资源可能异步创建或删除。请求成功后应刷新列表/详情确认 `Ready`、`Active` 或 `404`；受理并不表示底层实例已经创建或删除完毕。删除有依赖的资源可能返回冲突，不自动级联删除其他资源。
 

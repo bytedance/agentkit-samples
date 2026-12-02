@@ -43,12 +43,12 @@ CATALOG = {
     },
     "harnesses": {
         "label": "Harness",
-        "id": "HarnessId",
-        "create": "CreateHarness",
-        "list": "ListHarnesses",
-        "get": "GetHarness",
-        "archive": "ArchiveHarness",
-        "delete": "DeleteHarness",
+        "id": "AgentID",
+        "create": "CreateAgent",
+        "list": "ListAgents",
+        "get": "GetAgent",
+        "archive": "ArchiveAgent",
+        "delete": "DeleteAgent",
         "filters": ["IncludeArchived", "Status", "ProjectName"],
     },
     "stores": {

@@ -82,13 +82,13 @@ python run.py create-environment
 
 `run.py` 发送 `Config.Type=Cloud` 的环境创建命令。
 
-### 3. CreateHarness
+### 3. CreateAgent
 
 ```bash
-python run.py create-harness
+python run.py create-agent
 ```
 
-保存模型、系统提示词和工具配置，取得 `HarnessId`，供运行 Direct 模式时绑定会话。
+保存模型、系统提示词和工具配置，取得 `AgentID` 和 `AgentVersion`，供运行 Direct 模式时绑定会话。Harness App 的会话协议仍使用 `harnessId` 字段，其值填写返回的 `AgentID`。
 
 ### 4. CreateSessionStore
 

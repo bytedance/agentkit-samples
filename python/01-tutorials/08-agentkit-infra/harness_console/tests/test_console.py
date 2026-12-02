@@ -219,7 +219,7 @@ def fixture(directory):
     }
     Upstream.rows["harnesses"] = {
         "harness-one": {
-            "HarnessId": "harness-one",
+            "AgentID": "harness-one",
             "Name": "通用助手",
             "Status": "Active",
             "AgentLoop": "adk",
@@ -399,8 +399,8 @@ class ConsoleTests(unittest.TestCase):
             parse_qs(urlsplit(c[1]).query).get("Action", [""])[0]
             for c in Upstream.calls
         ]
-        self.assertIn("ArchiveHarness", actions)
-        self.assertNotIn("DeleteHarness", actions)
+        self.assertIn("ArchiveAgent", actions)
+        self.assertNotIn("DeleteAgent", actions)
 
     def test_project_scope_reaches_lists_and_session_preset_but_not_get(self):
         """检查控制台实际发送的 TOP/REST 请求，不依赖 Workspace 响应字段。"""
@@ -413,7 +413,7 @@ class ConsoleTests(unittest.TestCase):
         self.console.list("harnesses")
         self.assertEqual(Upstream.calls[-1][2]["ProjectName"], "console-project")
         self.console.get("harnesses", "harness-one")
-        self.assertEqual(Upstream.calls[-1][2], {"HarnessId": "harness-one"})
+        self.assertEqual(Upstream.calls[-1][2], {"AgentID": "harness-one"})
         self.console.list("sessions", context=self.ctx)
         query = parse_qs(urlsplit(Upstream.calls[-1][1]).query)
         self.assertEqual(query["project_name"], ["console-project"])
@@ -607,7 +607,7 @@ class ConsoleTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(Upstream.calls), before + 1)
-        self.assertEqual(Upstream.calls[-1][2], {"HarnessId": "harness-one"})
+        self.assertEqual(Upstream.calls[-1][2], {"AgentID": "harness-one"})
         self.assertNotIn("harness-one", Upstream.rows["harnesses"])
 
     def test_session_chat_and_delete_protocol(self):
