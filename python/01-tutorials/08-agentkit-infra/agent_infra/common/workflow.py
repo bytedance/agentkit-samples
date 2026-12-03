@@ -598,6 +598,85 @@ def create_resources(
     )
 
 
+def agent_configuration(config: ExampleConfig) -> dict[str, Any]:
+    """将 YAML agent 的可更新字段转换为公开控制面请求。
+
+    输入：共享配置中的模型、系统提示词、工具、MCP 和 Skill。
+    输出：CreateAgent / UpdateAgent 共用的字段；空列表用于明确清空配置。
+    边界：不包含创建时的 AgentLoop、资源绑定或 Runtime 环境变量。
+    """
+    agent = config.harness
+    model = {"Id": agent.model_id, "BaseUrl": agent.model_base_url}
+    if agent.model_api_key_name:
+        model["ApiKeyName"] = agent.model_api_key_name
+    if agent.model_api_key:
+        model["ApiKey"] = agent.model_api_key
+    return {
+        "Model": model,
+        "System": agent.system_prompt,
+        "Tools": agent.tools,
+        "McpServers": agent.mcp_servers,
+        "Skills": agent.skills,
+    }
+
+
+def update_agent(
+    client: TopClient,
+    state: dict[str, Any],
+    config: ExampleConfig,
+) -> None:
+    """按 YAML agent 更新当前 Agent，并保存服务端返回的新版本。
+
+    前置：回读 Agent 的状态、执行器类型和当前版本；不采用本地旧版本覆盖。
+    并发：携带回读的 AgentVersion，由服务端拒绝并发修改造成的版本冲突。
+    边界：AgentLoop 只支持创建；不修改 Runtime、Environment 或已有会话。
+    """
+    recorded = state["resources"].get("harness", {})
+    agent_id = recorded.get("id")
+    if not agent_id:
+        raise RuntimeError("请先执行 create-agent")
+    current = client.call("GetAgent", {"AgentID": agent_id})
+    version = current.get("AgentVersion")
+    if (
+        current.get("AgentID") != agent_id
+        or current.get("Status") != "Active"
+        or not isinstance(version, int)
+        or isinstance(version, bool)
+        or version < 1
+    ):
+        raise RuntimeError("GetAgent 未返回当前 Active Agent 和有效版本，不能更新")
+    if current.get("AgentLoop") != config.harness.agent_loop:
+        raise RuntimeError(
+            "agent.agent_loop 仅支持创建时设置，不能通过 update-agent 修改"
+        )
+    updated = client.call(
+        "UpdateAgent",
+        {
+            "AgentID": agent_id,
+            "AgentVersion": version,
+            "ClientToken": uuid.uuid4().hex,
+            **agent_configuration(config),
+        },
+    )
+    new_version = updated.get("AgentVersion")
+    if (
+        updated.get("AgentID") != agent_id
+        or updated.get("Status") != "Active"
+        or not isinstance(new_version, int)
+        or isinstance(new_version, bool)
+        or new_version <= version
+    ):
+        raise RuntimeError("UpdateAgent 未返回当前 Active Agent 的新版本")
+    update_resource(
+        state,
+        "harness",
+        {"version": new_version, "status": "Active"},
+    )
+    print(f"Agent 已更新：{agent_id}，版本 {version} → {new_version}")
+    if (state.get("direct_session") or {}).get("ready"):
+        print("已有会话仍绑定原 Agent 版本；新版本用于后续新建会话。")
+
+
 def create_harness(
     client: TopClient,
     state: dict[str, Any],
@@ -617,7 +696,9 @@ def create_harness(
         binding["EnvironmentId"] = environment_id
     if not state["resources"].get("harness", {}).get("id"):
         emit(
-            "request", "创建 Agent", json_output=json_output,
+            "request",
+            "创建 Agent",
+            json_output=json_output,
             step=5 if state.get("sample_mode") == "direct" else 3,
         )
         with wait_progress("创建 Agent", json_output=json_output):
@@ -626,15 +707,8 @@ def create_harness(
                 {
                     "Name": names["harness"],
                     "Description": "Harness Infra resource-to-chat HTTP tutorial",
-                    "Model": {
-                        "Id": config.harness.model_id,
-                        "BaseUrl": config.harness.model_base_url,
-                    },
+                    **agent_configuration(config),
                     "AgentLoop": config.harness.agent_loop,
-                    "System": config.harness.system_prompt,
-                    "Tools": config.harness.tools,
-                    "McpServers": config.harness.mcp_servers,
-                    "Skills": config.harness.skills,
                     "Metadata": {"purpose": "resource-to-chat-tutorial"},
                     "ClientToken": tokens["harness_create"],
                     **binding,
@@ -667,7 +741,8 @@ def create_harness(
                 "请执行 cleanup 后按新顺序重建"
             )
         update_resource(
-            state, "harness",
+            state,
+            "harness",
             {
                 "runtime_id": runtime_id,
                 "environment_id": environment_id,
@@ -761,7 +836,6 @@ def _submit_runtime_template(
         runtime_request["Envs"] = {
             **config.runtime_template.envs,
             "MODEL_NAME": config.harness.model_id,
-            "MODEL_API_BASE": config.harness.model_base_url,
             "SYSTEM_PROMPT": config.harness.system_prompt,
             "RUNTIME": "adk",
             "HARNESS_SANDBOX_TOOL_ID": tool_id,

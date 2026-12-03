@@ -21,6 +21,7 @@ from .workflow import (
     create_harness,
     create_queue_session,
     create_runtime_template,
+    update_agent,
 )
 
 from .stream import HarnessApp, run_queue_sse
@@ -186,8 +187,11 @@ def create_resource_step(client, config, state, command, *, direct):
                 resources, "runtime", "Ready", "create-runtime-template"
             )
             create_harness(
-                client, state, config,
-                runtime_id=runtime["id"], environment_id=environment["id"],
+                client,
+                state,
+                config,
+                runtime_id=runtime["id"],
+                environment_id=environment["id"],
             )
             state["status"] = "control_plane_ready"
             save_state(state)
@@ -323,6 +327,7 @@ def execute(mode):
     steps = resource_steps(environment_type, direct)
     plans = {
         **steps,
+        "update-agent": "读取 YAML agent → GetAgent 核验版本 → UpdateAgent → 保存新 AgentVersion",
         "create-session": (
             "Runtime GET /list-apps → POST /apps/{app}/users/{user}/sessions/{id}"
             "（绑定 agentId / environmentId / agentVersion）"
@@ -367,7 +372,7 @@ def execute(mode):
         require_model_key_name=not direct
         and args.command in {"create-harness", "create-session"},
     )
-    if args.command != "cleanup":
+    if args.command not in {"cleanup", "update-agent"}:
         config = configure_integrations(
             config,
             mode,
@@ -406,6 +411,9 @@ def execute(mode):
         return
     if state.get("cleanup_started"):
         raise RuntimeError("本轮已开始清理，请先执行 cleanup 完成回收")
+    if args.command == "update-agent":
+        update_agent(client, state, config)
+        return
     if args.command in steps:
         create_resource_step(client, config, state, args.command, direct=direct)
         return

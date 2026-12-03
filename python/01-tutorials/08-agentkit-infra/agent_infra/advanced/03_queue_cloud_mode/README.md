@@ -16,7 +16,7 @@ test -f ../../config.yaml ||
   install -m 600 ../../config.yaml.example ../../config.yaml
 ```
 
-编辑 `agent_infra/` 下的 `../../config.yaml`，填写账号 AK/SK、地域、模型 ID、模型地址及 `harness.model.api_key_name`（方舟 Key 名称）。使用环境变量提供 AK/SK 时，将 YAML 中的对应字段留空。确认目标账号和地域已开通平台托管队列能力。
+编辑 `agent_infra/` 下的 `../../config.yaml`，填写账号 AK/SK、地域、模型 ID、模型地址及 `agent.model.api_key_name`（方舟 Key 名称）。模型地址和凭据写入 Agent，不注入 Runtime。使用环境变量提供 AK/SK 时，将 YAML 中的对应字段留空。确认目标账号和地域已开通平台托管队列能力。
 
 ## 逐步创建资源
 

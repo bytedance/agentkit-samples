@@ -478,9 +478,7 @@ def create_harness_body(
 
 
 def parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="通过 AKX TOP API 创建 Agent。"
-    )
+    parser = argparse.ArgumentParser(description="通过 AKX TOP API 创建 Agent。")
     parser.add_argument("--access-key", default="", help="Volcengine Access Key.")
     parser.add_argument("--secret-key", default="", help="Volcengine Secret Key.")
     parser.add_argument("--session-token", default="", help="Optional STS token.")

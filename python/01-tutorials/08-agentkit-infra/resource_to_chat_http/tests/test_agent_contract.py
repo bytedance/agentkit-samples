@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
+import uuid
 from unittest.mock import MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agent_infra"))
@@ -19,7 +20,11 @@ class AgentContractTests(unittest.TestCase):
     def test_legacy_workspace_scope_migrates_but_changed_project_is_rejected(self):
         """兼容同一 Workspace 的旧 scope，禁止跨项目复用旧资源状态。"""
         control = ControlConfig(
-            "offline", "offline", "cn-beijing", "agentkit", "example.com",
+            "offline",
+            "offline",
+            "cn-beijing",
+            "agentkit",
+            "example.com",
             workspace_id="ws-test",
         )
         environment = EnvironmentConfig("Cloud", {}, {}, "", "", "", "")
@@ -45,6 +50,7 @@ class AgentContractTests(unittest.TestCase):
 
     def test_agent_response_is_bound_using_harness_app_protocol(self):
         """核验 CreateAgent 的持久绑定及后续 Direct 会话发送的同一组身份。"""
+        fixture_value = uuid.uuid4().hex
         state = {
             "names": {"harness": "agent-test"},
             "tokens": {"harness_create": "create-test"},
@@ -57,6 +63,8 @@ class AgentContractTests(unittest.TestCase):
             harness=SimpleNamespace(
                 model_id="model-test",
                 model_base_url="https://example.com/v3",
+                model_api_key_name="test-key-name",
+                model_api_key=fixture_value,
                 agent_loop="adk",
                 system_prompt="test",
                 tools=[],
@@ -90,6 +98,15 @@ class AgentContractTests(unittest.TestCase):
         request = client.call.call_args.args[1]
         self.assertEqual(request["RuntimeId"], "r-test")
         self.assertEqual(request["EnvironmentId"], "env-test")
+        self.assertEqual(
+            request["Model"],
+            {
+                "Id": "model-test",
+                "BaseUrl": "https://example.com/v3",
+                "ApiKeyName": "test-key-name",
+                "ApiKey": fixture_value,
+            },
+        )
         self.assertEqual(state["resources"]["harness"]["id"], "agent-test")
         self.assertEqual(state["resources"]["harness"]["version"], 3)
         self.assertEqual(state["status"], "control_plane_ready")
@@ -126,7 +143,9 @@ class AgentContractTests(unittest.TestCase):
             "status": "creating",
             "resources": {
                 "environment_resource": {
-                    "id": "sandbox-test", "status": "Ready", "tool_id": "tool-test",
+                    "id": "sandbox-test",
+                    "status": "Ready",
+                    "tool_id": "tool-test",
                 },
                 "session_store": {"id": "store-test", "status": "Ready"},
             },
@@ -184,8 +203,11 @@ class AgentContractTests(unittest.TestCase):
                 }
                 client = Mock()
                 client.call.return_value = {
-                    "AgentID": "agent-test", "Status": "Active", "AgentVersion": 4,
-                    "RuntimeId": runtime_id, "EnvironmentId": "env-test",
+                    "AgentID": "agent-test",
+                    "Status": "Active",
+                    "AgentVersion": 4,
+                    "RuntimeId": runtime_id,
+                    "EnvironmentId": "env-test",
                 }
                 with (
                     patch.object(workflow, "update_resource"),
@@ -199,7 +221,9 @@ class AgentContractTests(unittest.TestCase):
                         self.assertEqual(state["status"], "control_plane_ready")
                         save.assert_called_once_with(state)
                     else:
-                        with self.assertRaisesRegex(RuntimeError, "绑定与本轮资源不一致"):
+                        with self.assertRaisesRegex(
+                            RuntimeError, "绑定与本轮资源不一致"
+                        ):
                             sample.create_resource_step(
                                 client, Mock(), state, "create-harness", direct=True
                             )

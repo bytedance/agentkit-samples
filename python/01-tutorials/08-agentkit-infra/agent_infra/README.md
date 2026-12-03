@@ -16,7 +16,7 @@
 
 本例介绍手脑分离的 Direct 模式：Agent 在 Runtime 的 Harness App 中思考和编排，通过远程调用让 Sandbox 执行文件读写和命令；需要访问业务内网时，由 Sandbox 接入业务 VPC。操作主线为 `CreateRuntimeTemplate → CreateAgent（绑定 RuntimeId / EnvironmentId）→ 创建 Session → /run_sse`，完整步骤见 [Direct 教程](01_direct_mode/README.md)。
 
-控制面统一使用 AKX 的 Agent 接口：创建返回 `AgentID` / `AgentVersion`，清理调用 `ArchiveAgent`。旧 `create-harness` 命令作为 `create-agent` 的兼容入口；配置中的 `harness` 和本地状态键继续沿用，支持已有资源续跑。Direct 的 Harness App 使用 `agentId` / `agentVersion` 绑定字段。切换 Action 不代表自动启用工作负载身份或 TIP，相关能力取决于后端部署版本和配置。
+控制面统一使用 AKX 的 Agent 接口：创建返回 `AgentID` / `AgentVersion`，清理调用 `ArchiveAgent`。旧 `create-harness` 命令作为 `create-agent` 的兼容入口；YAML 顶层使用 `agent`，旧配置须将 `harness` 改名。本地状态键继续沿用，支持已有资源续跑。Direct 的 Harness App 使用 `agentId` / `agentVersion` 绑定字段。切换 Action 不代表自动启用工作负载身份或 TIP，相关能力取决于后端部署版本和配置。
 
 ```mermaid
 flowchart LR
@@ -73,24 +73,24 @@ flowchart LR
 
 三个案例均展示连续对话，可用内置沙箱工具完成一个简单检查。工具配置保存在 Harness 中；Direct 的文件和命令工具需按该模式教程开启 `DefaultConfig.Enabled`。
 
-模型、MCP 与 Skill 统一配置在 `agent_infra/config.yaml` 的 `harness` 下：
+模型、MCP 与 Skill 统一配置在 `agent_infra/config.yaml` 的 `agent` 下：
 
 模型配置三个模式共用；Skill 和 MCP 仅由 01 Direct Cloud 使用。02/03 Queue 使用模型和沙箱工具，共享 YAML 中的 Skill、MCP 及 MCP 工具绑定会被跳过。
 
 | 配置 | Direct Cloud | Queue SelfHosted | Queue Cloud |
 | --- | --- | --- | --- |
-| `model` | 写入 Harness App Runtime；使用显式 Key 或 Runtime IAM | 模型 ID / 地址写入 Harness，Session 关联方舟 Key 名称 | 与 Queue SelfHosted 相同 |
+| `model` | ID、地址及凭据写入 CreateAgent.Model；地址与凭据不注入 Runtime | 同样写入 Agent，Session 保留方舟 Key 名称关联 | 与 Queue SelfHosted 相同 |
 | `mcp_servers` | Harness App Agent Loop 直接请求远程 MCP | 不使用，创建 Harness 时传空 McpServers | 不使用，创建 Harness 时传空 McpServers |
 | `skills` | 写入 `SKILLS`，由 Harness App 加载 | 跳过，创建 Harness 时传空 Skills | 跳过，创建 Harness 时传空 Skills |
 
 ```yaml
-harness:
+agent:
   model:
     provider: openai
     agent_name: doubao-seed-evolving
     api_base: https://ark.cn-beijing.volces.com/api/v3
     api_key_name: your-ark-key-name
-    api_key: "" # 仅 Direct 可提供显式 Key；留空使用 Runtime IAM
+    api_key: "" # 可提供显式 Key，写入 Agent，不注入 Runtime
     project_name: default
   skills: [] # Direct 可填写 Skill Hub slug 或 ss-空间ID[:s-技能ID]
   mcp_servers: # 仅 01 Direct
@@ -105,7 +105,9 @@ Direct 支持 `streamable-http`、`sse` 和可选的 `api_key: "${DOCS_MCP_API_K
 
 Direct 的 `skills` 接受 Skill Hub slug、`ss-空间ID` 或 `ss-空间ID:s-技能ID` 字符串引用，Runtime 镜像须包含对应的 Skill 加载依赖。当前配置适配不支持 `external_skill_package` / `public_url` ZIP 对象，也不会下载或校验 Skill 内容；部署后须结合 Runtime 日志或技能文件的真实读取结果确认加载成功。默认镜像的线上验证与加载路径见[Direct 使用说明](01_direct_mode/README.md#mcp-与-skill-使用)。两个 Queue 模式不会加载这些 Skill。
 
-`runtime_template.envs` 用于其他 Runtime 设置。模型、MCP、Skill 的环境变量由配置适配器生成，重复配置会报错；不要把这些字段同时写入 `envs`。修改 YAML 后须清理并重新创建相应资源，已创建的 Runtime、Harness 和 Session 不会自动更新。
+`agent.model.api_base`、`api_key_name`、`api_key` 分别写入 `CreateAgent.Model.BaseUrl`、`ApiKeyName`、`ApiKey`，空凭据字段不发送。这三个字段不生成 Runtime 环境变量；执行器是否使用 Agent 中的凭据取决于实际部署版本的支持。
+
+`runtime_template.envs` 用于其他 Runtime 设置。模型名称与协议、Direct 的 MCP 和 Skill 环境变量仍由配置适配器生成，重复配置会报错；不要把模型地址与凭据同时写入 `envs`。修改 YAML 后须清理并重新创建相应资源，已创建的 Runtime、Agent 和 Session 不会自动更新。
 
 `runtime_template.network` 会转换为 `CreateRuntimeTemplate.NetworkConfiguration`。
 缺省或 `use_private_network: false` 使用公网，不发送 VPC 字段。
@@ -161,7 +163,7 @@ test -f config.yaml ||
   install -m 600 config.yaml.example config.yaml
 ```
 
-填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。公开 AKX 创建和列表使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目，响应不要求返回 Workspace。Direct Harness App 使用 Agent 绑定协议，`workspace_id` 仅保留为可选的旧状态兼容字段。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Harness 前须填写 `harness.model.api_key_name`，即方舟 Key 的名称。Direct 使用 `harness.model.api_key` 或 Runtime IAM，填写 Key 名称时按名称取 Key；镜像要求见该模式教程。`${变量名}` 在本地执行命令时解析，因此应在创建 Runtime 前设置相应环境变量。
+填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。公开 AKX 创建和列表使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目，响应不要求返回 Workspace。Direct Harness App 使用 Agent 绑定协议，`workspace_id` 仅保留为可选的旧状态兼容字段。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Agent 前须填写 `agent.model.api_key_name`，即方舟 Key 的名称。Direct 的显式 Key 使用 `agent.model.api_key` 配置；模型地址和凭据均写入 Agent。`${变量名}` 在本地执行命令时解析，模型 Key 引用应在创建 Agent 前设置；MCP Key 引用应在创建 Runtime 前设置。
 
 顶层 `route` 描述 APIG Endpoint 的复用和创建参数。API 调用凭据留在 `volcengine`，Runtime、Environment、SessionStore 的规格和网络留在各自配置段。旧的 `environment` 下的 Route 字段仍兼容读取，但不能与顶层 `route` 配置不同值。
 
@@ -225,19 +227,19 @@ python advanced/03_queue_cloud_mode/run.py run-sse --prompt "上一轮我要求�
 
 ### MCP 与 Skill 验证命令
 
-以下验证命令仅用于 01 Direct。先在 YAML 中填写实际的 `harness.mcp_servers`，完成 Direct 资源和会话创建，再执行验证命令。下面使用共享配置示例中的 `docs` 服务；若服务名不同，替换提示词中的名称。根据该 MCP 实际提供的工具，补充查询参数。
+以下验证命令仅用于 01 Direct。先在 YAML 中填写实际的 `agent.mcp_servers`，完成 Direct 资源和会话创建，再执行验证命令。下面使用共享配置示例中的 `docs` 服务；若服务名不同，替换提示词中的名称。根据该 MCP 实际提供的工具，补充查询参数。
 
 ```bash
 python 01_direct_mode/run.py run-sse --prompt "请实际调用已配置的 docs MCP 的一个只读工具，给出工具名称和真实返回结果。"
 ```
 
-Skill 仅在 Direct 验证。将已有的有效 Hub/Space 引用填入 YAML，例如在 `harness.skills` 列表中添加实际的 Skill Hub slug，然后创建 Direct Runtime 和会话。将下面的 `your-skill-hub-slug` 和任务描述替换为实际技能及其支持的任务：
+Skill 仅在 Direct 验证。将已有的有效 Hub/Space 引用填入 YAML，例如在 `agent.skills` 列表中添加实际的 Skill Hub slug，然后创建 Direct Runtime 和会话。将下面的 `your-skill-hub-slug` 和任务描述替换为实际技能及其支持的任务：
 
 ```bash
 python 01_direct_mode/run.py run-sse --prompt "请加载并遵循 your-skill-hub-slug 技能，完成该技能支持的一项任务，说明你读取的技能说明和实际执行结果。"
 ```
 
-如果 Direct 的模型或 MCP Key 使用 YAML 中的环境变量引用，在创建 Runtime 前设置对应变量。例如配置了 `harness.model.api_key: "${MODEL_API_KEY}"` 和 MCP 的 `api_key: "${DOCS_MCP_API_KEY}"` 时，在 Bash 中执行：
+如果 Direct 的模型或 MCP Key 使用 YAML 中的环境变量引用，在创建 Agent / Runtime 前设置对应变量。例如配置了 `agent.model.api_key: "${MODEL_API_KEY}"` 和 MCP 的 `api_key: "${DOCS_MCP_API_KEY}"` 时，在 Bash 中执行：
 
 ```bash
 read -r -s -p "Direct 模型 API Key: " MODEL_API_KEY
@@ -246,7 +248,7 @@ read -r -s -p "Direct MCP Bearer Key: " DOCS_MCP_API_KEY
 export DOCS_MCP_API_KEY
 ```
 
-仅使用 Runtime IAM 或无鉴权 MCP 时无需设置这些变量。验证时须核对 SSE 中的真实工具调用与结果；Skill 可通过加载日志或读取实际技能文件确认，加载工具的名称取决于镜像实现。模型口头声称“已调用”或“已加载”不能代替验证。
+没有配置环境变量引用时无需设置这些变量。验证时须核对 SSE 中的真实工具调用与结果；Skill 可通过加载日志或读取实际技能文件确认，加载工具的名称取决于镜像实现。模型口头声称“已调用”或“已加载”不能代替验证。
 
 ### 清理与配置重建
 

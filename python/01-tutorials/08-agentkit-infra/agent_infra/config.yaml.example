@@ -18,14 +18,14 @@ session:
   title: "AgentKit Infra sample"
   prompt: "请只回复 AGENT_INFRA_OK"
 
-harness:
+agent:
   system_prompt: "按用户要求调用已配置工具，并基于真实工具结果简洁回答。"
   model:
     provider: "openai" # 方舟的 OpenAI 兼容协议；三个模式共用
     agent_name: "doubao-seed-evolving" # 按环境确认：方舟模型 ID
-    api_base: "https://ark.cn-beijing.volces.com/api/v3" # 按环境确认
-    api_key_name: "" # 队列模式必填：方舟 API Key 的 Name
-    api_key: "" # 仅 Direct：可填 "${MODEL_API_KEY}"；留空时用 Runtime IAM（可按 api_key_name 取 Key）
+    api_base: "https://ark.cn-beijing.volces.com/api/v3" # 写入 Agent Model.BaseUrl
+    api_key_name: "" # 写入 Agent Model.ApiKeyName；队列模式必填
+    api_key: null # 可选，写入 Agent Model.ApiKey，不注入 Runtime；环境变量引用见 README
     project_name: "default" # 按环境确认：Ark SDK 使用的方舟项目
   agent_loop: "adk" # adk / codex / piagent
   tools:
@@ -85,7 +85,7 @@ runtime_template:
     min_replicas: 1
     max_replicas: 1
   image_url: null # null 使用平台默认镜像
-  envs: {} # 其他 Runtime 环境变量；模型、Skill、MCP 使用上面的 harness 配置
+  envs: {} # 其他 Runtime 环境变量；模型、Skill、MCP 使用上面的 agent 配置
   runtime: {}
 
 environment:

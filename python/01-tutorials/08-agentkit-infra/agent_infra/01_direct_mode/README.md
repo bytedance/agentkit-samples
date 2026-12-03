@@ -37,13 +37,13 @@ test -f ../config.yaml ||
 - `volcengine`：填写账号 AK/SK 和地域。AK/SK 留空时读取 `HARNESS_INFRA_ACCESS_KEY`、`HARNESS_INFRA_SECRET_KEY`。
 - `project_name`：公开 AKX 创建和列表的项目名称，创建省略为 `default`。
 - `workspace_id`：兼容已有本地状态的可选字段；当前 Direct 会话绑定不再传 Workspace。
-- `harness.model`：填写方舟模型 ID 和模型地址。本例通过 Runtime 执行角色访问模型，`api_key_name` 可留空。
-- `harness.agent_loop`：使用 `adk`；`harness.system_prompt` 填写 Agent 的系统提示词。
+- `agent.model`：填写方舟模型 ID、模型地址及可选凭据，写入 CreateAgent.Model。
+- `agent.agent_loop`：使用 `adk`；`agent.system_prompt` 填写 Agent 的系统提示词。
 - `runtime_template`：填写 Runtime 镜像、执行角色和规格；`environment.resources` 配置 Cloud Sandbox 的 CPU 和内存规格。
 - `environment.apig_gateway_id`：账号没有 Endpoint 时填写，用于 `CreateRoute`；已有多个 Endpoint 时，用 `environment.endpoint_id` 指定要复用的就绪 Endpoint。
-模型、MCP、Skill 都在 `harness` 下配置，见[共享配置说明](../README.md#agent-能力)。Direct 将它们转换为 Harness App 的 Runtime 环境变量；模型 Key 可用 `harness.model.api_key: "${MODEL_API_KEY}"`，也可留空通过 Runtime IAM 获取。`api_key_name` 非空时使用命名 Key（当前 IAM 取 Key 实现使用 `default` 方舟项目）。
+模型、MCP、Skill 都在 `agent` 下配置，见[共享配置说明](../README.md#agent-能力)。模型地址、Key 名称和 Key 只写入 Agent，不注入 Runtime；显式 Key 可配置为 `agent.model.api_key: "${MODEL_API_KEY}"`。MCP 和 Skill 仍转换为 Harness App 的 Runtime 环境变量。执行器消费 Agent 凭据的能力需与实际 Runtime 镜像版本匹配。
 
-`harness.mcp_servers` 支持远程 `streamable-http` / `sse`，可选 `api_key` 作为 Bearer。`harness.skills` 只在本模式生效，接受 Hub/Space 字符串引用；ZIP 来源对象不受支持。需要选用包含 MCP、Skill 加载能力的 Harness App 镜像，并在实际调用中确认能力可用。
+`agent.mcp_servers` 支持远程 `streamable-http` / `sse`，可选 `api_key` 作为 Bearer。`agent.skills` 只在本模式生效，接受 Hub/Space 字符串引用；ZIP 来源对象不受支持。需要选用包含 MCP、Skill 加载能力的 Harness App 镜像，并在实际调用中确认能力可用。
 
 ## 逐步创建资源
 
@@ -129,7 +129,23 @@ python run.py run-sse --prompt "上一轮我要求你回复什么？只输出那
 
 两次调用向 Runtime 的 `/run_sse` 发送消息，复用同一 Session，流式返回 Agent 回复。两轮均应返回 `CLOUD_OK`，用于检查基础对话和上下文记忆。
 
-### 3. 验证远程工具执行
+### 3. 更新 Agent
+
+修改 `../config.yaml` 中的 `agent` 部分后执行：
+
+```bash
+python run.py update-agent
+# 仅预览更新流程，不访问网络
+python run.py update-agent --dry-run
+```
+
+命令从 `../.local/direct/resources.json` 读取当前 `AgentID`，按 YAML 更新 `model`、`system_prompt`、`tools`、`mcp_servers` 和 `skills`；空列表会清空对应配置。模型地址和凭据只写入 Agent。脚本先通过 `GetAgent` 获取当前版本，再携带 `AgentVersion` 调用 `UpdateAgent`，成功后保存新版本。
+
+`agent_loop` 仅支持创建时设置，修改它会在更新前报错。`model.provider` 和 `model.project_name` 沿用现有配置用途，不作为 UpdateAgent 字段提交。此命令不修改 Runtime 的环境变量；Direct 通过 Runtime 加载的 MCP、Skill 仍需重建 Runtime 才能同步更新。
+
+已有会话保留创建时绑定的 Agent 版本；更新后，新建会话使用保存的新版本。建议在 `create-agent` 之后、`create-session` 之前执行更新。已创建会话时，重复执行 `create-session` 不会切换版本。
+
+### 4. 验证远程工具执行
 
 ```bash
 # 在远端沙箱执行命令
@@ -145,7 +161,7 @@ python run.py run-sse --prompt '请在沙箱的 /tmp/cloud-demo.txt 写入 CLOUD
 
 ## MCP 与 Skill 使用
 
-在创建 Runtime 前填写 `harness.mcp_servers` 和 `harness.skills`，具体格式及环境变量设置见[共享使用说明](../README.md#mcp-与-skill-验证命令)。资源和会话就绪后，在本目录执行：
+在创建 Runtime 前填写 `agent.mcp_servers` 和 `agent.skills`，具体格式及环境变量设置见[共享使用说明](../README.md#mcp-与-skill-验证命令)。资源和会话就绪后，在本目录执行：
 
 ```bash
 python run.py run-sse --prompt "请实际调用已配置的 docs MCP 的一个只读工具，给出工具名称和真实返回结果。"

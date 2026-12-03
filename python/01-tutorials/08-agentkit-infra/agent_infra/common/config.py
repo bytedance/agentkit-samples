@@ -48,6 +48,7 @@ class HarnessConfig:
     tools: list[Any]
     skills: list[Any]
     mcp_servers: list[Any]
+    model_api_key: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -306,6 +307,11 @@ def _control_config(raw: dict[str, Any], *, require_credentials: bool) -> Contro
     )
 
 
+def _model_string(model: dict[str, Any], name: str) -> str:
+    """解析可选模型字符串，按字段名统一生成校验路径并解析环境变量引用。"""
+    return _string(model.get(name), f"agent.model.{name}", allow_empty=True)
+
+
 def _harness_config(
     raw: dict[str, Any],
     *,
@@ -314,63 +320,51 @@ def _harness_config(
     model_api_key_name: str,
     require_model_key_name: bool,
 ) -> HarnessConfig:
-    harness = _mapping(raw.get("harness"), "harness")
-    model = _mapping(harness.get("model"), "harness.model")
+    harness = _mapping(raw.get("agent"), "agent")
+    model = _mapping(harness.get("model"), "agent.model")
     resolved_model_id = _reject_placeholder(
-        "harness.model.agent_name",
-        model_id
-        or _string(
-            model.get("agent_name"),
-            "harness.model.agent_name",
-            allow_empty=True,
-        )
-        or DEFAULT_MODEL_ID,
+        "agent.model.agent_name",
+        model_id or _model_string(model, "agent_name") or DEFAULT_MODEL_ID,
     )
     resolved_model_url = _validate_url(
-        "harness.model.api_base",
+        "agent.model.api_base",
         _reject_placeholder(
-            "harness.model.api_base",
+            "agent.model.api_base",
             model_base_url
-            or _string(
-                model.get("api_base"),
-                "harness.model.api_base",
-                allow_empty=True,
-            )
+            or _model_string(model, "api_base")
             or DEFAULT_MODEL_BASE_URL,
         ),
     )
-    key_name = model_api_key_name or _string(
-        model.get("api_key_name"),
-        "harness.model.api_key_name",
-        allow_empty=True,
-    )
+    key_name = model_api_key_name or _model_string(model, "api_key_name")
     if require_model_key_name:
-        key_name = _reject_placeholder("harness.model.api_key_name", key_name)
+        key_name = _reject_placeholder("agent.model.api_key_name", key_name)
         if MODEL_KEY_NAME_PATTERN.fullmatch(key_name) is None:
             raise RuntimeError(
-                "harness.model.api_key_name must match [A-Za-z0-9_-]{1,128}"
+                "agent.model.api_key_name must match [A-Za-z0-9_-]{1,128}"
             )
-    agent_loop = _string(harness.get("agent_loop"), "harness.agent_loop")
+    agent_loop = _string(harness.get("agent_loop"), "agent.agent_loop")
     if agent_loop not in {"adk", "codex", "piagent"}:
-        raise RuntimeError("harness.agent_loop must be adk, codex, or piagent")
+        raise RuntimeError("agent.agent_loop must be adk, codex, or piagent")
+    resolved_model_credential = _model_string(model, "api_key")
     return HarnessConfig(
         system_prompt=_string(
-            harness.get("system_prompt"), "harness.system_prompt", allow_empty=True
+            harness.get("system_prompt"), "agent.system_prompt", allow_empty=True
         ),
         model_id=resolved_model_id,
         model_base_url=resolved_model_url,
         model_api_key_name=key_name,
         model_project_name=_reject_placeholder(
-            "harness.model.project_name",
+            "agent.model.project_name",
             _string(
                 model.get("project_name", "default"),
-                "harness.model.project_name",
+                "agent.model.project_name",
             ),
         ),
         agent_loop=agent_loop,
-        tools=_list(harness.get("tools", []), "harness.tools"),
-        skills=_list(harness.get("skills", []), "harness.skills"),
-        mcp_servers=_list(harness.get("mcp_servers", []), "harness.mcp_servers"),
+        tools=_list(harness.get("tools", []), "agent.tools"),
+        skills=_list(harness.get("skills", []), "agent.skills"),
+        mcp_servers=_list(harness.get("mcp_servers", []), "agent.mcp_servers"),
+        model_api_key=resolved_model_credential,
     )
 
 

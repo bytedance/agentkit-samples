@@ -36,7 +36,7 @@ def _mcp_servers(entries):
     servers, names = [], set()
     aliases = {"Name": "name", "Url": "endpoint", "url": "endpoint", "Type": "type"}
     for index, entry in enumerate(entries):
-        label = f"harness.mcp_servers[{index}]"
+        label = f"agent.mcp_servers[{index}]"
         if not isinstance(entry, dict):
             raise TypeError(f"{label} 必须是映射")
         server = {}
@@ -92,7 +92,7 @@ def _skills(entries):
     """
     refs = []
     for index, entry in enumerate(entries):
-        label = f"harness.skills[{index}]"
+        label = f"agent.skills[{index}]"
         if not isinstance(entry, str):
             raise RuntimeError(
                 f"{label} 仅支持 Skill Hub slug 或 Skill Space 字符串引用；不支持 ZIP 对象"
@@ -113,19 +113,19 @@ def configure_integrations(config, mode, *, require_model_key=False):
     """转换配置，不修改 YAML 或向工具 Worker 注入模型密钥。
 
     输入：已校验的资源配置及模式。读取同一个 config.yaml 的模型扩展字段。
-    输出：三模式的模型配置；仅 Direct 注入 MCP 和 Skill，Queue 跳过这两项。
-    冲突：能力配置必须写在 harness 下，不能同时通过 runtime_template.envs 覆盖。
+    输出：模型地址与凭据保留在 Agent；仅 Direct 注入 MCP 和 Skill。
+    冲突：能力配置必须写在 agent 下，不能同时通过 runtime_template.envs 覆盖。
     """
     direct = mode == "direct"
     raw = _read_yaml()
-    model = raw["harness"]["model"]
-    provider = _string(model.get("provider", "openai"), "harness.model.provider")
+    model = raw["agent"]["model"]
+    provider = _string(model.get("provider", "openai"), "agent.model.provider")
     if not direct and provider != "openai":
         raise RuntimeError("Queue 示例使用方舟命名 Key，只支持 openai 兼容协议")
     conflicts = sorted(MANAGED_ENVS.intersection(config.runtime_template.envs))
     if conflicts:
         raise RuntimeError(
-            "请将模型、Skill、MCP 配置移到 harness，移除 runtime_template.envs 中的："
+            "请将模型、Skill、MCP 配置移到 agent，移除 runtime_template.envs 中的："
             + ", ".join(conflicts)
         )
     envs = dict(config.runtime_template.envs)
@@ -133,7 +133,6 @@ def configure_integrations(config, mode, *, require_model_key=False):
         {
             "MODEL_AGENT_NAME": config.model_id,
             "MODEL_AGENT_PROVIDER": provider,
-            "MODEL_AGENT_API_BASE": config.model_base_url,
         }
     )
     tools = list(config.harness.tools)
@@ -147,14 +146,6 @@ def configure_integrations(config, mode, *, require_model_key=False):
                 "SKILLS": _skills(config.harness.skills),
             }
         )
-        key = _string(
-            model.get("api_key", ""), "harness.model.api_key", allow_empty=True
-        )
-        if key:
-            envs["MODEL_API_KEY"] = key
-        elif config.model_api_key_name:
-            # VeADK 使用 Runtime IAM 权限按名称取 Key，无须在 YAML 填写明文。
-            envs["MODEL_AGENT_API_KEY_NAME"] = config.model_api_key_name
     else:
         # 共享 YAML 中的 Direct MCP 配置及工具绑定不进入 Queue Harness。
         tools = [
@@ -164,7 +155,7 @@ def configure_integrations(config, mode, *, require_model_key=False):
             or tool.get("Type", tool.get("type")) != "mcp_toolset"
         ]
         if require_model_key and not config.model_api_key_name:
-            raise RuntimeError("Queue 模式必须填写 harness.model.api_key_name")
+            raise RuntimeError("Queue 模式必须填写 agent.model.api_key_name")
     return replace(
         config,
         harness=replace(config.harness, tools=tools, mcp_servers=[], skills=[]),
