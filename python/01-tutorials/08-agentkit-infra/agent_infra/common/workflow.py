@@ -602,7 +602,7 @@ def agent_configuration(config: ExampleConfig) -> dict[str, Any]:
     """将 YAML agent 的可更新字段转换为公开控制面请求。
 
     输入：共享配置中的模型、系统提示词、工具、MCP 和 Skill。
-    输出：CreateAgent / UpdateAgent 共用的字段；空列表用于明确清空配置。
+    输出：可写字段；空列表用于明确清空配置，空凭据不发送。
     边界：不包含创建时的 AgentLoop、资源绑定或 Runtime 环境变量。
     """
     agent = config.harness
@@ -627,9 +627,9 @@ def update_agent(
 ) -> None:
     """按 YAML agent 更新当前 Agent，并保存服务端返回的新版本。
 
-    前置：回读 Agent 的状态、执行器类型和当前版本；不采用本地旧版本覆盖。
+    前置：回读 Agent 的状态、执行器类型和当前版本，不使用本地旧版本覆盖。
     并发：携带回读的 AgentVersion，由服务端拒绝并发修改造成的版本冲突。
-    边界：AgentLoop 只支持创建；不修改 Runtime、Environment 或已有会话。
+    边界：AgentLoop 只支持创建，不修改 Runtime、Environment 或已有会话。
     """
     recorded = state["resources"].get("harness", {})
     agent_id = recorded.get("id")
@@ -707,8 +707,25 @@ def create_harness(
                 {
                     "Name": names["harness"],
                     "Description": "Harness Infra resource-to-chat HTTP tutorial",
-                    **agent_configuration(config),
+                    "Model": {
+                        "Id": config.harness.model_id,
+                        "BaseUrl": config.harness.model_base_url,
+                        **(
+                            {"ApiKeyName": config.harness.model_api_key_name}
+                            if config.harness.model_api_key_name
+                            else {}
+                        ),
+                        **(
+                            {"ApiKey": config.harness.model_api_key}
+                            if config.harness.model_api_key
+                            else {}
+                        ),
+                    },
                     "AgentLoop": config.harness.agent_loop,
+                    "System": config.harness.system_prompt,
+                    "Tools": config.harness.tools,
+                    "McpServers": config.harness.mcp_servers,
+                    "Skills": config.harness.skills,
                     "Metadata": {"purpose": "resource-to-chat-tutorial"},
                     "ClientToken": tokens["harness_create"],
                     **binding,

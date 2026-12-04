@@ -1,4 +1,4 @@
-"""部署 Agent Infra 内置的 AgentKit SelfHosted Dispatcher 和工具模板。"""
+"""复用同包的签名、配置和输出，部署 AgentKit SelfHosted 后端。"""
 
 from __future__ import annotations
 
@@ -10,13 +10,14 @@ from pathlib import Path
 from typing import Any
 
 from .clients import DataPlaneClient, TopClient
-from .state import emit, load_state, wait_until
+from .state import emit, load_state, parser, run as run, wait_until
 from .config import (
     _mapping,
     _positive_integer,
     _read_yaml,
     _string,
     _validate_data_url,
+    validated_config,
 )
 from .iam import ensure_runtime_role, ensure_sandbox_role_policy
 
@@ -34,17 +35,13 @@ def backend_path() -> Path:
     return (
         Path(configured).expanduser().resolve()
         if configured
-        else Path(__file__).resolve().parents[1]
-        / ".local"
-        / "queue-selfhost"
-        / "dispatcher.json"
+        else Path(__file__).with_name(".sandbox_agentkit_backend.json")
     )
 
 
 def write_backend(state: dict[str, Any]) -> None:
     """以私有权限原子保存标识与幂等 token；状态不包含凭据明文。"""
     path = backend_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
@@ -132,7 +129,7 @@ def connection(
         )
         return explicit
     if config.environment.type != "SelfHosted":
-        raise RuntimeError("请先在 Queue SelfHosted 模式创建 Environment")
+        raise RuntimeError("run resource_to_chat_http/01 with SelfHosted (n) first")
     if dry_run:
         return {
             "base_url": config.session.endpoint_base_url or "<ANTHROPIC_BASE_URL>",
@@ -162,6 +159,9 @@ def validate_connection(client: TopClient, conn: dict[str, str]) -> None:
         or env.get("Config", {}).get("Type") != "SelfHosted"
     ):
         raise RuntimeError("target Environment must be Active SelfHosted")
+    workspace = client.config.workspace_id
+    if workspace and env.get("WorkspaceId") != workspace:
+        raise RuntimeError("SelfHosted Environment belongs to another Workspace")
     data = DataPlaneClient(conn["base_url"], conn["environment_key"])
     remote = data.call(
         "GET",
@@ -442,9 +442,9 @@ def reuse_tool(
 
 
 def deploy(config, conn: dict[str, str], *, json_output: bool = False) -> None:
-    """用调用方已恢复的 Workspace 和本轮连接参数部署 Dispatcher。
+    """使用调用方恢复的配置和环境连接参数部署 Dispatcher。
 
-    输入：已校验配置及完整的环境连接参数；不解析命令行或修改进程环境。
+    输入：已校验配置及本轮连接参数，不解析命令行或修改进程环境。
     行为：验证环境和 Key，保存幂等状态，创建或恢复 Tool 与 Runtime。
     """
     options = settings()
@@ -486,6 +486,106 @@ def deploy(config, conn: dict[str, str], *, json_output: bool = False) -> None:
             "completed",
             "SelfHosted 后端已就绪，请执行 create-session 和 run-sse",
             json_output=json_output,
+            tool_id=tool_id,
+            runtime_id=runtime_id,
+            environment_id=conn["environment_id"],
+        )
+
+
+def main(*, dispatcher: bool) -> None:
+    """执行部署入口；dry-run 不创建客户端、不访问网络、不写状态。"""
+    args = parser(
+        "创建 AgentKit Dispatcher 和工具 Sandbox"
+        if dispatcher
+        else "创建 AgentKit 工具 Sandbox 模板"
+    ).parse_args()
+    config = validated_config(
+        require_model_key_name=False, require_credentials=not args.dry_run
+    )
+    options = settings()
+    conn = connection(config, options, dry_run=args.dry_run) if dispatcher else None
+    if args.dry_run:
+        if options["existing_tool_id"]:
+            actions = [
+                {"action": "GetTool", "body": {"ToolId": options["existing_tool_id"]}}
+            ]
+        else:
+            actions = [
+                {
+                    "action": "CreateTool",
+                    "body": tool_request(options, "<tool-client-token>", "<tool-name>"),
+                }
+            ]
+        if dispatcher:
+            actions.append(
+                {
+                    "action": "CreateRuntime",
+                    "body": public_request(
+                        runtime_request(
+                            options,
+                            conn,
+                            config.control.region,
+                            "<ToolId>",
+                            "<runtime-client-token>",
+                            "<runtime-name>",
+                        )
+                    ),
+                }
+            )
+        emit(
+            "dry_run",
+            "SelfHosted 后端部署计划",
+            json_output=args.json_output,
+            actions=actions,
+        )
+        for action in actions:
+            if action["action"] in {"CreateTool", "CreateRuntime"}:
+                emit_observability(
+                    action["action"].removeprefix("Create"),
+                    action["body"],
+                    json_output=args.json_output,
+                    planned=True,
+                )
+        return
+    client = TopClient(config.control)
+    if dispatcher:
+        validate_connection(client, conn)
+    state = deployment_state(client, options)
+    if options["existing_tool_id"]:
+        tool_id = reuse_tool(client, state, options, json_output=args.json_output)
+    else:
+        if state["resources"].get("tool", {}).get("owned") is False:
+            raise RuntimeError(
+                "retain existing_tool_id when resuming a reused template"
+            )
+        tool_id = ensure_resource(
+            client,
+            state,
+            "tool",
+            tool_request(options, state["tokens"]["tool"], state["names"]["tool"]),
+            json_output=args.json_output,
+        )
+    if dispatcher:
+        ensure_runtime_role(config.control, options["role_name"])
+        ensure_sandbox_role_policy(config.control, options["role_name"])
+        runtime_id = ensure_resource(
+            client,
+            state,
+            "runtime",
+            runtime_request(
+                options,
+                conn,
+                config.control.region,
+                tool_id,
+                state["tokens"]["runtime"],
+                state["names"]["runtime"],
+            ),
+            json_output=args.json_output,
+        )
+        emit(
+            "completed",
+            "SelfHosted 后端已就绪，请运行 resource_to_chat_http/02",
+            json_output=args.json_output,
             tool_id=tool_id,
             runtime_id=runtime_id,
             environment_id=conn["environment_id"],

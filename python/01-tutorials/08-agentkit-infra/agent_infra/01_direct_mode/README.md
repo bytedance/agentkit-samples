@@ -41,13 +41,13 @@ test -f ../config.yaml ||
 - `agent.agent_loop`：使用 `adk`；`agent.system_prompt` 填写 Agent 的系统提示词。
 - `runtime_template`：填写 Runtime 镜像、执行角色和规格；`environment.resources` 配置 Cloud Sandbox 的 CPU 和内存规格。
 - `environment.apig_gateway_id`：账号没有 Endpoint 时填写，用于 `CreateRoute`；已有多个 Endpoint 时，用 `environment.endpoint_id` 指定要复用的就绪 Endpoint。
-模型、MCP、Skill 都在 `agent` 下配置，见[共享配置说明](../README.md#agent-能力)。模型地址、Key 名称和 Key 只写入 Agent，不注入 Runtime；显式 Key 可配置为 `agent.model.api_key: "${MODEL_API_KEY}"`。MCP 和 Skill 仍转换为 Harness App 的 Runtime 环境变量。执行器消费 Agent 凭据的能力需与实际 Runtime 镜像版本匹配。
+模型、MCP、Skill 都在 `agent` 下配置，见[共享配置说明](../README.md#agent-能力)。模型地址、Key 名称和 Key 只写入 Agent，不注入 Runtime；显式 Key 可配置为 `agent.model.api_key: "${MODEL_API_KEY}"`。外部 Skill 写入 Agent；远程 MCP 和 Hub/Space 引用同时作为 Runtime 部署默认值及每轮 `/run_sse` 的能力配置传入，避免会话快照覆盖部署默认值。执行器消费这些配置的能力需与实际 Runtime 镜像版本匹配。
 
-`agent.mcp_servers` 支持远程 `streamable-http` / `sse`，可选 `api_key` 作为 Bearer。`agent.skills` 只在本模式生效，接受 Hub/Space 字符串引用；ZIP 来源对象不受支持。需要选用包含 MCP、Skill 加载能力的 Harness App 镜像，并在实际调用中确认能力可用。
+`agent.mcp_servers` 支持远程 `streamable-http` / `sse`，可选 API Key、自定义鉴权头和 Bearer 开关。`agent.skills` 接受 Hub/Space 字符串引用和 `external_skill_package` 对象。Runtime 必须支持 Agent 快照中的外部 Skill、`/run_sse` 能力覆盖及 MCP 自定义鉴权头；旧镜像可能不支持，平台默认镜像也需以实际部署版本和调用结果确认。
 
 ## 逐步创建资源
 
-将 `harness.tools` 中 `agent_toolset_20260401` 的 `DefaultConfig.Enabled` 改为 `true`，开启文件和命令工具，保留模板中的其他工具配置：
+将 `agent.tools` 中 `agent_toolset_20260401` 的 `DefaultConfig.Enabled` 改为 `true`，开启文件和命令工具，保留模板中的其他工具配置：
 
 ```yaml
 DefaultConfig:
@@ -139,9 +139,9 @@ python run.py update-agent
 python run.py update-agent --dry-run
 ```
 
-命令从 `../.local/direct/resources.json` 读取当前 `AgentID`，按 YAML 更新 `model`、`system_prompt`、`tools`、`mcp_servers` 和 `skills`；空列表会清空对应配置。模型地址和凭据只写入 Agent。脚本先通过 `GetAgent` 获取当前版本，再携带 `AgentVersion` 调用 `UpdateAgent`，成功后保存新版本。
+命令从 `../.local/direct/resources.json` 读取当前 `AgentID`，按 YAML 更新模型、系统提示词、工具和外部 Skill；外部 Skill 空列表会清空 Agent 的 Skills。模型地址和凭据只写入 Agent。远程 URL MCP 与 Hub/Space 字符串引用由后续 `run-sse` 读取 YAML 后传入，不作为控制面资源 ID 提交，Agent 的 McpServers 传空列表。脚本先通过 `GetAgent` 获取当前版本，再携带 `AgentVersion` 调用 `UpdateAgent`，成功后保存新版本。
 
-`agent_loop` 仅支持创建时设置，修改它会在更新前报错。`model.provider` 和 `model.project_name` 沿用现有配置用途，不作为 UpdateAgent 字段提交。此命令不修改 Runtime 的环境变量；Direct 通过 Runtime 加载的 MCP、Skill 仍需重建 Runtime 才能同步更新。
+`agent_loop` 仅支持创建时设置，修改它会在更新前报错。`model.provider` 和 `model.project_name` 沿用现有配置用途，不作为 UpdateAgent 字段提交。此命令不修改 Runtime 的环境变量；本示例每轮传入 MCP 和 Hub/Space 配置，修改这两项后可直接执行 `run-sse`，无需重建 Runtime。
 
 已有会话保留创建时绑定的 Agent 版本；更新后，新建会话使用保存的新版本。建议在 `create-agent` 之后、`create-session` 之前执行更新。已创建会话时，重复执行 `create-session` 不会切换版本。
 
@@ -161,14 +161,42 @@ python run.py run-sse --prompt '请在沙箱的 /tmp/cloud-demo.txt 写入 CLOUD
 
 ## MCP 与 Skill 使用
 
-在创建 Runtime 前填写 `agent.mcp_servers` 和 `agent.skills`，具体格式及环境变量设置见[共享使用说明](../README.md#mcp-与-skill-验证命令)。资源和会话就绪后，在本目录执行：
+在共享 YAML 的 `agent` 下配置外部服务，例如：
+
+```yaml
+mcp_servers:
+  - name: external_mcp
+    endpoint: https://mcp.example.com/mcp
+    protocol: streamable-http
+    api_key: "${MCP_API_KEY}"
+    api_key_header: x-auth-key
+    api_key_bearer: false
+skills:
+  - Type: external_skill_package
+    Source: public_url
+    Url: "https://skills.example.com/example-skill.zip"
+```
+
+`x-auth-key` 会直接携带 Key，不添加 `Bearer`。省略鉴权头配置时，默认使用 `Authorization: Bearer <Key>`；`api_key_bearer` 仅对 `Authorization` 头控制 Bearer 前缀。通过环境变量提供真实 Key：
+
+```bash
+read -r -s -p "External MCP Key: " MCP_API_KEY
+export MCP_API_KEY
+```
+
+外部 Skill 地址必须无需额外鉴权、使用 HTTPS，下载结果必须是包含有效 `SKILL.md` 的 ZIP 包；Runtime 支持跟随下载重定向，不支持为 Skill 配置自定义鉴权头。Runtime 必须能访问 MCP 和 Skill 下载服务。示例只校验配置格式，下载、解包和加载由 Runtime 执行。
+
+创建 Agent 前填写 Skill；已有 Agent 可执行 `update-agent` 更新外部 Skill，新会话才使用新版本。具体配置说明见[共享使用说明](../README.md#mcp-与-skill-验证命令)。资源和会话就绪后，在本目录执行：
 
 ```bash
 python run.py run-sse --prompt "请实际调用已配置的 docs MCP 的一个只读工具，给出工具名称和真实返回结果。"
 python run.py run-sse --prompt "请加载并遵循 your-skill-hub-slug 技能，完成该技能支持的一项任务，说明你读取的技能说明和实际执行结果。"
+# 使用上面的外部配置时
+python run.py run-sse --prompt "请实际调用已配置的 external_mcp 的一个只读工具，给出工具名称和真实返回结果。"
+python run.py run-sse --prompt "请读取 example-skill 的 SKILL.md，并依照技能说明完成一项只读查询，给出实际结果。"
 ```
 
-替换 `docs`、`your-skill-hub-slug` 及任务描述为实际配置。核对 SSE 中的工具调用与结果，通过 Runtime 日志或实际读取的技能文件确认 Skill 加载成功。修改配置后先执行下面的清理命令，再重新创建 Environment、SessionStore、Runtime 和 Session。
+替换服务名、技能名及任务描述为实际配置。核对 SSE 中的工具调用与结果，通过 Runtime 日志或实际读取的技能文件确认 Skill 加载成功。MCP 和 Hub/Space 配置修改后下一轮调用生效；外部 Skill 按 Agent 版本绑定，更新后需新会话。要切换 Runtime 镜像或部署默认值，先清理再重新创建整组资源。
 
 ## 清理资源
 

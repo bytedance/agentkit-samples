@@ -53,16 +53,26 @@ agent:
         - Type: "bash"
           Enabled: true
           PermissionPolicy: {Type: "always_allow"}
-  skills: [] # 仅 Direct：Skill Hub slug、"ss-空间ID" 或 "ss-空间ID:s-技能ID"
+  skills: [] # 仅 Direct：Hub/Space 字符串引用，或外部 HTTPS ZIP 包
   # skills:
   #   - "your-skill-hub-slug"
-  # 不接受 external_skill_package / public_url ZIP 对象。
+  #   - Type: "external_skill_package"
+  #     Source: "public_url" # 无需鉴权的 HTTPS 下载，支持重定向
+  #     Url: "https://skills.example.com/example-skill.zip"
   mcp_servers: [] # 仅 01 Direct 使用；02/03 Queue 跳过 MCP 和 Skill 配置
   # mcp_servers:
   #   - name: "docs"
   #     endpoint: "https://your-mcp-host/mcp"
   #     protocol: "streamable-http" # streamable-http / sse
-  #     api_key: "${DOCS_MCP_API_KEY}" # 可选 Bearer API Key
+  #     api_key: "${DOCS_MCP_API_KEY}" # 可选；默认 Authorization: Bearer <Key>
+  #     api_key_header: "Authorization"
+  #     api_key_bearer: true
+  #   - name: "external_mcp"
+  #     endpoint: "https://mcp.example.com/mcp"
+  #     protocol: "streamable-http"
+  #     api_key: "${MCP_API_KEY}"
+  #     api_key_header: "x-auth-key" # 按目标服务要求设置，不是固定 Header
+  #     api_key_bearer: false # 发送 x-auth-key: <Key>，不加 Bearer
 
 session_store:
   project_name: "default" # Serverless PG 所属项目

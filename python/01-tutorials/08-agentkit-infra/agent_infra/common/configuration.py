@@ -30,11 +30,19 @@ def _mcp_servers(entries):
     """校验 Direct 的远程 MCP，并生成 Harness App 配置。
 
     输入：共享的 name / endpoint / protocol 配置，兼容已有 Name / Type / Url。
-    输出：服务定义；支持 Streamable HTTP、SSE 及可选 Bearer API Key。
+    输出：服务定义；支持 Streamable HTTP、SSE、自定义鉴权头和 Bearer 开关。
     异常：重复名称、无效地址及不支持的配置在部署前报错。
     """
     servers, names = [], set()
-    aliases = {"Name": "name", "Url": "endpoint", "url": "endpoint", "Type": "type"}
+    aliases = {
+        "Name": "name",
+        "Url": "endpoint",
+        "url": "endpoint",
+        "Type": "type",
+        "ApiKey": "api_key",
+        "ApiKeyHeader": "api_key_header",
+        "ApiKeyBearer": "api_key_bearer",
+    }
     for index, entry in enumerate(entries):
         label = f"agent.mcp_servers[{index}]"
         if not isinstance(entry, dict):
@@ -45,8 +53,18 @@ def _mcp_servers(entries):
             if normalized in server:
                 raise RuntimeError(f"{label} 重复定义 {normalized}")
             server[normalized] = value
-        if set(server) - {"name", "endpoint", "type", "protocol", "api_key"}:
-            raise RuntimeError(f"{label} 仅支持 name、endpoint、protocol、api_key")
+        if set(server) - {
+            "name",
+            "endpoint",
+            "type",
+            "protocol",
+            "api_key",
+            "api_key_header",
+            "api_key_bearer",
+        }:
+            raise RuntimeError(
+                f"{label} 仅支持 name、endpoint、protocol、api_key、api_key_header、api_key_bearer"
+            )
         if server.get("type", "url") != "url":
             raise RuntimeError(f"{label} 仅支持远程 URL MCP")
         name = _string(server.get("name"), f"{label}.name")
@@ -75,6 +93,17 @@ def _mcp_servers(entries):
         if protocol not in {"streamable-http", "sse"}:
             raise RuntimeError(f"{label}.protocol 仅支持 streamable-http 或 sse")
         definition = {"protocol": protocol, "endpoint": endpoint}
+        if "api_key_header" in server:
+            header = _string(server["api_key_header"], f"{label}.api_key_header")
+            if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", header):
+                raise RuntimeError(
+                    f"{label}.api_key_header 必须是合法的 HTTP Header 名称"
+                )
+            definition["api_key_header"] = header
+        if "api_key_bearer" in server:
+            if not isinstance(server["api_key_bearer"], bool):
+                raise RuntimeError(f"{label}.api_key_bearer 必须是布尔值")
+            definition["api_key_bearer"] = server["api_key_bearer"]
         if server.get("api_key"):
             key = _string(server["api_key"], f"{label}.api_key")
             if any(c in key for c in "\r\n"):
@@ -85,18 +114,55 @@ def _mcp_servers(entries):
 
 
 def _skills(entries):
-    """校验 Direct 的 Skill Hub / Skill Space 引用并序列化为 SKILLS。
+    """分离 Direct 的 Hub/Space 引用与外部 ZIP 包。
 
-    当前 Harness App 环境变量契约只接受字符串引用，不接受 ZIP 来源对象。
-    不可用的对象或 URL 直接报错，避免把未支持的 Skill 格式当成已启用。
+    输入：字符串引用或 Type / Source / Url 对象，兼容对应小写字段。
+    输出：运行时的 SKILLS 字符串和写入 Agent 的外部 Skill 对象。
+    异常：未知字段、非 public_url 来源及非法 HTTPS 下载地址在请求前报错。
     """
-    refs = []
+    refs, packages = [], []
     for index, entry in enumerate(entries):
         label = f"agent.skills[{index}]"
+        if isinstance(entry, dict):
+            package = {}
+            aliases = {"type": "Type", "source": "Source", "url": "Url"}
+            for key, value in entry.items():
+                normalized = aliases.get(key, key)
+                if normalized in package:
+                    raise RuntimeError(f"{label} 重复定义 {normalized}")
+                package[normalized] = value
+            if set(package) - {"Type", "Source", "Url"}:
+                raise RuntimeError(f"{label} 外部 Skill 仅支持 Type、Source、Url")
+            if package.get("Type") != "external_skill_package":
+                raise RuntimeError(f"{label}.Type 必须是 external_skill_package")
+            if package.get("Source", "public_url") != "public_url":
+                raise RuntimeError(f"{label}.Source 仅支持 public_url")
+            address = _string(package.get("Url"), f"{label}.Url")
+            try:
+                url = urlsplit(address)
+                valid = (
+                    url.scheme == "https"
+                    and url.hostname
+                    and url.username is None
+                    and url.password is None
+                    and not url.fragment
+                    and not any(c.isspace() or ord(c) < 32 for c in address)
+                )
+                url.port
+            except ValueError:
+                valid = False
+            if not valid:
+                raise RuntimeError(f"{label}.Url 必须是无内嵌凭据的 HTTPS 下载地址")
+            canonical = {
+                "Type": "external_skill_package",
+                "Source": "public_url",
+                "Url": address,
+            }
+            if canonical not in packages:
+                packages.append(canonical)
+            continue
         if not isinstance(entry, str):
-            raise RuntimeError(
-                f"{label} 仅支持 Skill Hub slug 或 Skill Space 字符串引用；不支持 ZIP 对象"
-            )
+            raise RuntimeError(f"{label} 必须是 Hub/Space 字符串引用或外部 Skill 对象")
         ref = _string(entry, label)
         if "," in ref or "://" in ref or any(c.isspace() for c in ref):
             raise RuntimeError(f"{label} 必须是单个 Skill 引用，不能是 URL")
@@ -106,7 +172,7 @@ def _skills(entries):
             raise RuntimeError(f"{label} 的 Skill Space 引用格式无效")
         if ref not in refs:
             refs.append(ref)
-    return ",".join(refs)
+    return ",".join(refs), packages
 
 
 def configure_integrations(config, mode, *, require_model_key=False):
@@ -136,14 +202,16 @@ def configure_integrations(config, mode, *, require_model_key=False):
         }
     )
     tools = list(config.harness.tools)
+    packages = []
     if direct:
+        skills, packages = _skills(config.harness.skills)
         envs.update(
             {
                 "MODEL_PROVIDER": provider,
                 "MCP_SERVERS": json.dumps(
                     _mcp_servers(config.harness.mcp_servers), ensure_ascii=False
                 ),
-                "SKILLS": _skills(config.harness.skills),
+                "SKILLS": skills,
             }
         )
     else:
@@ -158,6 +226,6 @@ def configure_integrations(config, mode, *, require_model_key=False):
             raise RuntimeError("Queue 模式必须填写 agent.model.api_key_name")
     return replace(
         config,
-        harness=replace(config.harness, tools=tools, mcp_servers=[], skills=[]),
+        harness=replace(config.harness, tools=tools, mcp_servers=[], skills=packages),
         runtime_template=replace(config.runtime_template, envs=envs),
     )

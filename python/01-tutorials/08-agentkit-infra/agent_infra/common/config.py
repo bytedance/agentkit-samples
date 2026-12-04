@@ -307,11 +307,6 @@ def _control_config(raw: dict[str, Any], *, require_credentials: bool) -> Contro
     )
 
 
-def _model_string(model: dict[str, Any], name: str) -> str:
-    """解析可选模型字符串，按字段名统一生成校验路径并解析环境变量引用。"""
-    return _string(model.get(name), f"agent.model.{name}", allow_empty=True)
-
-
 def _harness_config(
     raw: dict[str, Any],
     *,
@@ -324,18 +319,32 @@ def _harness_config(
     model = _mapping(harness.get("model"), "agent.model")
     resolved_model_id = _reject_placeholder(
         "agent.model.agent_name",
-        model_id or _model_string(model, "agent_name") or DEFAULT_MODEL_ID,
+        model_id
+        or _string(
+            model.get("agent_name"),
+            "agent.model.agent_name",
+            allow_empty=True,
+        )
+        or DEFAULT_MODEL_ID,
     )
     resolved_model_url = _validate_url(
         "agent.model.api_base",
         _reject_placeholder(
             "agent.model.api_base",
             model_base_url
-            or _model_string(model, "api_base")
+            or _string(
+                model.get("api_base"),
+                "agent.model.api_base",
+                allow_empty=True,
+            )
             or DEFAULT_MODEL_BASE_URL,
         ),
     )
-    key_name = model_api_key_name or _model_string(model, "api_key_name")
+    key_name = model_api_key_name or _string(
+        model.get("api_key_name"),
+        "agent.model.api_key_name",
+        allow_empty=True,
+    )
     if require_model_key_name:
         key_name = _reject_placeholder("agent.model.api_key_name", key_name)
         if MODEL_KEY_NAME_PATTERN.fullmatch(key_name) is None:
@@ -345,7 +354,6 @@ def _harness_config(
     agent_loop = _string(harness.get("agent_loop"), "agent.agent_loop")
     if agent_loop not in {"adk", "codex", "piagent"}:
         raise RuntimeError("agent.agent_loop must be adk, codex, or piagent")
-    resolved_model_credential = _model_string(model, "api_key")
     return HarnessConfig(
         system_prompt=_string(
             harness.get("system_prompt"), "agent.system_prompt", allow_empty=True
@@ -364,7 +372,9 @@ def _harness_config(
         tools=_list(harness.get("tools", []), "agent.tools"),
         skills=_list(harness.get("skills", []), "agent.skills"),
         mcp_servers=_list(harness.get("mcp_servers", []), "agent.mcp_servers"),
-        model_api_key=resolved_model_credential,
+        model_api_key=_string(
+            model.get("api_key", ""), "agent.model.api_key", allow_empty=True
+        ),
     )
 
 

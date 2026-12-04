@@ -81,7 +81,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | `model` | ID、地址及凭据写入 CreateAgent.Model；地址与凭据不注入 Runtime | 同样写入 Agent，Session 保留方舟 Key 名称关联 | 与 Queue SelfHosted 相同 |
 | `mcp_servers` | Harness App Agent Loop 直接请求远程 MCP | 不使用，创建 Harness 时传空 McpServers | 不使用，创建 Harness 时传空 McpServers |
-| `skills` | 写入 `SKILLS`，由 Harness App 加载 | 跳过，创建 Harness 时传空 Skills | 跳过，创建 Harness 时传空 Skills |
+| `skills` | Hub/Space 引用传入 Runtime；外部 ZIP 对象写入 Agent，由会话快照加载 | 跳过，创建 Harness 时传空 Skills | 跳过，创建 Harness 时传空 Skills |
 
 ```yaml
 agent:
@@ -92,22 +92,29 @@ agent:
     api_key_name: your-ark-key-name
     api_key: "" # 可提供显式 Key，写入 Agent，不注入 Runtime
     project_name: default
-  skills: [] # Direct 可填写 Skill Hub slug 或 ss-空间ID[:s-技能ID]
+  skills: # Direct 可混合 Hub/Space 引用和外部 ZIP 对象
+    - your-skill-hub-slug
+    - Type: external_skill_package
+      Source: public_url
+      Url: "https://skills.example.com/example-skill.zip"
   mcp_servers: # 仅 01 Direct
     - name: docs
       endpoint: https://your-mcp-host/mcp
       protocol: streamable-http
+      api_key: "${DOCS_MCP_API_KEY}"
+      api_key_header: Authorization # 可改为 x-auth-key 等目标服务要求的 Header
+      api_key_bearer: true # 自定义头直接发送原始 Key；Authorization 可设 false
 ```
 
 将示例地址和 Key 名称替换为实际值。Direct 的 MCP 请求发自 Harness App Runtime，因此该 Runtime 必须能访问目标 MCP 服务。
 
-Direct 支持 `streamable-http`、`sse` 和可选的 `api_key: "${DOCS_MCP_API_KEY}"`（Bearer）。
+Direct 支持 `streamable-http`、`sse` 和可选的 `api_key: "${DOCS_MCP_API_KEY}"`。默认使用 `Authorization: Bearer <Key>`；可通过 `api_key_header` 设置任意合法 HTTP Header 名称，自定义头直接发送原始 Key。`api_key_bearer: false` 可关闭 Authorization 的 Bearer 前缀。`x-auth-key` 完整示例见[Direct 使用说明](01_direct_mode/README.md#mcp-与-skill-使用)。远程 URL 定义不会作为 AgentKit MCP 资源 ID 写入 Agent，而是转换为 Runtime 默认值及每轮 `/run_sse.harness.mcp_servers`。
 
-Direct 的 `skills` 接受 Skill Hub slug、`ss-空间ID` 或 `ss-空间ID:s-技能ID` 字符串引用，Runtime 镜像须包含对应的 Skill 加载依赖。当前配置适配不支持 `external_skill_package` / `public_url` ZIP 对象，也不会下载或校验 Skill 内容；部署后须结合 Runtime 日志或技能文件的真实读取结果确认加载成功。默认镜像的线上验证与加载路径见[Direct 使用说明](01_direct_mode/README.md#mcp-与-skill-使用)。两个 Queue 模式不会加载这些 Skill。
+Direct 的 `skills` 接受 Skill Hub slug、`ss-空间ID` 或 `ss-空间ID:s-技能ID` 字符串引用，转换为 Runtime 的 `SKILLS` 默认值及每轮 `/run_sse.harness.skills`。外部 Skill 对象使用 `Type: external_skill_package`、`Source: public_url`、`Url: <HTTPS 下载地址>`（兼容对应小写字段），写入 CreateAgent / UpdateAgent 的 Skills，由会话快照交给 Runtime 加载。下载地址须无需额外鉴权、支持返回包含有效 `SKILL.md` 的 ZIP，可带查询参数并发生重定向；不支持 Skill 自定义鉴权头。示例校验配置格式，Runtime 负责下载和解包，部署后须结合加载日志或技能文件的真实读取结果确认成功。Runtime 镜像必须包含这些能力，不能仅凭平台默认镜像推断支持。两个 Queue 模式不会加载这些 Skill。
 
 `agent.model.api_base`、`api_key_name`、`api_key` 分别写入 `CreateAgent.Model.BaseUrl`、`ApiKeyName`、`ApiKey`，空凭据字段不发送。这三个字段不生成 Runtime 环境变量；执行器是否使用 Agent 中的凭据取决于实际部署版本的支持。
 
-`runtime_template.envs` 用于其他 Runtime 设置。模型名称与协议、Direct 的 MCP 和 Skill 环境变量仍由配置适配器生成，重复配置会报错；不要把模型地址与凭据同时写入 `envs`。修改 YAML 后须清理并重新创建相应资源，已创建的 Runtime、Agent 和 Session 不会自动更新。
+`runtime_template.envs` 用于其他 Runtime 设置。模型名称与协议、Direct 的 MCP 和 Hub/Space 环境变量由配置适配器生成，重复配置会报错；不要把模型地址与凭据同时写入 `envs`。MCP 和 Hub/Space 还会在每轮请求中显式传递，修改 YAML 后下一轮生效；模型与外部 Skill 需执行 `update-agent`，已有会话仍绑定原版本，新会话使用新版本。Runtime 镜像和部署默认值需清理后重建。
 
 `runtime_template.network` 会转换为 `CreateRuntimeTemplate.NetworkConfiguration`。
 缺省或 `use_private_network: false` 使用公网，不发送 VPC 字段。
@@ -163,7 +170,7 @@ test -f config.yaml ||
   install -m 600 config.yaml.example config.yaml
 ```
 
-填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。公开 AKX 创建和列表使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目，响应不要求返回 Workspace。Direct Harness App 使用 Agent 绑定协议，`workspace_id` 仅保留为可选的旧状态兼容字段。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Agent 前须填写 `agent.model.api_key_name`，即方舟 Key 的名称。Direct 的显式 Key 使用 `agent.model.api_key` 配置；模型地址和凭据均写入 Agent。`${变量名}` 在本地执行命令时解析，模型 Key 引用应在创建 Agent 前设置；MCP Key 引用应在创建 Runtime 前设置。
+填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。公开 AKX 创建和列表使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目，响应不要求返回 Workspace。Direct Harness App 使用 Agent 绑定协议，`workspace_id` 仅保留为可选的旧状态兼容字段。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Agent 前须填写 `agent.model.api_key_name`，即方舟 Key 的名称。Direct 的显式 Key 使用 `agent.model.api_key` 配置；模型地址和凭据均写入 Agent。`${变量名}` 在本地执行命令时解析，模型 Key 引用应在创建或更新 Agent 前设置；MCP Key 引用在读取 Direct 配置的各次命令执行前均须可用。
 
 顶层 `route` 描述 APIG Endpoint 的复用和创建参数。API 调用凭据留在 `volcengine`，Runtime、Environment、SessionStore 的规格和网络留在各自配置段。旧的 `environment` 下的 Route 字段仍兼容读取，但不能与顶层 `route` 配置不同值。
 
@@ -171,7 +178,7 @@ test -f config.yaml ||
 
 ### 三模式使用命令
 
-以下命令均在 `agent_infra/` 目录下、已激活的虚拟环境中逐条执行；每步成功后再执行下一步。先填好共享 YAML，再选择所需模式。已有本轮资源时，可继续执行尚未完成的步骤；要应用新的模型配置，或更新 Direct 的 MCP、Skill，先完成该模式的清理，再按下面的顺序重建。
+以下命令均在 `agent_infra/` 目录下、已激活的虚拟环境中逐条执行；每步成功后再执行下一步。先填好共享 YAML，再选择所需模式。已有本轮资源时，可继续执行尚未完成的步骤。Direct 的更新方式见[更新 Agent](01_direct_mode/README.md#3-更新-agent)；需切换镜像或重建部署默认值时，先清理再按下面的顺序重建。
 
 预览三个模式的资源创建入口：
 
@@ -233,7 +240,7 @@ python advanced/03_queue_cloud_mode/run.py run-sse --prompt "上一轮我要求�
 python 01_direct_mode/run.py run-sse --prompt "请实际调用已配置的 docs MCP 的一个只读工具，给出工具名称和真实返回结果。"
 ```
 
-Skill 仅在 Direct 验证。将已有的有效 Hub/Space 引用填入 YAML，例如在 `agent.skills` 列表中添加实际的 Skill Hub slug，然后创建 Direct Runtime 和会话。将下面的 `your-skill-hub-slug` 和任务描述替换为实际技能及其支持的任务：
+Skill 仅在 Direct 验证。将有效 Hub/Space 引用或外部 Skill ZIP 对象填入 YAML，然后创建 Direct Agent 和会话。将下面的 `your-skill-hub-slug` 和任务描述替换为实际技能及其支持的任务：
 
 ```bash
 python 01_direct_mode/run.py run-sse --prompt "请加载并遵循 your-skill-hub-slug 技能，完成该技能支持的一项任务，说明你读取的技能说明和实际执行结果。"
@@ -244,7 +251,7 @@ python 01_direct_mode/run.py run-sse --prompt "请加载并遵循 your-skill-hub
 ```bash
 read -r -s -p "Direct 模型 API Key: " MODEL_API_KEY
 export MODEL_API_KEY
-read -r -s -p "Direct MCP Bearer Key: " DOCS_MCP_API_KEY
+read -r -s -p "Direct MCP Key: " DOCS_MCP_API_KEY
 export DOCS_MCP_API_KEY
 ```
 
@@ -260,7 +267,7 @@ python 02_queue_selfhost_mode/run.py cleanup
 python advanced/03_queue_cloud_mode/run.py cleanup
 ```
 
-完成清理后，编辑共享 `config.yaml`，重新执行所选模式的完整创建顺序。Direct 可继续运行 MCP 或 Skill 验证命令；Queue 使用上面的模型对话和各模式教程中的沙箱验证。配置不支持对已有 Runtime、Harness 或 Session 热更新。
+完成清理后，编辑共享 `config.yaml`，重新执行所选模式的完整创建顺序。Direct 可继续运行 MCP 或 Skill 验证命令；Queue 使用上面的模型对话和各模式教程中的沙箱验证。Direct 支持 `update-agent` 及每轮 MCP、Hub/Space 配置覆盖；这些操作不会改变已有会话绑定的 Agent 版本或 Runtime 部署配置。
 
 ## 示例提示词
 

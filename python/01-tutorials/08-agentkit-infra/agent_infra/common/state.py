@@ -156,7 +156,7 @@ def state_path() -> Path:
     return (
         Path(configured).expanduser().resolve()
         if configured
-        else Path(__file__).resolve().parents[1] / ".local" / "resources.json"
+        else Path(__file__).with_name(".environment_harness_chat_state.json")
     )
 
 

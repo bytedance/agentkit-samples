@@ -229,8 +229,12 @@ def create_resource_step(client, config, state, command, *, direct):
             save_state(state)
 
 
-def direct_session(client, state, command, prompt):
-    """保存会话身份用于重试与续聊；Runtime Key 仅在进程中使用。"""
+def direct_session(client, state, command, prompt, *, config=None):
+    """保存会话身份，并按当前配置传递每轮 MCP 与 Hub/Space 能力。
+
+    输入：本轮状态与已适配配置；清理及旧调用方可省略配置。
+    行为：外部 Skill 仍由绑定的 Agent 快照加载，URL MCP 显式随请求传入。
+    """
     runtime_id = state["resources"].get("runtime", {}).get("id")
     session = state.get("direct_session")
     if command == "cleanup" and (not session or session.get("deleted")):
@@ -304,7 +308,18 @@ def direct_session(client, state, command, prompt):
     else:
         if not session or not session.get("ready") or session.get("deleted"):
             raise RuntimeError("请先执行 create-session")
-        app.run_sse(session, prompt)
+        if config is None:
+            app.run_sse(session, prompt)
+        else:
+            envs = config.runtime_template.envs
+            app.run_sse(
+                session,
+                prompt,
+                harness={
+                    "mcp_servers": json.loads(envs["MCP_SERVERS"]),
+                    "skills": envs["SKILLS"],
+                },
+            )
 
 
 def dispatcher(config, state):
@@ -421,7 +436,7 @@ def execute(mode):
         step = "create-agent" if direct else "create-api-key"
         raise RuntimeError(f"控制面资源未就绪，请先检查 {step} 的结果")
     if direct:
-        direct_session(client, state, args.command, args.prompt)
+        direct_session(client, state, args.command, args.prompt, config=config)
         return
     api_key = state["resources"].get("api_key", {})
     if (
