@@ -25,7 +25,11 @@ from .workflow import (
 )
 
 from .stream import HarnessApp, run_queue_sse
-from .configuration import configure_integrations
+from .configuration import (
+    configure_integrations,
+    mcp_request_overrides,
+    mcp_test_overrides,
+)
 from .dispatcher import deploy
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -230,10 +234,10 @@ def create_resource_step(client, config, state, command, *, direct):
 
 
 def direct_session(client, state, command, prompt, *, config=None):
-    """保存会话身份，并按当前配置传递每轮 MCP 与 Hub/Space 能力。
+    """保存会话身份，并使用会话绑定的 Agent 版本执行对话。
 
     输入：本轮状态与已适配配置；清理及旧调用方可省略配置。
-    行为：外部 Skill 仍由绑定的 Agent 快照加载，URL MCP 显式随请求传入。
+    行为：模型和 Skill 使用 Agent 快照；MCP 暂由本轮请求提供。
     """
     runtime_id = state["resources"].get("runtime", {}).get("id")
     session = state.get("direct_session")
@@ -256,6 +260,18 @@ def direct_session(client, state, command, prompt, *, config=None):
         version = harness.get("version")
         if isinstance(version, int) and not isinstance(version, bool) and version > 0:
             binding["agentVersion"] = version
+        selected = client.call(
+            "GetAgent",
+            {
+                "AgentID": harness["id"],
+                **({"AgentVersion": version} if "agentVersion" in binding else {}),
+            },
+        )
+        if selected.get("McpServers"):
+            raise RuntimeError(
+                "当前 Agent 版本仍包含 MCP，可能触发快照 422；"
+                "请先执行 update-agent 清空 Agent MCP，再创建新会话"
+            )
     try:
         runtime = client.call("GetRuntime", {"RuntimeId": runtime_id})
     except HarnessInfraError as exc:
@@ -266,7 +282,7 @@ def direct_session(client, state, command, prompt, *, config=None):
         return
     app = HarnessApp(runtime)
     if command == "create-session":
-        if not session:
+        if not session or session.get("deleted"):
             session = {
                 "id": str(uuid.uuid4()),
                 "user_id": "agent-infra-sample",
@@ -274,8 +290,6 @@ def direct_session(client, state, command, prompt, *, config=None):
             }
             state["direct_session"] = session
             save_state(state)
-        if session.get("deleted"):
-            raise RuntimeError("会话已删除，请完成 cleanup 后重建")
         session["ready"] = False
         save_state(state)
         with app.call("GET", "/list-apps") as response:
@@ -311,15 +325,70 @@ def direct_session(client, state, command, prompt, *, config=None):
         if config is None:
             app.run_sse(session, prompt)
         else:
-            envs = config.runtime_template.envs
             app.run_sse(
                 session,
                 prompt,
-                harness={
-                    "mcp_servers": json.loads(envs["MCP_SERVERS"]),
-                    "skills": envs["SKILLS"],
-                },
+                harness=mcp_request_overrides(config.harness.mcp_servers),
             )
+
+
+def direct_mcp_test(client, state, config, prompt):
+    """在临时未绑定会话中测试请求级 MCP，结束后回收会话。
+
+    输入：本轮 Runtime 引用和 YAML agent.mcp_servers。
+    行为：POST /run_sse 携带 harness.mcp_servers，不加载 Agent 快照。
+    边界：不修改 Agent、Runtime 或正式会话状态，不验证 Agent 自动加载。
+    """
+    overrides = mcp_test_overrides(config.harness.mcp_servers)
+    runtime = require_resource(
+        state["resources"], "runtime", "Ready", "create-runtime-template"
+    )
+    app = HarnessApp(client.call("GetRuntime", {"RuntimeId": runtime["id"]}))
+    session = {
+        "id": str(uuid.uuid4()),
+        "user_id": "agent-infra-mcp-test",
+        "app_name": "harness_agent",
+    }
+    calls, results = set(), set()
+
+    def observe(event):
+        """记录真实 MCP 调用与成功结果，不把模型文本视为验收证据。"""
+        for part in (event.get("content") or {}).get("parts") or []:
+            call = part.get("functionCall") or {}
+            returned = part.get("functionResponse") or {}
+            name = call.get("name", "")
+            if name.startswith("mcp_"):
+                calls.add(name)
+            name = returned.get("name", "")
+            response = returned.get("response") or {}
+            if (
+                name.startswith("mcp_")
+                and isinstance(response, dict)
+                and not response.get("isError")
+                and not response.get("is_error")
+                and not response.get("error")
+            ):
+                results.add(name)
+
+    print("test-mcp：使用临时未绑定会话，仅验证请求覆盖和 MCP 调用。")
+    try:
+        app.create_session(session)
+        with app.call("GET", app.session_path(session)) as response:
+            saved = response.json().get("state") or {}
+        if any(
+            name in saved
+            for name in ("agentId", "agent_id", "agentVersion", "agent_version")
+        ):
+            raise RuntimeError(
+                "test-mcp 会话不应绑定 Agent，请检查 Runtime 会话创建逻辑"
+            )
+        app.run_sse(session, prompt, harness=overrides, on_event=observe)
+        if not calls.intersection(results):
+            raise RuntimeError("test-mcp 未观察到 MCP 的真实调用及成功工具结果")
+        print("test-mcp 通过：" + ", ".join(sorted(calls.intersection(results))))
+    finally:
+        with app.call("DELETE", app.session_path(session), allowed=(404,)):
+            pass
 
 
 def dispatcher(config, state):
@@ -365,14 +434,29 @@ def execute(mode):
     }
     if selfhost:
         plans["dispatcher"] = "内置 Dispatcher：CreateTool → CreateRuntime → 等待 Ready"
+    if direct:
+        plans["delete-session"] = (
+            "只删除本轮 Direct 会话，保留 Agent、Runtime 和 Environment"
+        )
+        plans["test-mcp"] = (
+            "创建临时未绑定会话 → POST /run_sse（harness.mcp_servers）→ 删除测试会话；"
+            "仅验证请求级 MCP，不验证 Agent 快照"
+        )
     plans["create-agent"] = plans["create-harness"]
     cli = argparse.ArgumentParser(description=f"AgentKit Infra / {mode}")
     cli.add_argument("command", choices=plans)
     cli.add_argument(
         "--dry-run", action="store_true", help="预览，不读取配置、不访问网络"
     )
-    cli.add_argument("--prompt", default="请只回复 AGENT_INFRA_OK")
+    cli.add_argument("--prompt")
     args = cli.parse_args()
+    if args.prompt is None:
+        args.prompt = (
+            "请实际调用已配置 MCP 的一个只读工具，返回真实工具结果；"
+            "若需要 challenge 参数，使用 LOCAL_MCP_CHECK。"
+            if args.command == "test-mcp"
+            else "请只回复 AGENT_INFRA_OK"
+        )
     # 新教程使用 create-agent，旧命令复用同一执行分支和持久化状态。
     if args.command == "create-agent":
         args.command = "create-harness"
@@ -387,13 +471,13 @@ def execute(mode):
         require_model_key_name=not direct
         and args.command in {"create-harness", "create-session"},
     )
-    if args.command not in {"cleanup", "update-agent"}:
+    if args.command not in {"cleanup", "delete-session"}:
         config = configure_integrations(
             config,
             mode,
             require_model_key=args.command in {"create-harness", "create-session"},
         )
-    if args.command == "run-sse" and not args.prompt.strip():
+    if args.command in {"run-sse", "test-mcp"} and not args.prompt.strip():
         raise RuntimeError("--prompt 不能为空")
     client = TopClient(config.control)
     state = load_state() if state_path().exists() else None
@@ -429,6 +513,9 @@ def execute(mode):
     if args.command == "update-agent":
         update_agent(client, state, config)
         return
+    if args.command == "delete-session":
+        direct_session(client, state, "cleanup", "")
+        return
     if args.command in steps:
         create_resource_step(client, config, state, args.command, direct=direct)
         return
@@ -436,6 +523,9 @@ def execute(mode):
         step = "create-agent" if direct else "create-api-key"
         raise RuntimeError(f"控制面资源未就绪，请先检查 {step} 的结果")
     if direct:
+        if args.command == "test-mcp":
+            direct_mcp_test(client, state, config, args.prompt)
+            return
         direct_session(client, state, args.command, args.prompt, config=config)
         return
     api_key = state["resources"].get("api_key", {})

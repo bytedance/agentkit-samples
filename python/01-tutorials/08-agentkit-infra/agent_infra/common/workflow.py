@@ -26,6 +26,7 @@ from .config import (
 )
 from .display import display_selfhost_connection
 from .iam import ensure_runtime_role
+from .configuration import _skills
 
 NOT_FOUND_CODES = {
     "InvalidApiKey.NotFound",
@@ -601,8 +602,8 @@ def create_resources(
 def agent_configuration(config: ExampleConfig) -> dict[str, Any]:
     """将 YAML agent 的可更新字段转换为公开控制面请求。
 
-    输入：共享配置中的模型、系统提示词、工具、MCP 和 Skill。
-    输出：可写字段；空列表用于明确清空配置，空凭据不发送。
+    输入：共享配置中的模型、系统提示词、工具和 Skill。
+    输出：可写字段；McpServers 暂时始终为空，清除已有 Agent MCP。
     边界：不包含创建时的 AgentLoop、资源绑定或 Runtime 环境变量。
     """
     agent = config.harness
@@ -615,8 +616,8 @@ def agent_configuration(config: ExampleConfig) -> dict[str, Any]:
         "Model": model,
         "System": agent.system_prompt,
         "Tools": agent.tools,
-        "McpServers": agent.mcp_servers,
-        "Skills": agent.skills,
+        "McpServers": [],
+        "Skills": _skills(agent.skills),
     }
 
 
@@ -707,25 +708,8 @@ def create_harness(
                 {
                     "Name": names["harness"],
                     "Description": "Harness Infra resource-to-chat HTTP tutorial",
-                    "Model": {
-                        "Id": config.harness.model_id,
-                        "BaseUrl": config.harness.model_base_url,
-                        **(
-                            {"ApiKeyName": config.harness.model_api_key_name}
-                            if config.harness.model_api_key_name
-                            else {}
-                        ),
-                        **(
-                            {"ApiKey": config.harness.model_api_key}
-                            if config.harness.model_api_key
-                            else {}
-                        ),
-                    },
+                    **agent_configuration(config),
                     "AgentLoop": config.harness.agent_loop,
-                    "System": config.harness.system_prompt,
-                    "Tools": config.harness.tools,
-                    "McpServers": config.harness.mcp_servers,
-                    "Skills": config.harness.skills,
                     "Metadata": {"purpose": "resource-to-chat-tutorial"},
                     "ClientToken": tokens["harness_create"],
                     **binding,

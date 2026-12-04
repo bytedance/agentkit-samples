@@ -53,13 +53,15 @@ agent:
         - Type: "bash"
           Enabled: true
           PermissionPolicy: {Type: "always_allow"}
-  skills: [] # 仅 Direct：Hub/Space 字符串引用，或外部 HTTPS ZIP 包
+  skills: [] # 写入 Agent.Skills：平台技能引用或外部 HTTPS ZIP 包
   # skills:
-  #   - "your-skill-hub-slug"
+  #   - Type: "custom"
+  #     SkillId: "ss-example/s-example"
+  #     Version: "1" # 完整技能引用必须固定版本
   #   - Type: "external_skill_package"
   #     Source: "public_url" # 无需鉴权的 HTTPS 下载，支持重定向
   #     Url: "https://skills.example.com/example-skill.zip"
-  mcp_servers: [] # 仅 01 Direct 使用；02/03 Queue 跳过 MCP 和 Skill 配置
+  mcp_servers: [] # 临时仅 Direct：每轮传入 /run_sse.harness.mcp_servers，不写入 Agent
   # mcp_servers:
   #   - name: "docs"
   #     endpoint: "https://your-mcp-host/mcp"

@@ -138,7 +138,7 @@ class HarnessApp:
             with self.call("GET", path):
                 pass
 
-    def run_sse(self, session, prompt, secrets=(), *, harness=None):
+    def run_sse(self, session, prompt, secrets=(), *, harness=None, on_event=None):
         """发送一轮用户消息和可选能力覆盖；事件输出隐藏 Runtime 与 MCP 密钥。"""
         payload = {
             "app_name": session["app_name"],
@@ -167,6 +167,8 @@ class HarnessApp:
         final_text = False
         with self.call("POST", "/run_sse", json=payload, stream=True) as response:
             for event in events(response):
+                if on_event is not None:
+                    on_event(event)
                 if (
                     event.get("error")
                     or event.get("errorCode")
