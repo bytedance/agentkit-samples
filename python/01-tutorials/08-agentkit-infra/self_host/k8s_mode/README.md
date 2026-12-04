@@ -117,17 +117,35 @@ nodeSelector:
   kubernetes.io/arch: amd64
 ```
 
+#### 火山引擎镜像
+
+`amd64` 架构镜像：
+
 ```yaml
-image: agentkit-platform-2116711330-cn-beijing.cr.volces.com/agentkit/harness-selfhosted-process@sha256:6c7f13e39ce0e638a38da808704a4da451be7accda721571a9ae1c6c736a8528
+image: agentkit-platform-2116711330-cn-beijing.cr.volces.com/agentkit/harness-selfhosted-process:v0.7.0-amd64
 ```
 
-恢复 ARM64 时，架构为 `arm64`，镜像为模板中的：
+`arm64` 架构镜像：
 
-```text
-agentkit-platform-2116711330-cn-beijing.cr.volces.com/agentkit/harness-selfhosted-process@sha256:4a1b575aa0842c98e26c9647c3483bb0e8ddc053ecc4c29548feb4cc26d0234e
+```yaml
+image: agentkit-platform-2116711330-cn-beijing.cr.volces.com/agentkit/harness-selfhosted-process:v0.7.0-arm64
 ```
 
 这两个 digest 各自仅支持一种架构，不能只删除架构限制期待自动匹配。之后若发布了同时包含两种架构的镜像索引，可改用同一多架构镜像地址，并只保留 Linux 节点限制。
+
+#### BytePlus 镜像
+
+`amd64` 架构镜像：
+
+```yaml
+image: agentkit-platform-3001037806-ap-southeast-1.cr.bytepluses.com/agentkit/harness-selfhosted-process:v0.7.0-amd64
+```
+
+`arm64` 架构镜像：
+
+```yaml
+image: agentkit-platform-3001037806-ap-southeast-1.cr.bytepluses.com/agentkit/harness-selfhosted-process:v0.7.0-arm64
+```
 
 ### 5. 部署及检查
 

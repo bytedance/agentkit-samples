@@ -65,8 +65,17 @@ spec:
         kubernetes.io/arch: arm64
       containers:
         - name: backend
-          # amd64 image: agentkit-platform-2116711330-cn-beijing.cr.volces.com/agentkit/harness-selfhosted-process@sha256:6c7f13e39ce0e638a38da808704a4da451be7accda721571a9ae1c6c736a8528
-          image: agentkit-platform-2116711330-cn-beijing.cr.volces.com/agentkit/harness-selfhosted-process@sha256:4a1b575aa0842c98e26c9647c3483bb0e8ddc053ecc4c29548feb4cc26d0234e
+          # for volcengine amd64 
+          # image: agentkit-platform-2116711330-cn-beijing.cr.volces.com/agentkit/harness-selfhosted-process:v0.7.0-amd64
+          
+          # for volcengine arm64 
+          image: agentkit-platform-2116711330-cn-beijing.cr.volces.com/agentkit/harness-selfhosted-process:v0.7.0-arm64
+          
+          # for byteplus amd64
+          # image: agentkit-platform-3001037806-ap-southeast-1.cr.bytepluses.com/agentkit/harness-selfhosted-process:v0.7.0-amd64
+          
+          # for byteplus arm64
+          # image: agentkit-platform-3001037806-ap-southeast-1.cr.bytepluses.com/agentkit/harness-selfhosted-process:v0.7.0-arm64
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

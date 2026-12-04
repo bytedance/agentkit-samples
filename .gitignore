@@ -201,6 +201,7 @@ local-test/*
 test-agents/*
 tos_doc_example
 agentkit*.yaml
+*.yaml
 !python/02-use-cases/hybrid_cloud_customer_service/agentkit.yaml.example
 .agentkit-deploy.*
 Dockerfile
