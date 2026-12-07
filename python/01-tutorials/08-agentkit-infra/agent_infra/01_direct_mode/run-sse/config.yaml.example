@@ -16,7 +16,7 @@ volcengine:
 session:
   app_name: harness_agent
   user_id: standalone-client
-  id: ""
+  id: "standalone-demo-001"
   prompt: "查一下mcp支持哪些功能"
 
 # create-session 必须填写两个 ID；已有会话直接 run-sse 时无需填写。

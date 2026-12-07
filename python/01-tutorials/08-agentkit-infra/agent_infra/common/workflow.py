@@ -463,6 +463,10 @@ def create_environment(
     }
     if config.environment.type == "Cloud":
         environment_config["Resources"] = config.environment.resources
+        if config.environment.networking:
+            environment_config["AgentKit"] = {
+                "Networking": config.environment.networking
+            }
     if config.environment.env_vars:
         environment_config["EnvVars"] = config.environment.env_vars
     environment_label = f"创建 {config.environment.type} Environment"

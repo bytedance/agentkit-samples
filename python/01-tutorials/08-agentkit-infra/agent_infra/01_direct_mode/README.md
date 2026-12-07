@@ -35,7 +35,7 @@ test -f ../config.yaml ||
 编辑 `agent_infra/` 下的 `../config.yaml`：
 
 - `volcengine`：填写账号 AK/SK 和地域。AK/SK 留空时读取 `HARNESS_INFRA_ACCESS_KEY`、`HARNESS_INFRA_SECRET_KEY`。
-- `project_name`：公开 AKX 创建和列表的项目名称，创建省略为 `default`。
+- `project_name`：AgentKit 公开接口创建和列表操作的项目名称，创建省略为 `default`。
 - `agent.model`：填写方舟模型 ID、模型地址及可选凭据，写入 CreateAgent.Model。
 - `agent.agent_loop`：使用 `adk`；`agent.system_prompt` 填写 Agent 的系统提示词。
 - `runtime_template`：填写 Runtime 镜像、执行角色和规格；`environment.resources` 配置 Cloud Sandbox 的 CPU 和内存规格。
@@ -80,6 +80,26 @@ python run.py create-environment
 创建 Cloud Environment，等待 Environment 为 `Active`、Sandbox 为 `Ready`，保存 Sandbox 的 `ToolId`。
 
 `run.py` 发送 `Config.Type=Cloud` 的环境创建命令。
+
+`environment.network` 写入 `CreateEnvironment.Config.AgentKit.Networking`，
+配置该 Environment 创建的 Sandbox/Tool 网络。默认使用公网；启用 VPC 时填写：
+
+```yaml
+environment:
+  network:
+    use_private_network: true
+    vpc_id: "vpc-real-id"
+    subnet_id: "subnet-real-id"
+    security_group_ids: [] # 可选
+    # use_public_network: true # 需要同时开启公网时填写
+```
+
+私网模式必须填写真实的 VPC 和子网 ID，`subnet_id` 转换为 `VpcConfiguration.SubnetIds: [subnet_id]`。
+默认关闭公网，可用 `use_public_network: true` 显式开启；两个网络开关不能同时为 `false`。
+这组配置与 `runtime_template.network` 独立。配置在新建 Environment 时应用；
+已有状态中的 Environment 会复用，修改 YAML 后再次执行命令不会更新其网络。
+`security_group_ids` 会发送并保存在 Environment 配置中，但当前 Tool 服务端会创建或复用
+平台托管的 `agentkit-privatelink-sg`，覆盖执行配置中的安全组；不能据此保证自定义安全组按原 ID 生效。
 
 ### 3. CreateSessionStore
 

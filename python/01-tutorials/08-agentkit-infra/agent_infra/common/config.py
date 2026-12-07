@@ -78,6 +78,7 @@ class EnvironmentConfig:
     env_api_key_id: str
     env_api_key_value: str
     env_vars: dict[str, str] = field(default_factory=dict)
+    networking: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -415,8 +416,17 @@ def _runtime_network_config(runtime: dict[str, Any]) -> dict[str, Any]:
     校验：网络开关必须为布尔值，至少开启一种网络；私网必须填写真实
     VPC 和单个子网 ID，安全组为可选的非空字符串列表。
     """
-    label = "runtime_template.network"
-    network = _mapping(runtime.get("network", {}), label)
+    return _network_config(runtime.get("network", {}), "runtime_template.network")
+
+
+def _network_config(value: Any, label: str) -> dict[str, Any]:
+    """校验并转换 Runtime 或 Cloud Environment 的网络声明。
+
+    输入：网络映射与配置路径；缺省开启公网，启用私网时默认关闭公网。
+    输出：公开接口的网络开关及 VpcConfiguration，单个子网转换为数组。
+    校验：拒绝未知字段、非布尔开关、全部关闭的网络与私网占位 ID。
+    """
+    network = _mapping(value, label)
     allowed = {
         "use_private_network",
         "use_public_network",
@@ -622,6 +632,11 @@ def _environment_config(
         resources=resources,
         metadata=dict(metadata),
         env_vars=dict(env_vars),
+        networking=(
+            _network_config(environment.get("network", {}), "environment.network")
+            if environment_type == "Cloud"
+            else {}
+        ),
         endpoint_id=_string(
             _route_config(raw).endpoint_id,
             "route.endpoint_id",

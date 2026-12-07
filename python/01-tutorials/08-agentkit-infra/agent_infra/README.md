@@ -16,7 +16,7 @@
 
 本例介绍手脑分离的 Direct 模式：Agent 在 Runtime 的 Harness App 中思考和编排，通过远程调用让 Sandbox 执行文件读写和命令；需要访问业务内网时，由 Sandbox 接入业务 VPC。操作主线为 `CreateRuntimeTemplate → CreateAgent（绑定 RuntimeId / EnvironmentId）→ 创建 Session → /run_sse`，完整步骤见 [Direct 教程](01_direct_mode/README.md)。
 
-控制面统一使用 AKX 的 Agent 接口：创建返回 `AgentID` / `AgentVersion`，清理调用 `ArchiveAgent`。YAML 顶层使用 `agent`。Direct 的 Harness App 使用 `agentId` / `agentVersion` 绑定字段。工作负载身份与 TIP 能力取决于后端部署版本和配置。
+控制面统一使用 AgentKit 的 Agent 接口：创建返回 `AgentID` / `AgentVersion`，清理调用 `ArchiveAgent`。YAML 顶层使用 `agent`。Direct 的 Harness App 使用 `agentId` / `agentVersion` 绑定字段。工作负载身份与 TIP 能力取决于后端部署版本和配置。
 
 ```mermaid
 flowchart LR
@@ -139,6 +139,15 @@ runtime_template:
 `subnet_id` 会发送为 `VpcConfiguration.SubnetIds: [subnet_id]`。
 私网 Runtime 对外部模型或 MCP 的访问取决于实际网络出口配置。
 
+`environment.network` 使用相同的网络开关与 VPC 字段，写入
+`CreateEnvironment.Config.AgentKit.Networking`，仅作用于 Cloud Environment 创建的 Sandbox/Tool。
+默认使用公网，启用私网时必须填写真实的 VPC 和子网 ID，安全组可选；
+私网默认关闭公网，可通过 `use_public_network: true` 同时开启公网。
+SelfHosted 的网络由自托管部署配置。这组配置只在新建 Environment 时应用，
+复用已有 Environment 不会更新其网络。配置示例见 [Direct 创建 Environment](01_direct_mode/README.md#2-createenvironmentcloud)。
+`security_group_ids` 由 Environment 保存；当前 Tool 服务端实际使用平台托管安全组，
+会覆盖调用方声明的安全组 ID。
+
 ## 目录结构说明
 
 ```text
@@ -172,7 +181,7 @@ test -f config.yaml ||
   install -m 600 config.yaml.example config.yaml
 ```
 
-填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。公开 AKX 创建和列表使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目。Direct Harness App 使用 Agent 绑定协议。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Agent 前须填写 `agent.model.api_key_name`，即方舟 Key 的名称。Direct 的显式 Key 使用 `agent.model.api_key` 配置；模型地址和凭据均写入 Agent。`${变量名}` 在本地执行命令时解析，模型 Key 引用应在创建或更新 Agent 前设置；MCP Key 引用在读取 Direct 配置的各次命令执行前均须可用。
+填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。AgentKit 公开接口的创建和列表操作使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目。Direct Harness App 使用 Agent 绑定协议。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Agent 前须填写 `agent.model.api_key_name`，即方舟 Key 的名称。Direct 的显式 Key 使用 `agent.model.api_key` 配置；模型地址和凭据均写入 Agent。`${变量名}` 在本地执行命令时解析，模型 Key 引用应在创建或更新 Agent 前设置；MCP Key 引用在读取 Direct 配置的各次命令执行前均须可用。
 
 顶层 `route` 描述 APIG Endpoint 的复用和创建参数。API 调用凭据留在 `volcengine`，Runtime、Environment、SessionStore 的规格和网络留在各自配置段。
 
