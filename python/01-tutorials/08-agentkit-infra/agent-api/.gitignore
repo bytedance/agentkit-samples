@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+config.yaml
+*.state.json
+.agent-state.json
+.agent-state.json.tmp
+*.state.json.tmp

@@ -1,0 +1,78 @@
+# 本目录可独立复制运行。敏感值通过环境变量提供。
+volcengine:
+  region: cn-beijing
+  access_key: ""
+  secret_key: ""
+  session_token: ""  # 仅使用 STS 临时凭据时填写；与会话 ID 无关。
+
+# 已存在的资源。本项目不创建或变更 Runtime、Environment。
+runtime:
+  id: "${AGENT_RUNTIME_ID}"
+environment:
+  id: "${AGENT_ENVIRONMENT_ID}"
+
+# 以下键名直接对应 CreateAgent；所有嵌套配置均保存到 Agent。
+agent:
+  Name: agent-api-demo
+  Description: 独立 Agent API 示例
+  Type: shared-runtime
+  ProjectName: default
+  AgentLoop: adk
+  Model:
+    Id: "${AGENT_MODEL_ID}"
+    Provider: openai
+    BaseUrl: https://ark.cn-beijing.volces.com/api/v3
+    ApiKey: "${AGENT_MODEL_API_KEY}"
+    Effort: null
+    Speed: standard
+    InferenceGeo: null
+    CompactThreshold: 192000
+  System: |
+    你是一个任务助手。使用可用工具和知识回答问题，不虚构执行结果。
+  Tools:
+    - Type: agent_toolset_20260401
+      DefaultConfig:
+        Enabled: true
+      Configs:
+        - Name: read
+          Enabled: true
+        - Name: web_search
+          Enabled: false
+        - Name: web_fetch
+          Enabled: false
+  # Direct Runtime 快照当前按平台 McpServiceId 解析；没有服务可设 []。
+  McpServers:
+    - McpServiceId: "${AGENT_MCP_SERVICE_ID}"
+  # 可公开下载的 HTTPS ZIP，内含 SKILL.md；没有技能可设 []。
+  Skills:
+    - Type: external_skill_package
+      Source: public_url
+      Url: "${AGENT_SKILL_ZIP_URL}"
+  # 控制面可保存；Direct 快照的知识加载支持范围见 agent-api.md。
+  # 不需要知识时设 []。这里保留 snake_case 及 provider Name/PoolName。
+  KnowledgeContexts:
+    - type: openviking_context
+      usage: knowledge
+      context_id: "${AGENT_KNOWLEDGE_CONTEXT_ID}"
+      path: resources
+      resource_scope:
+        mode: root
+      credential_ref:
+        type: identity_api_key_provider
+        Name: "${AGENT_KNOWLEDGE_PROVIDER_NAME}"
+        PoolName: "${AGENT_KNOWLEDGE_POOL_NAME}"
+      description: 通用参考知识
+      retrieval_policy:
+        top_k: 5
+  MultiAgent: null
+  Metadata:
+    source: agent-api-example
+  Payload:
+    purpose: assistant
+  # ClientToken 可省略；程序在请求前生成并写入仅含标识的状态文件。
+
+session:
+  app_name: harness_agent
+  user_id: agent-api-user
+  id: agent-api-session-001
+  prompt: 请简述你的能力；如调用了工具，请说明实际返回结果。
