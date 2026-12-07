@@ -334,7 +334,10 @@ def direct_session(client, state, command, prompt, *, config=None):
             app.run_sse(
                 session,
                 prompt,
-                secrets=(config.harness.model_api_key,),
+                secrets=(
+                    config.harness.model_api_key,
+                    config.runtime_template.envs.get("MODEL_API_KEY", ""),
+                ),
                 harness=mcp_request_overrides(config.harness.mcp_servers),
             )
 

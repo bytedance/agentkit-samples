@@ -11,7 +11,6 @@ MANAGED_ENVS = {
     "MODEL_NAME",
     "MODEL_PROVIDER",
     "MODEL_API_BASE",
-    "MODEL_API_KEY",
     "MODEL_AGENT_NAME",
     "MODEL_AGENT_PROVIDER",
     "MODEL_AGENT_API_BASE",
@@ -294,7 +293,8 @@ def configure_integrations(config, mode, *, require_model_key=False):
 
     输入：已校验的资源配置及模式。读取同一个 config.yaml 的模型扩展字段。
     输出：Skill 写入 Agent；MCP 暂留在客户端配置，供 Direct 请求覆盖。
-    冲突：能力配置必须写在 agent 下，不能同时通过 runtime_template.envs 覆盖。
+    凭据：显式 MODEL_API_KEY 保留在 Runtime 环境变量，不复制到 Agent。
+    冲突：其他能力配置必须写在 agent 下，不能通过 runtime_template.envs 覆盖。
     """
     direct = mode == "direct"
     raw = _read_yaml()

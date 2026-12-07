@@ -40,7 +40,10 @@ class ResourceUpdateTests(unittest.TestCase):
             "MemoryMb": 2048,
             "MinInstance": 1,
             "MaxInstance": 1,
-            "Envs": {"AUTOMATIC_VALUE": "keep"},
+            "Envs": {
+                **self.config.runtime_template.envs,
+                "AUTOMATIC_VALUE": "keep",
+            },
         }
         self.save = patch.object(updates, "update_resource")
         self.save.start()

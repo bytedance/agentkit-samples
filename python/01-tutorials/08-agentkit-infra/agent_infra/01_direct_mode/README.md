@@ -36,11 +36,11 @@ test -f ../config.yaml ||
 
 - `volcengine`：填写账号 AK/SK 和地域。AK/SK 留空时读取 `HARNESS_INFRA_ACCESS_KEY`、`HARNESS_INFRA_SECRET_KEY`。
 - `project_name`：AgentKit 公开接口创建和列表操作的项目名称，创建省略为 `default`。
-- `agent.model`：填写方舟模型 ID、模型地址及可选凭据，写入 CreateAgent.Model。
+- `agent.model`：填写方舟模型 ID、模型地址及可选 Key 名称，写入 CreateAgent.Model。
 - `agent.agent_loop`：使用 `adk`；`agent.system_prompt` 填写 Agent 的系统提示词。
 - `runtime_template`：填写 Runtime 镜像、执行角色和规格；`environment.resources` 配置 Cloud Sandbox 的 CPU 和内存规格。
 - `route.apig_gateway_id`：账号没有 Endpoint 时填写，用于 `CreateRoute`；已有多个 Endpoint 时，用 `route.endpoint_id` 指定要复用的就绪 Endpoint。
-模型、MCP、Skill 都在 YAML 的 `agent` 下配置，见[共享配置说明](../README.md#agent-能力)。模型和 Skill 通过 CreateAgent / UpdateAgent 保存；临时方案中 Agent.McpServers 始终为空，MCP 仅在普通 `/run_sse` 请求的 `harness.mcp_servers` 中传入，不注入 Runtime 环境变量。显式模型 Key 可使用 `agent.model.api_key: "${MODEL_API_KEY}"`。
+模型声明、MCP、Skill 在 YAML 的 `agent` 下配置，见[共享配置说明](../README.md#agent-能力)。模型声明和 Skill 通过 CreateAgent / UpdateAgent 保存；临时方案中 Agent.McpServers 始终为空，MCP 仅在普通 `/run_sse` 请求的 `harness.mcp_servers` 中传入，不注入 Runtime 环境变量。模型 Key 支持两种配置：`agent.model.api_key` 写入 Agent，更新时执行 `update-agent`；`runtime_template.envs.MODEL_API_KEY` 写入 Runtime，更新时执行 `update-runtime-template`。两处配置独立保存，不互相复制。
 
 `agent.mcp_servers` 在当前临时方案中仅接受远程 URL 配置，作为客户端请求参数，不写入 Agent。`agent.skills` 接受 custom / anthropic 引用及 external_skill_package 对象；完整自定义技能引用须固定版本，Runtime 必须支持对应 Skill 类型的快照加载。
 
@@ -56,8 +56,6 @@ DefaultConfig:
 ```
 
 Runtime 镜像需提供 Harness App，支持 `agentId`、`environmentId` 和 `agentVersion` 会话绑定，并通过 Runtime KeyAuth 调用。省略 `runtime_template.image_url` 使用平台当前启用的默认镜像。Cloud Sandbox 需支持 AIO Sandbox 接口；Runtime 执行角色需具备模型调用、读取 Agent / Environment 配置和管理工具实例的权限。
-
-本例暂不透传 `environment.network` 和 `runtime_template.network`。如需访问业务 VPC，须在平台完成对应 Sandbox 的网络接入和访问权限配置。
 
 ## 创建资源
 
@@ -141,14 +139,6 @@ python run.py update-runtime-template
 python run.py update-agent
 ```
 
-
-```bash
-python run.py update-environment
-python run.py update-session-store
-python run.py update-runtime-template
-python run.py update-agent
-```
-
 | 命令 | 支持范围 |
 | --- | --- |
 | `update-route` | 校验 Endpoint 选择与就绪状态；没有下游绑定时可切换入口，不修改 APIG 路由规则 |
@@ -160,6 +150,8 @@ python run.py update-agent
 所有命令支持 `--dry-run` 预览。更新不隐式创建或删除资源，不会把原地更新不支持的字段当作成功。只有成功创建的资源才能更新；状态保存在 `../.local/direct/resources.json`。Runtime 自动注入的环境变量保留，移除 YAML 中本轮已记录的自定义环境变量会清除对应值。
 
 `GetSessionStore` 不回读子网；本地记录缺少子网时，命令明确提示无法确认一致性。更新命令只处理上表中的字段。
+
+`update-agent` 通过 GetAgent 回读当前配置和版本，有变化时携带 AgentVersion 调用 UpdateAgent，成功后保存新版本。`agent_loop` 仅支持创建时设置；`model.provider` 和 `model.project_name` 不作为 UpdateAgent 字段提交。MCP 使用请求级配置，修改 `agent.mcp_servers` 后，下一次 `run-sse` 自动读取并传入，不增加 Agent 版本。
 
 网络变更应先完成 `cleanup`，再按照创建顺序重建。Runtime 与 SessionStore 的 VPC 必须一致。Agent 更新后，已有会话仍绑定原版本，使用新版本需删除原会话再创建。
 
@@ -184,23 +176,7 @@ python run.py run-sse --prompt "上一轮我要求你回复什么？只输出那
 
 调用失败时，终端显示 HTTP 状态、服务端错误消息，以及响应中提供的错误码和请求 ID；SSE 的 `error` 帧和 ADK 错误事件同样显示具体原因。Runtime、模型和 MCP 的已知密钥在输出前脱敏。若服务端只返回通用错误，需要结合对应 Runtime 的日志继续排查。
 
-### 3. 更新 Agent
-
-修改 `../config.yaml` 中的 `agent` 部分后执行：
-
-```bash
-python run.py update-agent
-# 仅预览更新流程，不访问网络
-python run.py update-agent --dry-run
-```
-
-命令读取当前 AgentID，按 YAML 更新模型、系统提示词、工具和 Skill。脚本先用 GetAgent 回读当前配置和版本；配置一致时保持不变，有变化时携带 AgentVersion 调用 UpdateAgent，成功后保存新版本。
-
-`agent_loop` 仅支持创建时设置，修改它会在更新前报错。`model.provider` 和 `model.project_name` 沿用现有配置用途，不作为 UpdateAgent 字段提交。此命令不修改 Runtime 的镜像、环境变量、版本或规格；Skill 更新后需使用新 Agent 版本创建会话。修改 YAML MCP 后，下一次 `run-sse` 即使用新的请求配置。
-
-已有会话保留创建时绑定的 Agent 版本；更新后，新建会话使用保存的新版本。建议在 `create-agent` 之后、`create-session` 之前执行更新。已创建会话时，重复执行 `create-session` 不会切换版本。
-
-### 4. 验证远程工具执行
+### 3. 验证远程工具执行
 
 ```bash
 # 在远端沙箱执行命令

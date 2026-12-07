@@ -73,13 +73,13 @@ flowchart LR
 
 三个案例均展示连续对话，可用内置沙箱工具完成一个简单检查。工具配置保存在 Harness 中；Direct 的文件和命令工具需按该模式教程开启 `DefaultConfig.Enabled`。
 
-模型、MCP 与 Skill 统一配置在 `agent_infra/config.yaml` 的 `agent` 下：
+模型声明、MCP 与 Skill 配置在 `agent_infra/config.yaml` 的 `agent` 下；模型 Key 可配置在 `agent.model.api_key` 或 `runtime_template.envs.MODEL_API_KEY`，分别写入 Agent 或 Runtime。
 
 模型和 Skill 在三个模式中通过 CreateAgent / UpdateAgent 写入 Agent。临时方案中 MCP 不写入 Agent，Direct 每轮通过 `/run_sse.harness.mcp_servers` 传入；Queue 暂不支持该请求覆盖，须将 MCP 配置留空。
 
 | 配置 | Direct Cloud | Queue SelfHosted | Queue Cloud |
 | --- | --- | --- | --- |
-| `model` | ID、地址及凭据写入 CreateAgent.Model；地址与凭据不注入 Runtime | 同样写入 Agent，Session 保留方舟 Key 名称关联 | 与 Queue SelfHosted 相同 |
+| `model` | ID、地址及 Key 名称写入 CreateAgent.Model；显式 Key 可写入 Agent 或 Runtime 环境变量 | 模型声明写入 Agent，Session 保留方舟 Key 名称关联；显式 Key 可写入 Agent 或 Runtime 环境变量 | 与 Queue SelfHosted 相同 |
 | `mcp_servers` | 暂不写入 Agent；每轮通过 harness.mcp_servers 传入 | 临时方案须留空 | 临时方案须留空 |
 | `skills` | 写入 Agent.Skills，由会话快照加载 | 同样写入 Agent，执行器负责加载 | 与 Queue SelfHosted 相同 |
 
@@ -90,7 +90,7 @@ agent:
     agent_name: doubao-seed-evolving
     api_base: https://ark.cn-beijing.volces.com/api/v3
     api_key_name: your-ark-key-name
-    api_key: "" # 可提供显式 Key，写入 Agent，不注入 Runtime
+    api_key: null # 可选，写入 Agent；也可使用下面的 Runtime MODEL_API_KEY
     project_name: default
   skills:
     - Type: custom
@@ -106,7 +106,12 @@ agent:
       api_key: "${DOCS_MCP_API_KEY}"
       api_key_header: Authorization # 可改为 x-auth-key 等目标服务要求的 Header
       api_key_bearer: true # 自定义头直接发送原始 Key；Authorization 可设 false
+runtime_template:
+  envs:
+    MODEL_API_KEY: "" # 填写显式模型 Key，不写入 Agent
 ```
+
+`agent.model.api_key` 随 Agent 创建或更新写入；`runtime_template.envs.MODEL_API_KEY` 随 Runtime 创建或更新写入。Direct 分别使用 `update-agent` 和 `update-runtime-template` 更新，两个位置不互相复制。
 
 将示例地址和 Key 名称替换为实际值。Direct 的 MCP 请求发自 Harness App Runtime，因此该 Runtime 必须能访问目标 MCP 服务。
 

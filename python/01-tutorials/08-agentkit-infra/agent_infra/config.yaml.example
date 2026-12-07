@@ -96,8 +96,9 @@ runtime_template:
     memory_mib: 2048
     min_replicas: 1
     max_replicas: 1
-  image_url: 'enterprise-public-cn-beijing.cr.volces.com/vefaas-public/harness-runtime:0.7.4-ruixing-test' # null 使用平台默认镜像
-  envs: {} # 其他 Runtime 环境变量；模型、Skill、MCP 使用上面的 agent 配置
+  image_url: "registry.example.com/namespace/harness-runtime:example" # 示例占位，请替换为实际镜像；null 使用平台默认镜像
+  envs:
+    MODEL_API_KEY: "" # 可选，填写模型 API Key；写入 Runtime，不写入 Agent
   runtime: {}
 
 environment:
