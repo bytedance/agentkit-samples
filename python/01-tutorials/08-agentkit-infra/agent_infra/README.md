@@ -16,7 +16,7 @@
 
 本例介绍手脑分离的 Direct 模式：Agent 在 Runtime 的 Harness App 中思考和编排，通过远程调用让 Sandbox 执行文件读写和命令；需要访问业务内网时，由 Sandbox 接入业务 VPC。操作主线为 `CreateRuntimeTemplate → CreateAgent（绑定 RuntimeId / EnvironmentId）→ 创建 Session → /run_sse`，完整步骤见 [Direct 教程](01_direct_mode/README.md)。
 
-控制面统一使用 AKX 的 Agent 接口：创建返回 `AgentID` / `AgentVersion`，清理调用 `ArchiveAgent`。旧 `create-harness` 命令作为 `create-agent` 的兼容入口；YAML 顶层使用 `agent`，旧配置须将 `harness` 改名。本地状态键继续沿用，支持已有资源续跑。Direct 的 Harness App 使用 `agentId` / `agentVersion` 绑定字段。切换 Action 不代表自动启用工作负载身份或 TIP，相关能力取决于后端部署版本和配置。
+控制面统一使用 AKX 的 Agent 接口：创建返回 `AgentID` / `AgentVersion`，清理调用 `ArchiveAgent`。YAML 顶层使用 `agent`。Direct 的 Harness App 使用 `agentId` / `agentVersion` 绑定字段。工作负载身份与 TIP 能力取决于后端部署版本和配置。
 
 ```mermaid
 flowchart LR
@@ -112,11 +112,11 @@ agent:
 
 当前 `mcp_servers` 仅支持远程 URL，支持 `streamable-http`、`sse` 和可选 API Key、自定义鉴权头及 Bearer 开关。Direct 将其转换为请求的 `endpoint`、`protocol`、`api_key`、`api_key_header`、`api_key_bearer` 字段；Agent 创建和更新均发送 `McpServers: []`。不支持平台 MCPServiceId 引用和额外 Headers。`x-auth-key` 示例见[Direct 使用说明](01_direct_mode/README.md#mcp-与-skill-使用)。
 
-`skills` 使用 Agent 对象数组：平台自定义技能为 `Type: custom`、`SkillId`、`Version`；完整 `空间ID/技能ID` 引用必须填写固定版本。Anthropic 技能使用 `Type: anthropic`、`SkillId`，执行器须支持对应类型。外部 ZIP 使用 `Type: external_skill_package`、`Source: public_url`、`Url: <HTTPS 下载地址>`，由支持此扩展的 Runtime 下载和加载。下载地址须无需额外鉴权，可带查询参数和重定向；不支持自定义下载鉴权头。旧 Hub/Space 字符串格式不再作为 Runtime 参数传入，须迁移为平台 Skill 对象或外部 ZIP 对象。部署后以加载日志或实际技能文件读取结果确认成功。
+`skills` 使用 Agent 对象数组：平台自定义技能为 `Type: custom`、`SkillId`、`Version`；完整 `空间ID/技能ID` 引用必须填写固定版本。Anthropic 技能使用 `Type: anthropic`、`SkillId`，执行器须支持对应类型。外部 ZIP 使用 `Type: external_skill_package`、`Source: public_url`、`Url: <HTTPS 下载地址>`，由支持此扩展的 Runtime 下载和加载。下载地址须无需额外鉴权，可带查询参数和重定向；不支持自定义下载鉴权头。部署后以加载日志或实际技能文件读取结果确认成功。
 
 `agent.model.api_base`、`api_key_name`、`api_key` 分别写入 `CreateAgent.Model.BaseUrl`、`ApiKeyName`、`ApiKey`，空凭据字段不发送。这三个字段不生成 Runtime 环境变量；执行器是否使用 Agent 中的凭据取决于实际部署版本的支持。
 
-`runtime_template.envs` 用于其他 Runtime 设置；MCP 和 Skill 不生成 Runtime 环境变量。修改模型或 Skill 后执行 `update-agent` 并创建新版本会话；修改 MCP 后下一次 `run-sse` 即使用新配置，空配置发送空数组禁用请求中的 MCP。更新 Agent 不修改 Runtime 的镜像、环境变量、版本及资源规格。已有 Agent 的旧 MCP 需用 `update-agent` 清空，并通过 `delete-session → create-session` 替换会话，详见 [Direct 迁移说明](01_direct_mode/README.md#3-更新-agent)。
+`runtime_template.envs` 用于其他 Runtime 设置；MCP 和 Skill 不生成 Runtime 环境变量。修改模型或 Skill 后执行 `update-agent` 并创建新版本会话；修改 MCP 后下一次 `run-sse` 即使用新配置，空配置发送空数组禁用请求中的 MCP。更新 Agent 不修改 Runtime 的镜像、环境变量、版本及资源规格，详见 [更新 Agent](01_direct_mode/README.md#3-更新-agent)。
 
 `runtime_template.network` 会转换为 `CreateRuntimeTemplate.NetworkConfiguration`。
 缺省或 `use_private_network: false` 使用公网，不发送 VPC 字段。
@@ -172,9 +172,9 @@ test -f config.yaml ||
   install -m 600 config.yaml.example config.yaml
 ```
 
-填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。公开 AKX 创建和列表使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目，响应不要求返回 Workspace。Direct Harness App 使用 Agent 绑定协议，`workspace_id` 仅保留为可选的旧状态兼容字段。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Agent 前须填写 `agent.model.api_key_name`，即方舟 Key 的名称。Direct 的显式 Key 使用 `agent.model.api_key` 配置；模型地址和凭据均写入 Agent。`${变量名}` 在本地执行命令时解析，模型 Key 引用应在创建或更新 Agent 前设置；MCP Key 引用在读取 Direct 配置的各次命令执行前均须可用。
+填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。公开 AKX 创建和列表使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目。Direct Harness App 使用 Agent 绑定协议。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Agent 前须填写 `agent.model.api_key_name`，即方舟 Key 的名称。Direct 的显式 Key 使用 `agent.model.api_key` 配置；模型地址和凭据均写入 Agent。`${变量名}` 在本地执行命令时解析，模型 Key 引用应在创建或更新 Agent 前设置；MCP Key 引用在读取 Direct 配置的各次命令执行前均须可用。
 
-顶层 `route` 描述 APIG Endpoint 的复用和创建参数。API 调用凭据留在 `volcengine`，Runtime、Environment、SessionStore 的规格和网络留在各自配置段。旧的 `environment` 下的 Route 字段仍兼容读取，但不能与顶层 `route` 配置不同值。
+顶层 `route` 描述 APIG Endpoint 的复用和创建参数。API 调用凭据留在 `volcengine`，Runtime、Environment、SessionStore 的规格和网络留在各自配置段。
 
 实际运行会创建计费资源。三个样例只读取共享 YAML；各模式各自的 `.local/` 子目录只保存运行状态。队列模式首次签发的 Environment Key 保存于权限为 `0600` 的 `environment-key.json`，清理成功后移除。共享 YAML 和运行状态均不纳入版本管理。
 

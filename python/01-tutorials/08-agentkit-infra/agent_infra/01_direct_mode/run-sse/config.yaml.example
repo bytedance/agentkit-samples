@@ -1,0 +1,35 @@
+# 通过 RuntimeId 调用 GetRuntime，自动获取 Endpoint 和 KeyAuth。
+runtime:
+  id: ""
+
+# 用于获取 Runtime 连接，须具备目标 Runtime 的 GetRuntime 权限。
+# 留空时读取 HARNESS_INFRA_ACCESS_KEY / HARNESS_INFRA_SECRET_KEY；
+# 也支持 VOLCENGINE_AGENTKIT_*、VOLCENGINE_* 及 Yao 导出的 ACCESS_KEY / SECRET_KEY。
+volcengine:
+  access_key: ""
+  secret_key: ""
+  # 使用临时 STS AK/SK 时填写 Token，留空读取 HARNESS_INFRA_SESSION_TOKEN。
+  session_token: ""
+  region: cn-beijing
+
+# 同一 app_name + user_id + id 定位同一个会话。
+session:
+  app_name: harness_agent
+  user_id: standalone-client
+  id: ""
+  prompt: "查一下mcp支持哪些功能"
+
+# create-session 必须填写两个 ID；已有会话直接 run-sse 时无需填写。
+# 版本留空时由 Runtime 选择；固定版本时填写正整数。
+agent:
+  id: ""
+  environment_id: ""
+  version: null
+  # 每轮 run-sse 时传入 harness.mcp_servers；空数组禁用部署默认 MCP。
+  mcp_servers:
+    - name: external_mcp
+      endpoint: https://mcp.example.com/mcp
+      protocol: streamable-http
+      api_key: "${MCP_API_KEY}"
+      api_key_header: x-auth-key
+      api_key_bearer: false

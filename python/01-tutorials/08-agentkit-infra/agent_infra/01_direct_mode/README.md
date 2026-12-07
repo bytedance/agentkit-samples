@@ -36,14 +36,13 @@ test -f ../config.yaml ||
 
 - `volcengine`：填写账号 AK/SK 和地域。AK/SK 留空时读取 `HARNESS_INFRA_ACCESS_KEY`、`HARNESS_INFRA_SECRET_KEY`。
 - `project_name`：公开 AKX 创建和列表的项目名称，创建省略为 `default`。
-- `workspace_id`：兼容已有本地状态的可选字段；当前 Direct 会话绑定不再传 Workspace。
 - `agent.model`：填写方舟模型 ID、模型地址及可选凭据，写入 CreateAgent.Model。
 - `agent.agent_loop`：使用 `adk`；`agent.system_prompt` 填写 Agent 的系统提示词。
 - `runtime_template`：填写 Runtime 镜像、执行角色和规格；`environment.resources` 配置 Cloud Sandbox 的 CPU 和内存规格。
-- `environment.apig_gateway_id`：账号没有 Endpoint 时填写，用于 `CreateRoute`；已有多个 Endpoint 时，用 `environment.endpoint_id` 指定要复用的就绪 Endpoint。
+- `route.apig_gateway_id`：账号没有 Endpoint 时填写，用于 `CreateRoute`；已有多个 Endpoint 时，用 `route.endpoint_id` 指定要复用的就绪 Endpoint。
 模型、MCP、Skill 都在 YAML 的 `agent` 下配置，见[共享配置说明](../README.md#agent-能力)。模型和 Skill 通过 CreateAgent / UpdateAgent 保存；临时方案中 Agent.McpServers 始终为空，MCP 仅在普通 `/run_sse` 请求的 `harness.mcp_servers` 中传入，不注入 Runtime 环境变量。显式模型 Key 可使用 `agent.model.api_key: "${MODEL_API_KEY}"`。
 
-`agent.mcp_servers` 在当前临时方案中仅接受远程 URL 配置，作为客户端请求参数，不写入 Agent。`agent.skills` 接受 custom / anthropic 引用及 external_skill_package 对象；完整自定义技能引用须固定版本。旧 Hub/Space 字符串须改为 Agent Skill 对象，Runtime 必须支持对应 Skill 类型的快照加载。
+`agent.mcp_servers` 在当前临时方案中仅接受远程 URL 配置，作为客户端请求参数，不写入 Agent。`agent.skills` 接受 custom / anthropic 引用及 external_skill_package 对象；完整自定义技能引用须固定版本，Runtime 必须支持对应 Skill 类型的快照加载。
 
 ## 逐步创建资源
 
@@ -56,7 +55,7 @@ DefaultConfig:
     Type: "always_allow"
 ```
 
-Runtime 镜像需提供 Harness App，支持 `agentId`、`environmentId` 和 `agentVersion` 会话绑定，并通过 Runtime KeyAuth 调用。省略 `runtime_template.image_url` 使用平台当前启用的默认镜像。旧版 `workspaceId` / `harnessId` 绑定协议不适用本例。Cloud Sandbox 需支持 AIO Sandbox 接口；Runtime 执行角色需具备模型调用、读取 Agent / Environment 配置和管理工具实例的权限。
+Runtime 镜像需提供 Harness App，支持 `agentId`、`environmentId` 和 `agentVersion` 会话绑定，并通过 Runtime KeyAuth 调用。省略 `runtime_template.image_url` 使用平台当前启用的默认镜像。Cloud Sandbox 需支持 AIO Sandbox 接口；Runtime 执行角色需具备模型调用、读取 Agent / Environment 配置和管理工具实例的权限。
 
 本例暂不透传 `environment.network` 和 `runtime_template.network`。如需访问业务 VPC，须在平台完成对应 Sandbox 的网络接入和访问权限配置。
 
@@ -70,7 +69,7 @@ Runtime 镜像需提供 Harness App，支持 `agentId`、`environmentId` 和 `ag
 python run.py create-route
 ```
 
-已有 Endpoint 时复用；有多个时设置 `environment.endpoint_id`，没有时设置 `environment.apig_gateway_id` 后调用 `CreateRoute`。Cloud Sandbox 创建依赖就绪 Endpoint，需要先完成这一步；Direct 会话使用 Runtime 自己的 Endpoint。
+此步骤准备账号的就绪 Endpoint，供 Cloud Environment 创建 Sandbox 时获取服务地址和凭据。已有 Endpoint 时复用；有多个时设置 `route.endpoint_id`，没有时设置 `route.apig_gateway_id` 后调用 `CreateRoute`。缺少账号 Endpoint 时，Cloud Environment 创建会返回 `409 EndpointRequired`，因此需要先完成这一步。Direct 会话使用 Runtime 自己的 Endpoint。
 
 ### 2. CreateEnvironment（Cloud）
 
@@ -106,7 +105,7 @@ python run.py create-agent
 
 使用前面创建的 `RuntimeId` 和 `EnvironmentId` 创建 Agent，保存模型、系统提示词和工具配置，并核验返回的绑定。取得 `AgentID` 和 `AgentVersion`，供运行 Direct 模式时绑定会话。
 
-脚本自动从本轮状态读取两个 ID，无需在配置中手动填写。Runtime 必须为 `Ready`，Environment 必须为 `Active`。重复执行会通过 `GetAgent` 核验已有绑定；旧流程创建的未绑定 Agent 需在 `cleanup` 后按新顺序重建。
+脚本自动从本轮状态读取两个 ID，无需在配置中手动填写。Runtime 必须为 `Ready`，Environment 必须为 `Active`。重复执行会通过 `GetAgent` 核验已有绑定。
 
 五步完成后，继续下一节。资源 ID 保存在 `../.local/direct/resources.json`；Runtime 的 Endpoint 和调用凭证由脚本读取，无需手动复制。
 
