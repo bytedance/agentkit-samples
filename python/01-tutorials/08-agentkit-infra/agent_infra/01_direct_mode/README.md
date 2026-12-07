@@ -129,6 +129,40 @@ python run.py create-agent
 
 五步完成后，继续下一节。资源 ID 保存在 `../.local/direct/resources.json`；Runtime 的 Endpoint 和调用凭证由脚本读取，无需手动复制。
 
+### 更新资源
+
+修改 `../config.yaml` 后，按需要执行以下命令。脚本回读当前资源并比较配置，一致时保持不变；成功更新后保存本轮资源状态。
+
+```bash
+python run.py update-route
+python run.py update-environment
+python run.py update-session-store
+python run.py update-runtime-template
+python run.py update-agent
+```
+
+
+```bash
+python run.py update-environment
+python run.py update-session-store
+python run.py update-runtime-template
+python run.py update-agent
+```
+
+| 命令 | 支持范围 |
+| --- | --- |
+| `update-route` | 校验 Endpoint 选择与就绪状态；没有下游绑定时可切换入口，不修改 APIG 路由规则 |
+| `update-environment` | 更新元数据、Sandbox CPU / 内存和环境变量，等待资源 Ready；Cloud 网络变更需重建 |
+| `update-session-store` | 回查项目、VPC，并按本地创建记录校验子网；这些创建属性变化时提示创建新 SessionStore，并重建绑定它的 Runtime |
+| `update-runtime-template` | 对已记录的 Runtime 调用 `UpdateRuntime`，更新并发布镜像、CPU / 内存、副本数和 YAML 声明的环境变量；网络、执行角色、SessionStore 绑定和启动声明变化需重建 |
+| `update-agent` | 更新模型、提示词、工具和 Skill；配置一致时不新增版本 |
+
+所有命令支持 `--dry-run` 预览。更新不隐式创建或删除资源，不会把原地更新不支持的字段当作成功。只有成功创建的资源才能更新；状态保存在 `../.local/direct/resources.json`。Runtime 自动注入的环境变量保留，移除 YAML 中本轮已记录的自定义环境变量会清除对应值。
+
+`GetSessionStore` 不回读子网；本地记录缺少子网时，命令明确提示无法确认一致性。更新命令只处理上表中的字段。
+
+网络变更应先完成 `cleanup`，再按照创建顺序重建。Runtime 与 SessionStore 的 VPC 必须一致。Agent 更新后，已有会话仍绑定原版本，使用新版本需删除原会话再创建。
+
 ## 运行 Direct 模式
 
 ### 1. 创建会话
@@ -148,6 +182,8 @@ python run.py run-sse --prompt "上一轮我要求你回复什么？只输出那
 
 两次调用向 Runtime 的 `/run_sse` 发送消息，复用同一 Session，流式返回 Agent 回复。两轮均应返回 `CLOUD_OK`，用于检查基础对话和上下文记忆。
 
+调用失败时，终端显示 HTTP 状态、服务端错误消息，以及响应中提供的错误码和请求 ID；SSE 的 `error` 帧和 ADK 错误事件同样显示具体原因。Runtime、模型和 MCP 的已知密钥在输出前脱敏。若服务端只返回通用错误，需要结合对应 Runtime 的日志继续排查。
+
 ### 3. 更新 Agent
 
 修改 `../config.yaml` 中的 `agent` 部分后执行：
@@ -158,7 +194,7 @@ python run.py update-agent
 python run.py update-agent --dry-run
 ```
 
-命令读取当前 AgentID，按 YAML 更新模型、系统提示词、工具和 Skill脚本先用 GetAgent 回读当前版本，再携带 AgentVersion 调用 UpdateAgent，成功后保存新版本。
+命令读取当前 AgentID，按 YAML 更新模型、系统提示词、工具和 Skill。脚本先用 GetAgent 回读当前配置和版本；配置一致时保持不变，有变化时携带 AgentVersion 调用 UpdateAgent，成功后保存新版本。
 
 `agent_loop` 仅支持创建时设置，修改它会在更新前报错。`model.provider` 和 `model.project_name` 沿用现有配置用途，不作为 UpdateAgent 字段提交。此命令不修改 Runtime 的镜像、环境变量、版本或规格；Skill 更新后需使用新 Agent 版本创建会话。修改 YAML MCP 后，下一次 `run-sse` 即使用新的请求配置。
 
@@ -219,11 +255,27 @@ python run.py run-sse --prompt "请读取 example-skill 的 SKILL.md，并依照
 
 ## 清理资源
 
+可单独删除本轮资源，按以下依赖顺序执行：
+
+```bash
+python run.py delete-session
+python run.py delete-agent
+python run.py delete-runtime-template
+python run.py delete-session-store
+python run.py delete-environment
+```
+
+`delete-agent` 调用 `ArchiveAgent` 归档 Agent；`delete-runtime-template` 删除本轮创建的 Runtime；`delete-environment` 先删除环境自带的 Cloud Sandbox，再删除 Environment。命令从 `../.local/direct/resources.json` 读取资源 ID，依赖未回收时提示具体的前置命令，不存在或已回收时跳过。每个命令均支持 `--dry-run`。
+
+删除成功后保留 ID 并更新状态；失败时显示具体错误，可修复后重试。单独删除不自动重建资源，需重新创建整组资源时，先执行 `cleanup` 完成本轮回收，再从创建步骤开始。
+
+也可一次回收本轮全部资源：
+
 ```bash
 python run.py cleanup --dry-run
 python run.py cleanup
 ```
 
-脚本按依赖顺序删除 Session、Runtime、SessionStore、Cloud Sandbox 和 Environment，并归档 Harness。共享 Route 和 IAM 角色保留。
+脚本按依赖顺序删除 Session、Runtime、SessionStore、Cloud Sandbox 和 Environment，并归档 Agent。共享 Route 和 IAM 角色保留。
 
 创建或清理中断后，保留 `../.local/direct/resources.json`，修复问题后重新执行清理命令。

@@ -9,8 +9,22 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .clients import HarnessInfraError, TopClient
-from .state import load_state, new_state, run, save_state, state_path
 from .config import validated_config
+from .configuration import (
+    configure_integrations,
+    mcp_request_overrides,
+    mcp_test_overrides,
+)
+from .deletions import DELETE_COMMANDS, delete_resource
+from .dispatcher import deploy
+from .state import load_state, new_state, run, save_state, state_path
+from .stream import HarnessApp, run_queue_sse
+from .updates import (
+    update_environment,
+    update_route,
+    update_runtime_template,
+    update_session_store,
+)
 from .workflow import (
     _create_session_store,
     _not_found,
@@ -23,14 +37,6 @@ from .workflow import (
     create_runtime_template,
     update_agent,
 )
-
-from .stream import HarnessApp, run_queue_sse
-from .configuration import (
-    configure_integrations,
-    mcp_request_overrides,
-    mcp_test_overrides,
-)
-from .dispatcher import deploy
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -328,6 +334,7 @@ def direct_session(client, state, command, prompt, *, config=None):
             app.run_sse(
                 session,
                 prompt,
+                secrets=(config.harness.model_api_key,),
                 harness=mcp_request_overrides(config.harness.mcp_servers),
             )
 
@@ -435,6 +442,18 @@ def execute(mode):
     if selfhost:
         plans["dispatcher"] = "内置 Dispatcher：CreateTool → CreateRuntime → 等待 Ready"
     if direct:
+        plans.update(
+            {
+                "update-route": "回读 Endpoint → 比较 route 选择 → 一致时保持不变",
+                "update-environment": "回读环境和资源 → 比较配置 → 更新支持字段并等待 Ready；网络变化须重建",
+                "update-session-store": "回读 SessionStore → 比较项目 / VPC / 子网；变化须重建",
+                "update-runtime-template": "回读 Runtime → 比较镜像 / 规格 / 环境变量 → UpdateRuntime 发布；网络变化须重建",
+                "delete-agent": "检查本轮会话已删除 → ArchiveAgent → 保存归档状态",
+                "delete-runtime-template": "检查会话和 Agent 已回收 → DeleteRuntime → 等待不存在",
+                "delete-session-store": "检查 Runtime 已回收 → DeleteSessionStore → 等待不存在",
+                "delete-environment": "检查 Agent / Runtime 已回收 → 删除 Cloud Sandbox → DeleteEnvironment → 等待不存在",
+            }
+        )
         plans["delete-session"] = (
             "只删除本轮 Direct 会话，保留 Agent、Runtime 和 Environment"
         )
@@ -471,7 +490,8 @@ def execute(mode):
         require_model_key_name=not direct
         and args.command in {"create-harness", "create-session"},
     )
-    if args.command not in {"cleanup", "delete-session"}:
+    deleting = args.command in DELETE_COMMANDS or args.command == "delete-session"
+    if args.command != "cleanup" and not deleting:
         config = configure_integrations(
             config,
             mode,
@@ -486,7 +506,7 @@ def execute(mode):
     if state and not state.get("cleaned"):
         config = restore_run_config(config, client, state)
     if not state or state.get("cleaned"):
-        if args.command == "cleanup":
+        if args.command == "cleanup" or deleting:
             key_path().unlink(missing_ok=True)
             print("没有待清理的本轮资源。")
             return
@@ -510,6 +530,18 @@ def execute(mode):
         return
     if state.get("cleanup_started"):
         raise RuntimeError("本轮已开始清理，请先执行 cleanup 完成回收")
+    if args.command in DELETE_COMMANDS:
+        delete_resource(client, state, args.command)
+        return
+    updates = {
+        "update-route": update_route,
+        "update-environment": update_environment,
+        "update-session-store": update_session_store,
+        "update-runtime-template": update_runtime_template,
+    }
+    if args.command in updates:
+        updates[args.command](client, state, config)
+        return
     if args.command == "update-agent":
         update_agent(client, state, config)
         return

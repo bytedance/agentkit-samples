@@ -1,17 +1,67 @@
 """直连 Harness App 与通过 APIG 访问会话服务的两类数据面客户端。"""
 
 import json
+import re
 import time
 import uuid
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import requests
+
 from .clients import DataPlaneClient
 from .state import redact
 
 
+def error_details(value, *secrets):
+    """格式化服务端错误，保留原因和请求标识并隐藏已知凭据。
+
+    输入：HTTP 正文或 SSE 错误对象，以及当前请求的 Runtime、模型和 MCP Key。
+    输出：最多 6000 字符的错误摘要；不输出请求正文或请求头。
+    """
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            pass
+    text = (
+        json.dumps(redact(value), ensure_ascii=False)
+        if not isinstance(value, str)
+        else redact(value)
+    )
+    for secret in sorted(
+        (s for s in secrets if isinstance(s, str) and s), key=len, reverse=True
+    ):
+        text = text.replace(secret, "<redacted>")
+        text = text.replace(json.dumps(secret, ensure_ascii=False)[1:-1], "<redacted>")
+    text = re.sub(r"(?i)(Bearer\s+)[^\s\"'<>]+", r"\1<redacted>", text)
+    text = re.sub(
+        r"(?i)([?&](?:key|api_key|token|access_token)=)[^&\s\"']+",
+        r"\1<redacted>",
+        text,
+    )
+    return text[:6000]
+
+
+def request_secrets(value):
+    """递归收集请求中的凭据值，仅用于错误消息脱敏，不持久化。"""
+    found = []
+    if isinstance(value, dict):
+        for name, item in value.items():
+            if re.search(
+                r"key|secret|token|authorization|password", str(name), re.IGNORECASE
+            ) and isinstance(item, str):
+                found.append(item)
+            else:
+                found.extend(request_secrets(item))
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(request_secrets(item))
+    return found
+
+
 def request(method, base, path, headers, *, allowed=(), **kwargs):
-    """保留网关路径前缀，不跟随重定向，也不输出服务端错误正文。"""
+    """保留网关路径前缀，HTTP 失败时返回脱敏正文和请求 ID。"""
+    secrets = [*headers.values(), *request_secrets(kwargs.get("json"))]
     try:
         response = requests.request(
             method,
@@ -21,20 +71,34 @@ def request(method, base, path, headers, *, allowed=(), **kwargs):
             allow_redirects=False,
             **kwargs,
         )
-    except requests.RequestException:
-        raise RuntimeError(f"{method} {path}: 网络请求失败") from None
+    except requests.RequestException as exc:
+        raise RuntimeError(
+            f"{method} {path}: 网络请求失败：{error_details(str(exc), *secrets)}"
+        ) from None
     if not (200 <= response.status_code < 300 or response.status_code in allowed):
         status = response.status_code
+        try:
+            body = response.json()
+        except ValueError:
+            body = response.text
+        details = error_details(body, *secrets)
+        request_id = response.headers.get("x-request-id") or response.headers.get(
+            "x-tt-logid"
+        )
         response.close()
-        raise RuntimeError(f"{method} {path}: HTTP {status}")
+        raise RuntimeError(
+            f"{method} {path}: HTTP {status}: {details}"
+            + (f"; RequestId={request_id}" if request_id else "")
+        )
     return response
 
 
-def events(response):
-    """按 SSE 空行边界拼接多行 data，忽略心跳；断流由调用者判定。"""
+def events(response, *, secrets=()):
+    """按 SSE 帧读取正文；error 帧先读取 data，再返回具体脱敏错误。"""
     if response.headers.get("Content-Type", "").split(";")[0] != "text/event-stream":
         raise RuntimeError("响应不是 SSE")
     lines = []
+    kind = ""
     deadline = time.monotonic() + 300
     try:
         for line in response.iter_lines(chunk_size=1):
@@ -42,17 +106,34 @@ def events(response):
                 raise TimeoutError("等待本轮结束超时；不要直接重发消息")
             if line.startswith(b"data:"):
                 lines.append(line[5:].lstrip())
-            elif line.startswith(b"event:") and line[6:].strip() == b"error":
-                raise RuntimeError("服务端返回 SSE error")
-            elif not line and lines:
+            elif line.startswith(b"event:"):
+                kind = line[6:].strip().decode("utf-8", errors="replace")
+            elif not line and (lines or kind):
                 payload = b"\n".join(lines)
                 lines.clear()
+                if kind == "error":
+                    raise RuntimeError(
+                        "服务端返回 SSE error: "
+                        + error_details(
+                            payload.decode("utf-8", errors="replace"), *secrets
+                        )
+                    )
+                kind = ""
+                if not payload:
+                    continue
                 if payload == b"[DONE]":
                     return
                 event = json.loads(payload)
                 if not isinstance(event, dict):
                     raise RuntimeError("SSE data 不是 JSON 对象")
                 yield event
+        if kind == "error":
+            raise RuntimeError(
+                "服务端返回 SSE error: "
+                + error_details(
+                    b"\n".join(lines).decode("utf-8", errors="replace"), *secrets
+                )
+            )
     except requests.RequestException:
         raise RuntimeError("SSE 连接中断；不要直接重发消息") from None
 
@@ -166,15 +247,20 @@ class HarnessApp:
             )
         final_text = False
         with self.call("POST", "/run_sse", json=payload, stream=True) as response:
-            for event in events(response):
+            for event in events(response, secrets=(self.key, *secrets)):
                 if on_event is not None:
                     on_event(event)
                 if (
                     event.get("error")
                     or event.get("errorCode")
                     or event.get("error_code")
+                    or event.get("errorMessage")
+                    or event.get("error_message")
                 ):
-                    raise RuntimeError("Harness App 执行失败")
+                    raise RuntimeError(
+                        "Harness App 执行失败: "
+                        + error_details(event, self.key, *secrets)
+                    )
                 parts = (event.get("content") or {}).get("parts") or []
                 if not event.get("partial") and any(
                     part.get("text") and not part.get("thought") for part in parts

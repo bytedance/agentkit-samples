@@ -5,10 +5,20 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
-from typing import Any, Callable
+from typing import Any
 
 from .clients import DataPlaneClient, HarnessInfraError, TopClient
+from .config import (
+    ExampleConfig,
+    persist_environment_api_key,
+    persist_session,
+    persist_workspace,
+)
+from .configuration import _skills
+from .display import display_selfhost_connection
+from .iam import ensure_runtime_role
 from .state import (
     emit,
     report_resource,
@@ -18,15 +28,6 @@ from .state import (
     wait_progress,
     wait_until,
 )
-from .config import (
-    ExampleConfig,
-    persist_environment_api_key,
-    persist_session,
-    persist_workspace,
-)
-from .display import display_selfhost_connection
-from .iam import ensure_runtime_role
-from .configuration import _skills
 
 NOT_FOUND_CODES = {
     "InvalidApiKey.NotFound",
@@ -440,6 +441,7 @@ def _record_session_store(
                 "ProjectName": config.session_store.project_name,
                 "ProviderType": "SERVERLESS_PG",
                 "VpcId": config.session_store.vpc_id,
+                "SubnetIds": config.session_store.subnet_ids,
             },
             "status": created.get("Status"),
             "owned": True,
@@ -510,6 +512,7 @@ def create_environment(
         {
             "id": environment_id,
             "name": environment.get("Name") or names["environment"],
+            "declared_metadata_names": sorted(config.environment.metadata),
             "parameters": {
                 **environment_config,
                 **(
@@ -625,6 +628,27 @@ def agent_configuration(config: ExampleConfig) -> dict[str, Any]:
     }
 
 
+def agent_configuration_matches(
+    current: dict[str, Any], desired: dict[str, Any]
+) -> bool:
+    """比较示例管理的 Agent 字段，模型回读中的空默认扩展不构成变更。
+
+    Model 只比较本示例支持的 Id、BaseUrl、ApiKeyName、ApiKey。
+    不把服务端新增的 Effort、Speed 等默认字段误判为用户配置变化。
+    """
+    for key, value in desired.items():
+        if key == "Model":
+            model = current.get("Model") or {}
+            if any(
+                (model.get(field) or "") != (value.get(field) or "")
+                for field in ("Id", "BaseUrl", "ApiKeyName", "ApiKey")
+            ):
+                return False
+        elif (current.get(key) or ([] if isinstance(value, list) else "")) != value:
+            return False
+    return True
+
+
 def update_agent(
     client: TopClient,
     state: dict[str, Any],
@@ -654,13 +678,25 @@ def update_agent(
         raise RuntimeError(
             "agent.agent_loop 仅支持创建时设置，不能通过 update-agent 修改"
         )
+    desired = agent_configuration(config)
+    if agent_configuration_matches(current, desired):
+        update_resource(state, "harness", {"version": version, "status": "Active"})
+        print(
+            f"Agent 模型、系统提示词、工具和 Skill 配置一致，"
+            f"保持不变：{agent_id}，版本 {version}"
+        )
+        print(
+            "MCP 使用请求级配置，不通过 update-agent 保存；"
+            "修改 agent.mcp_servers 后，下一次 run-sse 自动读取并传入。"
+        )
+        return
     updated = client.call(
         "UpdateAgent",
         {
             "AgentID": agent_id,
             "AgentVersion": version,
             "ClientToken": uuid.uuid4().hex,
-            **agent_configuration(config),
+            **desired,
         },
     )
     new_version = updated.get("AgentVersion")
@@ -858,6 +894,7 @@ def _submit_runtime_template(
         {
             "id": runtime_id,
             "name": runtime.get("Name") or state["names"]["runtime"],
+            "declared_env_names": sorted(config.runtime_template.envs),
             "parameters": {
                 **config.runtime_template.resources,
                 "ImageUrl": config.runtime_template.image_url,
