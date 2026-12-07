@@ -30,7 +30,7 @@
       },
       {
         "document_id": 66708,
-        "title": "短信服务等级协议（国内短信）",
+        "title": "短信服务等级协议",
         "url": "https://www.volcengine.com/docs/6361/66708"
       }
     ],
@@ -38,6 +38,36 @@
     "billing_summary": "国内文本短信按发送成功的条数计费，优先抵扣有效套餐额度，超出部分按量计费；具体价格和结算周期以账号合同及官方计费说明为准。",
     "other_product_protocol_ids": [
       136520,
+      1359409
+    ]
+  },
+  "sms_intl_onboarding": {
+    "protocols": [
+      {
+        "document_id": 68938,
+        "title": "产品和服务协议",
+        "url": "https://www.volcengine.com/docs/6256/68938"
+      },
+      {
+        "document_id": 67343,
+        "title": "短信服务专用条款",
+        "url": "https://www.volcengine.com/docs/6361/67343"
+      },
+      {
+        "document_id": 67416,
+        "title": "短信信息管理规范",
+        "url": "https://www.volcengine.com/docs/6361/67416"
+      },
+      {
+        "document_id": 136520,
+        "title": "短信服务等级协议（国际及港澳台短信）",
+        "url": "https://www.volcengine.com/docs/6361/136520"
+      }
+    ],
+    "pricing_url": "https://docs.volcengine.com/docs/sms-service/international-and-hong-kong-macao-and-taiwan-sms?lang=zh",
+    "billing_summary": "国际/港澳台文本短信按目标国家或地区单价及拆分条数计费（纯英文超过 160 字按 153 字/条拆分，非纯英文超过 70 字按 67 字/条拆分）；具体价格和结算周期以账号合同及官方计费说明为准。",
+    "other_product_protocol_ids": [
+      66708,
       1359409
     ]
   }

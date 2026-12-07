@@ -25,9 +25,12 @@ from batch_wizard import run_batch_wizard
 from qualification_display import browser_display_adapter, callback_display_adapter
 from qualification_upload import QualificationUploadError
 from qualification_wizard import run_qualification_wizard
-from service_wizard import run_service_wizard
+from service_wizard import FORM_PRODUCTS, OVERVIEW, run_service_wizard
 from signature_application import CHANNEL_TYPES, SignatureDraft, validate_signature_prefill
 from signature_wizard import run_signature_wizard
+from overseas_template import OverseasTemplateError
+from overseas_template_form import public_template_result, validate_template_prefill
+from overseas_template_wizard import run_overseas_template_wizard
 import service_onboarding
 import sms_cli
 
@@ -111,11 +114,30 @@ SIGNATURE_FLOW_PROTOCOL = {
     "cancelling": "signature_application_cancelling",
     "browser_tool": "open_signature_application_in_browser",
 }
+TEMPLATE_RESOURCE_URI = "ui://volcengine-sms/overseas-template-application.html"
+TEMPLATE_APP_HTML = form_app_html(
+    "templateDisplay", "template:wizard-ready", "template:wizard-finished",
+    "get_overseas_template_result",
+)
+TEMPLATE_TOOL_META = {
+    "ui": {"resourceUri": TEMPLATE_RESOURCE_URI}, "ui/resourceUri": TEMPLATE_RESOURCE_URI,
+    "workbuddy": {"ui": {"launchSurface": "panel"}},
+}
+TEMPLATE_FLOW_PROTOCOL = {
+    "failed": "template_form_failed",
+    "not_found": {"status": "template_form_not_found", "code": "template_flow_not_found"},
+    "not_ready": {"status": "template_form_not_ready", "code": "template_flow_not_ready"},
+    "panel_unavailable": "template_panel_not_visible",
+    "browser_unavailable": "template_browser_not_visible",
+    "cancelling": "template_form_cancelling",
+    "browser_tool": "open_overseas_template_in_browser",
+}
 FORM_RESOURCES = {
+    TEMPLATE_RESOURCE_URI: ("国际及港澳台短信模板申请", TEMPLATE_APP_HTML),
     APP_RESOURCE_URI: ("火山引擎短信资质表单", APP_HTML),
     BATCH_RESOURCE_URI: ("火山引擎短信群发任务表单", BATCH_APP_HTML),
     TRAFFIC_RESOURCE_URI: ("火山引擎短信引流信息表单", TRAFFIC_APP_HTML),
-    SERVICE_RESOURCE_URI: ("火山引擎国内短信服务确认", SERVICE_APP_HTML),
+    SERVICE_RESOURCE_URI: ("火山引擎短信服务确认", SERVICE_APP_HTML),
     SIGNATURE_RESOURCE_URI: ("短信签名申请表单", SIGNATURE_APP_HTML),
 }
 QUALIFICATION_FLOW_PROTOCOL = {
@@ -181,6 +203,8 @@ READ_ACTIONS = {
     "list-templates",
     "match-template",
     "message-group-detail",
+    "overseas-send-preview",
+    "overseas-template-preview",
     "send-preview",
     "send-status",
     "template-preview",
@@ -192,11 +216,23 @@ WRITE_ACTIONS = {
     "batch-create",
     "batch-launch-preview",
     "batch-launch-submit",
+    "overseas-send-submit",
+    "overseas-template-submit",
     "send-submit",
     "signature-preview",
     "signature-submit",
     "template-submit",
 }
+
+
+def _command_argv_schema(actions: set[str]) -> Dict[str, Any]:
+    """用执行器的同一许可集合声明首个命令，后续字符串由该命令的解析器校验。"""
+    return {
+        "type": "array",
+        "minItems": 1,
+        "prefixItems": [{"type": "string", "enum": sorted(actions)}],
+        "items": {"type": "string"},
+    }
 
 
 class ClientFactory(Protocol):
@@ -495,10 +531,18 @@ class QualificationFlowManager(PrivateFormFlowManager):
         super().__init__(client_factory, runner=run_qualification_wizard, protocol=QUALIFICATION_FLOW_PROTOCOL)
 
 
-def _run_service_form(client: SmsApiClient, *, display, cancel_event, on_display_ready):
+def _run_service_form(
+    client: SmsApiClient,
+    *,
+    product: str = service_onboarding.PRODUCT,
+    display,
+    cancel_event,
+    on_display_ready,
+):
     try:
         return run_service_wizard(
             client,
+            product=product,
             display=display,
             cancel_event=cancel_event,
             on_display_ready=on_display_ready,
@@ -524,11 +568,18 @@ def _run_service_form(client: SmsApiClient, *, display, cancel_event, on_display
 def _service_form_tools() -> List[Dict[str, Any]]:
     tools = [{
         "name": "open_sms_service_onboarding",
-        "title": "确认国内短信服务",
-        "description": "打开国内短信服务确认页，按当前状态完成服务开通或更新协议重新签署。",
+        "title": "确认短信服务",
+        "description": "打开短信服务页面：all 在同页勾选国内及国际/港澳台商品、阅读对应协议并直接开通；sms 或 sms_intl 直达对应商品的开通或协议更新确认页。",
         "inputSchema": {
             "type": "object",
-            "properties": {"platform": dict(PLATFORM_SCHEMA)},
+            "properties": {
+                "platform": dict(PLATFORM_SCHEMA),
+                "product": {
+                    "type": "string",
+                    "enum": list(FORM_PRODUCTS),
+                    "description": "页面入口：all（两个商品总览）、sms（国内短信，默认）或 sms_intl（国际/港澳台短信）",
+                },
+            },
             "additionalProperties": False,
         },
         "annotations": {
@@ -542,28 +593,28 @@ def _service_form_tools() -> List[Dict[str, Any]]:
     for name, title, read_only, destructive, idempotent in (
         (
             "ensure_sms_service_onboarding_visible",
-            "确认国内短信服务页面可见",
+            "确认短信服务页面可见",
             True,
             False,
             True,
         ),
         (
             "open_sms_service_onboarding_in_browser",
-            "在浏览器继续国内短信服务确认",
+            "在浏览器继续短信服务确认",
             False,
             False,
             False,
         ),
         (
             "get_sms_service_onboarding_result",
-            "查询国内短信服务确认结果",
+            "查询短信服务确认结果",
             True,
             False,
             True,
         ),
         (
             "cancel_sms_service_onboarding",
-            "关闭国内短信服务确认页",
+            "关闭短信服务确认页",
             False,
             True,
             True,
@@ -572,7 +623,7 @@ def _service_form_tools() -> List[Dict[str, Any]]:
         tools.append({
             "name": name,
             "title": title,
-            "description": title + "；页面只处理国内短信商品及其当前协议。",
+            "description": title + "；同一页面流程仅处理客户勾选的国内及国际/港澳台商品及其当前协议。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -759,6 +810,56 @@ def _signature_form_tools() -> List[Dict[str, Any]]:
     return tools
 
 
+def _run_template_form(client, *, params, display, cancel_event, on_display_ready):
+    try:
+        return run_overseas_template_wizard(
+            client, params=params, display=display, cancel_event=cancel_event, on_display_ready=on_display_ready,
+        )
+    except OverseasTemplateError as error:
+        response = error.response or {}
+        detail = response.get("error") or {}
+        raise sms_cli.CliError(
+            "国际模板页面未能准备，请按错误码核对消息组和参数", detail.get("code") or error.code,
+            request_id=response.get("request_id") or error.request_id, outcome_unknown=error.outcome_unknown,
+        ) from error
+
+
+def _template_form_tools():
+    fields = {
+        "subAccount": {"type": "string", "minLength": 1, "description": "已核实的消息组编号，必填"},
+        "name": {"type": "string", "description": "模板名称，最多50字符/100字节"},
+        "channelType": {"type": "string", "enum": ["I18N_OTP", "I18N_MKT"]},
+        "desc": {"type": "string", "maxLength": 300, "description": "用途，选填"},
+        "content": {"type": "string", "description": "模板原文，变量格式 ${name}，不填签名"},
+    }
+    tools = [{
+        "name": "open_overseas_template_form", "title": "申请国际及港澳台短信模板",
+        "description": "打开模板申请页，预填已确认业务信息；客户编辑、核对原文后确认提交。无签名/资质/短链字段。",
+        "inputSchema": {"type": "object", "properties": {
+            "platform": dict(PLATFORM_SCHEMA),
+            "prefill": {"type": "object", "properties": fields, "required": ["subAccount"], "additionalProperties": False},
+        }, "required": ["prefill"], "additionalProperties": False},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False,
+                        "idempotentHint": False, "openWorldHint": True},
+        "_meta": TEMPLATE_TOOL_META,
+    }]
+    for name, title, read_only in (
+        ("ensure_overseas_template_visible", "确认国际模板页面可见", True),
+        ("open_overseas_template_in_browser", "在浏览器继续国际模板申请", False),
+        ("get_overseas_template_result", "读取国际模板页面结束结果", True),
+        ("cancel_overseas_template_form", "关闭国际模板申请页", False),
+    ):
+        tools.append({
+            "name": name, "title": title,
+            "description": title + "，复用原flowId；提交未知先查原请求，不重新申请。",
+            "inputSchema": {"type": "object", "properties": {"flowId": {"type": "string", "minLength": 1}},
+                            "required": ["flowId"], "additionalProperties": False},
+            "annotations": {"readOnlyHint": read_only, "destructiveHint": name == "cancel_overseas_template_form",
+                            "idempotentHint": read_only, "openWorldHint": False},
+        })
+    return tools
+
+
 class QualificationMcpServer:
     def __init__(
         self,
@@ -767,7 +868,11 @@ class QualificationMcpServer:
         traffic_flow_manager: Optional[PrivateFormFlowManager] = None,
         service_flow_manager: Optional[PrivateFormFlowManager] = None,
         signature_flow_manager: Optional[PrivateFormFlowManager] = None,
+        template_flow_manager: Optional[PrivateFormFlowManager] = None,
     ) -> None:
+        self._template_flows = template_flow_manager or PrivateFormFlowManager(
+            SmsApiClient, runner=_run_template_form, protocol=TEMPLATE_FLOW_PROTOCOL,
+        )
         self._flows = flow_manager or QualificationFlowManager()
         self._batch_flows = batch_flow_manager or PrivateFormFlowManager(
             SmsApiClient, runner=_run_batch_form, protocol=BATCH_FLOW_PROTOCOL
@@ -894,7 +999,8 @@ class QualificationMcpServer:
                 "title": "执行短信查询或预览",
                 "description": (
                     "执行火山引擎短信只读查询、本地校验或不写入数据的操作预览。"
-                    "查询传 action 和接口原生 params；本地预览等命令使用 argv。"
+                    "原生查询传 action 和 params；本地预览、模板查询与命令帮助使用 argv。"
+                    "国际 Sender ID 登记状态不在本工具查询范围内。"
                     "argv 首个命令可取：" + "、".join(sorted(READ_ACTIONS)) + "。"
                 ),
                 "inputSchema": {
@@ -903,11 +1009,7 @@ class QualificationMcpServer:
                         "platform": dict(PLATFORM_SCHEMA),
                         "action": {"type": "string", "enum": sorted(PUBLIC_QUERY_ACTIONS)},
                         "params": {"type": "object"},
-                        "argv": {
-                            "type": "array",
-                            "items": {"type": "string"},
-                            "minItems": 1,
-                        }
+                        "argv": _command_argv_schema(READ_ACTIONS),
                     },
                     "oneOf": [{"required": ["argv"]}, {"required": ["action", "params"]}],
                     "additionalProperties": False,
@@ -932,11 +1034,7 @@ class QualificationMcpServer:
                     "type": "object",
                     "properties": {
                         "platform": dict(PLATFORM_SCHEMA),
-                        "argv": {
-                            "type": "array",
-                            "items": {"type": "string"},
-                            "minItems": 1,
-                        }
+                        "argv": _command_argv_schema(WRITE_ACTIONS),
                     },
                     "required": ["argv"],
                     "additionalProperties": False,
@@ -948,7 +1046,7 @@ class QualificationMcpServer:
                     "openWorldHint": True,
                 },
             },
-        ] + _service_form_tools() + _batch_form_tools() + _traffic_form_tools() + _signature_form_tools()
+        ] + _service_form_tools() + _batch_form_tools() + _traffic_form_tools() + _signature_form_tools() + _template_form_tools()
 
     @staticmethod
     def _execute_sms_action(
@@ -979,7 +1077,7 @@ class QualificationMcpServer:
         stdout = io.StringIO()
         stderr = io.StringIO()
         exit_code = sms_cli.main(
-            argv, request_context=request_context, stdout=stdout, stderr=stderr,
+            argv, request_context=request_context, stdout=stdout, stderr=stderr, structured_help=True,
         )
         payload = stdout.getvalue().strip() or stderr.getvalue().strip()
         try:
@@ -1006,6 +1104,29 @@ class QualificationMcpServer:
         request_context = request_context or RequestContext.create(
             platform=platform,
         )
+        if name == "open_overseas_template_form":
+            if set(arguments) != {"prefill"}:
+                raise ValueError("template form requires prefill")
+            prefill = validate_template_prefill(arguments["prefill"])
+            flow = self._template_flows.start({"params": prefill}, request_context=request_context)
+            if flow.finished_at is not None:
+                return self._template_form_result(self._template_flows.result(flow.flow_id))
+            return self._tool_result(
+                "正在打开国际模板申请页，请确认可见后由客户核对并提交。",
+                {"flowId": flow.flow_id, **flow.request_context.diagnostics(),
+                 "status": "waiting_for_display", "completed": False, "displayMode": "mcp-app"},
+                private_meta={**TEMPLATE_TOOL_META, "templateDisplay": {"flowId": flow.flow_id, "url": flow.url}},
+            )
+        template_operations = {
+            "ensure_overseas_template_visible": self._template_flows.ensure_visible,
+            "open_overseas_template_in_browser": self._template_flows.open_in_browser,
+            "get_overseas_template_result": self._template_flows.result,
+            "cancel_overseas_template_form": self._template_flows.cancel,
+        }
+        if name in template_operations:
+            if set(arguments) != {"flowId"} or not isinstance(arguments["flowId"], str) or not arguments["flowId"]:
+                raise ValueError("flowId is required")
+            return self._template_form_result(template_operations[name](arguments["flowId"]))
         if name == "open_signature_application":
             if set(arguments) - {"params"}:
                 raise ValueError("签名表单只接收 params 业务参数")
@@ -1030,9 +1151,16 @@ class QualificationMcpServer:
                 raise ValueError("flowId is required")
             return self._signature_form_result(signature_operations[name](arguments["flowId"]))
         if name == "open_sms_service_onboarding":
-            if arguments:
-                raise ValueError("service onboarding does not accept arguments")
+            if set(arguments) - {"product"}:
+                raise ValueError("service onboarding only accepts optional product")
+            product = arguments.get("product")
+            if product is not None:
+                if not isinstance(product, str) or product not in FORM_PRODUCTS:
+                    raise ValueError("product must be all, sms or sms_intl")
+            parameters = {"product": product} if product and product != service_onboarding.PRODUCT else None
+            label = "短信" if product == OVERVIEW else service_onboarding.product_label(product or service_onboarding.PRODUCT)
             flow = self._service_flows.start(
+                parameters,
                 request_context=request_context,
             )
             if flow.finished_at is not None:
@@ -1040,7 +1168,8 @@ class QualificationMcpServer:
                     self._service_flows.result(flow.flow_id)
                 )
             return self._tool_result(
-                "正在打开国内短信服务确认页，请客户阅读并同意当前协议。",
+                ("正在打开短信商品开通页，请客户勾选国内短信或国际及港澳台短信，阅读协议后直接确认开通。"
+                 if product == OVERVIEW else f"正在打开{label}服务确认页，请客户阅读并同意当前协议。"),
                 {
                     "flowId": flow.flow_id,
                     **flow.request_context.diagnostics(),
@@ -1221,6 +1350,21 @@ class QualificationMcpServer:
         raise ValueError("unknown tool")
 
     @staticmethod
+    def _template_form_result(result):
+        result = public_template_result(result)
+        if result.get("outcomeUnknown"):
+            text = "模板申请结果待核实，请用原消息组和原请求编号核对，不要重复提交。"
+        elif result.get("status") == "template_submitted":
+            text = "模板申请已受理，审核状态请查询原模板；受理不等于审核通过。"
+        elif result.get("completed"):
+            text = "国际模板页面已结束，请按返回状态继续。"
+        else:
+            text = "正在等待客户核对模板并确认提交；查询审核后点击完成并关闭。"
+        return QualificationMcpServer._tool_result(
+            text, result, is_error=bool(result.get("outcomeUnknown")) or result.get("status") == "template_submission_failed",
+        )
+
+    @staticmethod
     def _signature_form_result(result: Mapping[str, Any]) -> Dict[str, Any]:
         if result.get("outcomeUnknown") is True:
             text = "签名申请结果待核实，请按请求编号查询原申请。"
@@ -1265,13 +1409,13 @@ class QualificationMcpServer:
         elif result.get("outcomeUnknown") is True:
             text = "操作结果待核实，请查询服务状态。"
         elif result.get("displayStatus") == "opened":
-            text = "国内短信服务确认页已加载，正在等待客户阅读并同意协议。"
+            text = "短信服务确认页已加载，正在等待客户阅读并同意协议。"
         elif result.get("displayStatus") == "not_opened":
-            text = "国内短信服务确认页未显示，请按返回的展示方式继续同一流程。"
+            text = "短信服务确认页未显示，请按返回的展示方式继续同一流程。"
         elif result.get("completed") is True:
-            text = "国内短信服务确认页已结束，请按返回状态继续处理。"
+            text = "短信服务确认页已结束，请按返回状态继续处理。"
         else:
-            text = "正在等待客户完成国内短信服务确认。"
+            text = "正在等待客户完成短信服务确认。"
         return QualificationMcpServer._tool_result(text, result)
 
     @staticmethod
@@ -1439,6 +1583,7 @@ class QualificationMcpServer:
             self._batch_flows.cancel_all()
             self._traffic_flows.cancel_all()
             self._signature_flows.cancel_all()
+            self._template_flows.cancel_all()
 
 
 def main() -> int:

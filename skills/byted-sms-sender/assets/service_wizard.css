@@ -133,3 +133,27 @@ a:hover { text-decoration: underline; }
   .service-actions { flex-direction: column-reverse; }
   .service-actions .arco-btn { width: 100%; }
 }
+
+.service-option {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 24px;
+  border-bottom: 1px solid #e5e6eb;
+}
+.service-option-content { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.service-option h2 { margin: 0 0 6px; font-size: 17px; }
+.service-option p { margin: 0 0 8px; color: #4e5969; }
+.service-status { color: #4e5969; font-size: 13px; }
+@media (max-width: 560px) {
+  .service-option { flex-wrap: wrap; padding: 18px; }
+  .service-option-content { flex-basis: calc(100% - 60px); }
+  .service-option > .arco-btn { width: 100%; }
+}
+
+.service-selection-title { margin: 24px 24px 0; font-size: 16px; }
+.service-empty { color: #86909c; }
+.service-result-products { margin: 0; padding: 0; list-style: none; }
+.service-result-products li { padding: 12px 0; border-top: 1px solid #e5e6eb; }
+.service-result-products span { margin-left: 16px; color: #4e5969; }
+.service-result-products p { margin: 6px 0 0; color: #4e5969; }

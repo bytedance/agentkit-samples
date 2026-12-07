@@ -1,5 +1,5 @@
 /* global React, ReactDOM, arco, arcoicon */
-// Build with esbuild: --loader:.jsx=jsx --target=es2019 --format=iife --minify.
+// 分发文件由 esbuild 编译 JSX，保持与本源文件同步。
 
 const { Alert, Button, Checkbox, Result, Spin } = arco;
 const { IconMessage } = arcoicon;
@@ -14,7 +14,7 @@ if (token) {
       window.location.pathname + window.location.search,
     );
   } catch (_) {
-    // Embedded WebViews may keep the local fragment in their private history.
+    // 嵌入式页面可能禁止改写历史；私密上下文仍只用于本机请求。
   }
 }
 
@@ -71,8 +71,7 @@ function App() {
     api('/api/state')
       .then(payload => {
         if (disposed) return null;
-        window.document.title = payload.state.presentation.title;
-        setState(payload.state);
+        updateState(payload.state);
         return api('/api/heartbeat', { active: true });
       })
       .then(payload => {
@@ -108,6 +107,33 @@ function App() {
     };
   }, []);
 
+  function updateState(value) {
+    window.document.title = value.presentation.title;
+    setState(value);
+    setAgreed(false);
+  }
+
+  async function selectProducts(products) {
+    if (working.current || ended.current) return;
+    working.current = true;
+    setBusy(true);
+    setAgreed(false);
+    setError('');
+    try {
+      const response = await api('/api/select', { products });
+      updateState(response.state);
+    } catch (cause) {
+      if (cause.result) {
+        finish(cause.result);
+      } else {
+        setError(cause.message);
+      }
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+
   function finish(value) {
     ended.current = true;
     setResult(value);
@@ -115,12 +141,14 @@ function App() {
   }
 
   async function submit() {
-    if (!agreed || working.current || ended.current) return;
+    if (!agreed || working.current || ended.current || (state.view === 'overview' && !state.canSubmit)) return;
     working.current = true;
     setBusy(true);
     setError('');
     try {
-      const response = await api('/api/submit', { confirmed: true });
+      const confirmation = { confirmed: true };
+      if (state.view === 'overview') confirmation.revision = state.revision;
+      const response = await api('/api/submit', confirmation);
       finish(response.result);
     } catch (cause) {
       if (cause.result) {
@@ -158,6 +186,12 @@ function App() {
           title={display.title || '本次操作已结束'}
           subTitle={display.description || ''}
         />
+        {result.products && <ul className="service-result-products">
+          {result.products.map(product => <li key={product.product}>
+            <strong>{product.name}</strong><span>{product.statusLabel}</span>
+            {product.message && <p>{product.message}</p>}
+          </li>)}
+        </ul>}
       </section>
     </main>;
   }
@@ -170,6 +204,7 @@ function App() {
     </main>;
   }
 
+
   return <main className="service-page">
     <header className="service-header">
       <div className="service-brand">火山引擎短信</div>
@@ -178,19 +213,34 @@ function App() {
     </header>
 
     <section className="service-panel">
-      <div className="service-product">
-        <div className="service-product-icon" aria-hidden="true">
-          <IconMessage />
-        </div>
-        <div>
-          <h2>{state.product.name}</h2>
-          <p>{state.product.description}</p>
-        </div>
-      </div>
+      {state.view === 'overview' ? <div className="service-overview">
+        <h2 className="service-selection-title">请选择您要开通的产品</h2>
+        {state.products.map(product => <div className="service-option" key={product.product}>
+          <Checkbox
+            checked={state.selectedProducts.includes(product.product)}
+            disabled={busy || !product.canSubmit}
+            onChange={checked => selectProducts(checked
+              ? [...state.selectedProducts, product.product]
+              : state.selectedProducts.filter(item => item !== product.product))}
+            aria-label={product.name}
+          />
+          <div className="service-option-content">
+            <h2>{product.name}</h2>
+            <p>{product.description}</p>
+            <span className="service-status">{product.statusLabel}</span>
+          </div>
+        </div>)}
+      </div> : <div className="service-product">
+        <div className="service-product-icon" aria-hidden="true"><IconMessage /></div>
+        <div><h2>{state.product.name}</h2><p>{state.product.description}</p></div>
+      </div>}
 
       <div className="service-content">
         <h2>{state.presentation.sectionTitle}</h2>
         <p className="service-hint">{state.presentation.hint}</p>
+        {state.view === 'overview' && !state.selectedProducts.length && <p className="service-empty">
+          请先选择商品，所需协议将在此处展示。
+        </p>}
         <ol className="service-protocols">
           {state.protocols.map((protocol, index) => <li key={protocol.url}>
             <span className="service-protocols-index">{index + 1}</span>
@@ -203,7 +253,7 @@ function App() {
         <label className="service-consent">
           <Checkbox
             checked={agreed}
-            disabled={busy}
+            disabled={busy || (state.view === 'overview' && !state.canSubmit)}
             onChange={setAgreed}
           />
           <span>{state.presentation.consentText}</span>
@@ -215,7 +265,7 @@ function App() {
           <Button
             type="primary"
             loading={busy}
-            disabled={!agreed}
+            disabled={!agreed || busy || (state.view === 'overview' && !state.canSubmit)}
             onClick={submit}
           >
             {state.presentation.submitLabel}

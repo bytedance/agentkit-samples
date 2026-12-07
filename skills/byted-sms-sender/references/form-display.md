@@ -5,8 +5,9 @@
 
 | 任务 | MCP 打开工具 | CLI 网页入口 |
 | --- | --- | --- |
-| 开通或更新协议 | `open_sms_service_onboarding` | `service-wizard` |
+| 开通或更新协议 | `open_sms_service_onboarding(product="all" / "sms" / "sms_intl")` | `service-wizard --product all\|sms\|sms_intl` |
 | 创建资质 | `open_qualification_application` | `qualification-wizard` |
+| 申请国际及港澳台短信模板 | `open_overseas_template_form(prefill={...})` | `overseas-template-wizard --params <JSON>` |
 | 申请签名 | `open_signature_application` | `signature-wizard` |
 | 录入链接或号码 | `open_traffic_driving_creation` | `traffic-wizard --kind link\|phone` |
 | 创建群发任务 | `open_batch_task_creation` | `batch-wizard` |

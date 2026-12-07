@@ -5,12 +5,12 @@
 | Action | 用途与参数 |
 | --- | --- |
 | `ListBatchTemplatesForAgent` | 群发目录；`Page`、`PageSize`，可选 `TemplateId`、`SubAccounts`、`Signatures` |
-| `ListSmsTemplateForAgent` | 普通模板查询，用于单条发送和模板状态查询 |
+| `ListSmsTemplateForAgent` | 国内默认模板目录，按用途找模板、准备单发或查看审核状态时用。传 `Page`、`PageSize`，按需加 `TemplateId`、`SubAccounts`、`Signatures` |
 | `ListSecondTemplate` | 二级模板正文、变量、行业与审核状态；`project`、`templateId`、`secondTemplateId`、`signatures`，按需限定 `subAccounts` |
 
 群发目录返回 `Total/List`，正文为 `TemplateContent`、适用组为 `SubAccounts`、用途为 `Description`。
 `TaskFields` 为空时无需任务级字段；`BatchOnly=true` 只支持群发。
-`list-templates` 默认完整分页，重复 `--keyword` 按名称、正文、用途做任一关键词的字面匹配，语义适配由Agent判断。
+国内 `list-templates` 查询群发目录，默认完整分页，重复 `--keyword` 按名称、正文、用途做任一关键词的字面匹配，语义适配由Agent判断。
 筛选 `Total` 为候选数，`ScannedTotal` 为读取数；`--page` 仅用于查看单页。
 
 `match-template` 可辅助比较普通模板，必填 `--content`、`--signature`、`--sub-account`，可选 `--channel-type`。
@@ -37,7 +37,7 @@
 默认查询当前主账户全部消息组；仅客户明确限定时传范围。统计省略 `SmsAccount/Project`，记录省略 `SubAccount`。
 `ListSmsSendLogForAgent` 传 `Page/PageSize`，按需传 `MessageId`、`SubAccount`、`FromTime`、`ToTime`、
 `Mobile`、`TemplateId`、`Signature`。请求时间为 Unix 秒，返回 `SendTime/ReceiptTime` 为 Unix 毫秒。
-CLI `send-status --message-id` 可加 `--from-time/--to-time`；试发按本次请求开始至当前时间精确匹配 Message ID。
+CLI `send-status --message-id` 与原生查询共用时间窗。未给截止时间时取当前时刻，未给起始时间时查截止前 24 小时。已知发送时间时，用覆盖该次发送的时间窗查单。
 保留错误码、类型、说明及时间；缺少 `Status` 时状态未知，明确返回时：1 等待回执、2 失败、3 成功回执。
 完整手机号和正文留在私密处理流程。
 

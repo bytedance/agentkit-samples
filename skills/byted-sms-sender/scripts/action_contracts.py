@@ -11,6 +11,7 @@ from typing import Dict, Iterable, Optional, Set
 
 
 SMS_API_VERSION = "2026-01-01"
+MAX_CATALOG_PAGE = 100_000
 LIVE_VALIDATION_ACTIONS = frozenset(
     {
         "ListSubAccountForAgent",
@@ -122,10 +123,20 @@ _TEMPLATE_APPLICATION_FIELDS = {
     "statusDescription",
     "auditOpinion",
 }
+_OVERSEAS_TEMPLATE_APPLICATION_FIELDS = _TEMPLATE_APPLICATION_FIELDS | {
+    "id",
+    "applyId",
+    "name",
+    "content",
+    "channelType",
+    "area",
+    "reviewStatus",
+    "reason",
+}
 _TRAFFIC_PHONE_FIELDS = {
     "id", "numberType", "number", "company", "reviewStatus", "createdAt", "updatedAt",
 }
-_SEND_RESULT_FIELDS = {"MessageId", "MessageIds"}
+_SEND_RESULT_FIELDS = {"MessageID", "MessageId", "MessageIds"}
 _STAT_FIELDS = {
     "TotalSendCount",
     "TotalAllSendCount",
@@ -526,5 +537,47 @@ ACTION_REGISTRY: Dict[str, ActionSpec] = {
         False,
         "GetBatchTaskDetail",
         frozenset(),
+    ),
+    "GetSmsTemplateList": ActionSpec(
+        SMS_API_VERSION,
+        "GET",
+        True,
+        "GetSmsTemplateList",
+        None,
+        required_result_any=_PAGE_RESULT_FIELDS,
+        cli_supported=False,
+        private_result_fields=_RESOURCE_PRIVATE_FIELDS,
+        public_error_message=True,
+    ),
+    "GetPublicTemplateList": ActionSpec(
+        SMS_API_VERSION,
+        "GET",
+        True,
+        "GetPublicTemplateList",
+        None,
+        required_result_any=_PAGE_RESULT_FIELDS,
+        cli_supported=False,
+        public_error_message=True,
+    ),
+    "ApplySmsTemplate": ActionSpec(
+        SMS_API_VERSION,
+        "POST",
+        False,
+        None,
+        frozenset(_OVERSEAS_TEMPLATE_APPLICATION_FIELDS),
+        required_result_any=frozenset({"templateId"}),
+        cli_supported=False,
+        public_error_message=True,
+        uncertain_error_codes=frozenset({"1999", "SY:0500"}),
+    ),
+    "SendSms": ActionSpec(
+        SMS_API_VERSION,
+        "POST",
+        False,
+        "ListSmsSendLogForAgent",
+        frozenset(_SEND_RESULT_FIELDS),
+        required_result_any=frozenset({"MessageID", "MessageId", "MessageIds"}),
+        cli_supported=False,
+        public_error_message=True,
     ),
 }

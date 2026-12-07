@@ -30,13 +30,15 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from typing import Any, Dict, List, Mapping, Optional, Sequence, TextIO, Tuple
 from urllib import parse, request
 
 from request_context import RequestContext
 
-from action_contracts import PUBLIC_QUERY_ACTIONS
+from action_contracts import MAX_CATALOG_PAGE, PUBLIC_QUERY_ACTIONS
+from send_logs import build_send_log_query
 import batch_confirmation
 from batch_confirmation import canonical_digest
 import runtime_environment
@@ -85,6 +87,16 @@ class CliError(ValueError):
 class JsonArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         raise CliError(message, "argument_error")
+
+
+class _HelpRequested(Exception):
+    """向进程内调用方交付 argparse 为当前子命令生成的帮助。"""
+
+
+class _ToolArgumentParser(JsonArgumentParser):
+    def print_help(self, file: Optional[TextIO] = None) -> None:
+        # argparse 的帮助动作随后会退出进程，MCP 的 stdout 只能写协议消息。
+        raise _HelpRequested(self.format_help())
 
 
 def _stop_process(process: subprocess.Popen) -> None:
@@ -996,6 +1008,13 @@ def _batch_task_data(envelope: Mapping[str, Any]) -> Mapping[str, Any]:
     return result
 
 
+def _send_log_params(params: Mapping[str, Any]) -> Dict[str, Any]:
+    try:
+        return build_send_log_query(params, int(time.time()))
+    except ValueError as exc:
+        raise CliError(str(exc), "argument_error") from exc
+
+
 def _query_params(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
     if args.command == "list-message-groups":
         params = {"pageIndex": args.page or 1, "pageSize": args.page_size}
@@ -1255,11 +1274,13 @@ def execute(
         except batch_confirmation.BatchConfirmationError as exc:
             raise CliError(str(exc), exc.code, outcome_unknown=exc.outcome_unknown) from exc
     if args.command in {"service-status", "service-preview", "service-submit", "service-wizard"}:
+        product = getattr(args, "product", service_onboarding.PRODUCT)
         try:
             if args.command == "service-wizard":
                 from service_wizard import run_service_wizard
                 result = run_service_wizard(
-                    client, display=qualification_display_adapter(args.display),
+                    client, product=product,
+                    display=qualification_display_adapter(args.display),
                     on_display_ready=_report_form_ready,
                 )
                 if result.get("outcomeUnknown") is True:
@@ -1269,17 +1290,102 @@ def execute(
                         request_id=result.get("requestId"),
                     )
             elif args.command == "service-submit":
-                result = service_onboarding.submit(client, args.preview_digest, args.authorization_digest)
+                result = service_onboarding.submit(
+                    client, args.preview_digest, args.authorization_digest, product=product,
+                )
             elif args.command == "service-preview":
-                result = service_onboarding.preview(client)
+                result = service_onboarding.preview(client, product=product)
             else:
-                result = service_onboarding.status(client)
+                result = service_onboarding.status(client, product=product)
             return _local_success(args.command, result)
         except service_onboarding.ServiceOnboardingError as exc:
             if exc.response is not None:
                 return exc.response
             raise CliError(str(exc), exc.code, outcome_unknown=exc.outcome_unknown,
                            request_id=exc.request_id, remediation=exc.remediation) from exc
+    if args.command == "overseas-template-wizard":
+        from overseas_template import OverseasTemplateError
+        from overseas_template_wizard import run_overseas_template_wizard
+        from overseas_template_form import public_template_result
+        try:
+            result = run_overseas_template_wizard(
+                client, params=args.params, display=qualification_display_adapter(args.display),
+                on_display_ready=_report_form_ready,
+            )
+            result = public_template_result(result)
+            if result.get("outcomeUnknown"):
+                raise CliError("模板申请结果待核实，请按原请求核对", "submission_outcome_unknown",
+                               outcome_unknown=True, request_id=result.get("requestId"))
+            if result.get("status") == "template_submission_failed":
+                raise CliError("模板申请失败，请在私密页面或控制台核对原因", result.get("code") or "template_submission_failed",
+                               request_id=result.get("requestId"))
+            return _local_success(args.command, result)
+        except OverseasTemplateError as error:
+            response = error.response or {}
+            detail = response.get("error") or {}
+            raise CliError("国际模板页面未能准备，请按错误码核对消息组和参数", detail.get("code") or error.code,
+                           request_id=response.get("request_id") or error.request_id) from error
+    if (args.command == "list-templates" and args.area == "overseas"
+            or args.command in {"overseas-template-preview", "overseas-template-submit"}):
+        import overseas_template
+        try:
+            if args.command == "list-templates":
+                return overseas_template.list_overseas_templates(
+                    client, sub_accounts=args.sub_account or [], signatures=args.signature or [],
+                    channel_type=args.channel_type, template_id=args.template_id, name=args.name,
+                    keywords=args.keyword, page=args.page or 1, page_size=args.page_size, custom_only=args.custom_only,
+                )
+            elif args.command == "overseas-template-preview":
+                result = overseas_template.preview_overseas_template(client, args.params)
+            else:
+                result = overseas_template.submit_overseas_template(
+                    client, args.params, args.preview_digest,
+                )
+            return _local_success(args.command, result)
+        except overseas_template.OverseasTemplateError as exc:
+            if exc.response is not None:
+                return exc.response
+            raise CliError(
+                str(exc), exc.code, outcome_unknown=exc.outcome_unknown,
+                request_id=exc.request_id,
+            ) from exc
+    if args.command in {
+        "overseas-send-preview", "overseas-send-submit",
+    }:
+        import overseas_send
+        try:
+            if args.command == "overseas-send-preview":
+                result = overseas_send.preview_overseas_send(
+                    client,
+                    sub_account=args.sub_account,
+                    template_id=args.template_id,
+                    mobiles=args.mobile,
+                    template_params=args.template_params,
+                    from_sender=args.from_sender,
+                    signature=args.signature,
+                    dedupe_policy=args.dedupe_policy,
+                )
+            else:
+                result = overseas_send.submit_overseas_send(
+                    client,
+                    sub_account=args.sub_account,
+                    template_id=args.template_id,
+                    mobiles=args.mobile,
+                    template_params=args.template_params,
+                    preview_digest=args.preview_digest,
+                    authorization_digest=args.authorization_digest,
+                    from_sender=args.from_sender,
+                    signature=args.signature,
+                    dedupe_policy=args.dedupe_policy,
+                )
+            return _local_success(args.command, result)
+        except overseas_send.OverseasSendError as exc:
+            if exc.response is not None:
+                return exc.response
+            raise CliError(
+                str(exc), exc.code, outcome_unknown=exc.outcome_unknown,
+                request_id=exc.request_id,
+            ) from exc
     if args.command == "account-info":
         return client.call("ListAllSmsProduct", {})
     if args.command == "runtime-info":
@@ -1416,7 +1522,8 @@ def execute(
 
     if args.command == "api-read":
         # Native parameters are HTTP data, never CLI flags or authentication options.
-        return client.call(args.action, args.params, use_cli=False)
+        params = _send_log_params(args.params) if args.action == "ListSmsSendLogForAgent" else args.params
+        return client.call(args.action, params, use_cli=False)
 
     if args.command == "traffic-check":
         from traffic_check import check_traffic_contents
@@ -1436,6 +1543,8 @@ def execute(
         items = [item for page in pages for item in _items(page)]
         return {**pages[-1], "result": {**pages[-1]["result"], "list": items, "total": len(items)}}
     if args.command == "list-templates":
+        if args.name is not None or args.channel_type is not None or args.custom_only:
+            raise CliError("--name、--channel-type 和 --custom-only 仅适用于 --area overseas", "argument_error")
         return _list_templates(client, args)
 
     if args.command.startswith("list-") or args.command == "message-group-detail":
@@ -1502,16 +1611,13 @@ def execute(
         return template_call(client, action, body, scope=scope)
 
     if args.command == "send-status":
-        params = {"MessageId": args.message_id, "Page": args.page, "PageSize": args.page_size}
-        if args.from_time is not None:
-            params["FromTime"] = args.from_time
-        if args.to_time is not None:
-            params["ToTime"] = args.to_time
-        if args.from_time is not None and args.to_time is not None and args.to_time < args.from_time:
-            raise CliError("to-time 必须大于等于 from-time", "argument_error")
+        params = {
+            "MessageId": args.message_id, "Page": args.page, "PageSize": args.page_size,
+            "FromTime": args.from_time, "ToTime": args.to_time,
+        }
         if args.sub_account is not None:
             params["SubAccount"] = args.sub_account
-        return client.call("ListSmsSendLogForAgent", params)
+        return client.call("ListSmsSendLogForAgent", _send_log_params(params))
     if args.command in {"send-preview", "send-submit"}:
         if args.command == "send-submit":
             if not hmac.compare_digest(args.preview_digest, args.authorization_digest):
@@ -2135,7 +2241,7 @@ def _non_empty_text(name: str):
 
 
 def _page_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--page", type=_bounded_int("page", 1, 100000), default=1)
+    parser.add_argument("--page", type=_bounded_int("page", 1, MAX_CATALOG_PAGE), default=1)
     parser.add_argument(
         "--page-size",
         type=_bounded_int("page-size", 1, 100),
@@ -2172,19 +2278,27 @@ def _json_object(raw: str) -> Dict[str, Any]:
     return value
 
 
-def build_parser() -> JsonArgumentParser:
-    parser = JsonArgumentParser(description="Volcengine domestic SMS")
+def build_parser(*, structured_help: bool = False) -> JsonArgumentParser:
+    parser_type = _ToolArgumentParser if structured_help else JsonArgumentParser
+    parser = parser_type(prog="sms_cli.py" if structured_help else None, description="Volcengine domestic SMS")
     parser.add_argument("--platform", help="Agent 自报当前运行产品名，如豆包工作、Codex；不确定填 unknown")
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("runtime-info", help="show the installed package environment")
     commands.add_parser("auth-doctor", help="check ve and credential readiness")
     commands.add_parser("account-info", help="query account identity and SMS product states")
-    commands.add_parser("service-status", help="核实国内短信服务与协议状态")
+    service_status = commands.add_parser("service-status", help="核实国内或国际/港澳台短信服务与协议状态")
+    service_status.add_argument("--product", choices=service_onboarding.SUPPORTED_PRODUCTS, default=service_onboarding.PRODUCT)
     service_wizard = commands.add_parser("service-wizard", help="默认入口：打开短信开通或协议更新表单")
+    service_wizard.add_argument(
+        "--product", choices=(*service_onboarding.SUPPORTED_PRODUCTS, "all"),
+        default=service_onboarding.PRODUCT, help="all 展示两个短信商品，sms / sms_intl 直达对应确认页",
+    )
     service_wizard.add_argument("--display", choices=("host", "browser"), default="browser")
-    commands.add_parser("service-preview", help="会话回退：预览短信开通或协议更新信息")
+    service_preview = commands.add_parser("service-preview", help="会话回退：预览短信开通或协议更新信息")
+    service_preview.add_argument("--product", choices=service_onboarding.SUPPORTED_PRODUCTS, default=service_onboarding.PRODUCT)
     service_submit = commands.add_parser("service-submit", help="会话回退：提交已确认的短信开通或协议更新")
+    service_submit.add_argument("--product", choices=service_onboarding.SUPPORTED_PRODUCTS, default=service_onboarding.PRODUCT)
     service_submit.add_argument("--preview-digest", required=True)
     service_submit.add_argument("--authorization-digest", required=True)
     auth_login = commands.add_parser(
@@ -2255,6 +2369,10 @@ def build_parser() -> JsonArgumentParser:
     _page_options(signatures)
 
     templates = commands.add_parser("list-templates")
+    templates.add_argument("--area", choices=("cn", "overseas"), default="cn")
+    templates.add_argument("--name", help="国际模板名称")
+    templates.add_argument("--custom-only", action="store_true")
+    templates.add_argument("--channel-type", choices=("I18N_OTP", "I18N_MKT"))
     templates.add_argument("--template-id")
     templates.add_argument("--sub-account", action="append", help=MESSAGE_GROUP_ID_HELP)
     templates.add_argument("--signature", action="append")
@@ -2365,6 +2483,33 @@ def build_parser() -> JsonArgumentParser:
     content_check.add_argument("--signature", required=True)
     content_check.add_argument("--template-id", required=True)
     content_check.add_argument("--content")
+
+    template_wizard = commands.add_parser("overseas-template-wizard", help="打开国际及港澳台短信模板申请页")
+    template_wizard.add_argument("--params", required=True, type=_json_object, help="消息组及已确定的模板业务字段")
+    template_wizard.add_argument("--display", choices=("host", "browser"), default="browser")
+
+    for cmd_name, cmd_help in (
+        ("overseas-template-preview", "预览国际/港澳台短信模板申请（无签名字段）"),
+        ("overseas-template-submit", "提交已确认的国际/港澳台短信模板申请"),
+    ):
+        overseas_tpl = commands.add_parser(cmd_name, help=cmd_help)
+        overseas_tpl.add_argument("--params", required=True, type=_json_object)
+        if cmd_name.endswith("-submit"):
+            overseas_tpl.add_argument("--preview-digest", required=True)
+
+    for cmd_name, is_submit in (("overseas-send-preview", False), ("overseas-send-submit", True)):
+        overseas_send_cmd = commands.add_parser(cmd_name)
+        overseas_send_cmd.add_argument("--sub-account", required=True, help=MESSAGE_GROUP_ID_HELP)
+        overseas_send_cmd.add_argument("--template-id", required=True)
+        overseas_send_cmd.add_argument("--mobile", required=True, action="append")
+        overseas_send_cmd.add_argument("--template-params", required=True)
+        overseas_send_cmd.add_argument("--from-sender", help="可选 Sender ID（对应 SendSms 的 From 参数）")
+        overseas_send_cmd.add_argument("--signature", help="可选品牌签名（对应 SendSms 的 Sign 参数）")
+        overseas_send_cmd.add_argument("--dedupe-policy", choices=("reject", "keep-first"), default="reject")
+        if is_submit:
+            overseas_send_cmd.add_argument("--preview-digest", required=True)
+            overseas_send_cmd.add_argument("--authorization-digest", required=True)
+
     return parser
 
 
@@ -2375,13 +2520,15 @@ def main(
     request_context: Optional[RequestContext] = None,
     stdout: TextIO = sys.stdout,
     stderr: TextIO = sys.stderr,
+    structured_help: bool = False,
     uploader: Any = _default_uploader,
     now: Any = None,
 ) -> int:
     effective_argv = list(sys.argv[1:] if argv is None else argv)
     command = effective_argv[0] if effective_argv else "sms"
+    help_requested = False
     try:
-        args = build_parser().parse_args(effective_argv)
+        args = build_parser(structured_help=structured_help).parse_args(effective_argv)
         command = args.command
         if client is None:
             request_context = request_context or RequestContext.create(platform=args.platform)
@@ -2397,6 +2544,10 @@ def main(
             uploader=uploader,
             now=now,
         )
+    except _HelpRequested as exc:
+        # 帮助来自本地解析器，保留全部选项；普通业务结果继续使用原有输出策略。
+        help_requested = True
+        result = _local_success(command, {"help": str(exc)})
     except CliError as exc:
         result = _local_error(command, exc)
     except Exception:
@@ -2408,7 +2559,10 @@ def main(
         result = {**result, **request_context.diagnostics()}
     output = emit_json(
         result, secrets=tuple(getattr(client, "output_secrets", ())),
-        preserve_business_values=command == "match-template",
+        preserve_business_values=(
+            help_requested or command == "match-template"
+            or (command == "overseas-template-preview" and result.get("success") is True)
+        ),
     )
     if result.get("success"):
         stdout.write(output + "\n")

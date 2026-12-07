@@ -887,9 +887,35 @@ class PublicDigest(str):
         return super().__new__(cls, value)
 
 
+def _has_protected_url(value: str) -> bool:
+    """公开确认前检查相邻、嵌套及多层编码的链接，原文只用于展示与签名。"""
+    for raw in re.findall(_URL_RE.pattern, value, flags=re.IGNORECASE):
+        probe = raw
+        # 只在检测副本中展开编码，避免反复编码的输入造成无界扫描。
+        for _ in range(8):
+            for part in re.split(r"https?://", probe, flags=re.IGNORECASE)[1:]:
+                try:
+                    if parse.urlsplit("//" + part).username is not None:
+                        return True
+                except ValueError:
+                    return True
+            # 所有层的查询与片段分别都有自己的参数起点。
+            fields = probe.translate(str.maketrans("?#;", "&&&"))
+            if any(key.replace("-", "").replace("_", "").lower() in _URL_CREDENTIAL_KEYS
+                   for key, _ in parse.parse_qsl(fields)):
+                return True
+            decoded = parse.unquote(probe)
+            if decoded == probe:
+                break
+            probe = decoded
+        else:
+            return True
+    return False
+
+
 def sanitize_output(
     value: Any, *, secrets: Sequence[str] = (), private_fields: frozenset = frozenset(),
-    preserve_business_values: bool = False,
+    preserve_business_values: bool = False, confirmation: bool = False,
 ) -> Any:
     """Recursively remove credential-bearing keys and redact sensitive strings."""
     if isinstance(value, Mapping):
@@ -900,11 +926,14 @@ def sanitize_output(
                 continue
             cleaned[str(key)] = sanitize_output(
                 item, secrets=secrets, private_fields=private_fields,
-                preserve_business_values=preserve_business_values,
+                preserve_business_values=preserve_business_values, confirmation=confirmation,
             )
         return cleaned
     if isinstance(value, (list, tuple)):
-        return [sanitize_output(item, secrets=secrets, private_fields=private_fields, preserve_business_values=preserve_business_values) for item in value]
+        return [sanitize_output(
+            item, secrets=secrets, private_fields=private_fields,
+            preserve_business_values=preserve_business_values, confirmation=confirmation,
+        ) for item in value]
     if isinstance(value, PublicDigest):
         public_value = str(value)
         for secret in sorted((secret for secret in secrets if secret), key=len, reverse=True):
@@ -914,6 +943,8 @@ def sanitize_output(
             )
         return public_value
     if isinstance(value, str):
+        if confirmation and _has_protected_url(value):
+            return "[REDACTED]"
         return _sanitize_text(value, secrets, strip_url_query=not preserve_business_values, truncate=not preserve_business_values)
     return value
 
