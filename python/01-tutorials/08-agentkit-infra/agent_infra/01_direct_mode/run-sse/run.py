@@ -1,20 +1,55 @@
 """独立访问 Runtime Harness App，不依赖父目录代码、配置或资源状态。"""
 
 import argparse
+import fcntl
 import json
 import os
 import re
 import sys
 import time
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import requests
 import yaml
 from control import get_runtime
+from response_log import capture_response
 
 HEADER_PATTERN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 ENV_PATTERN = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
+REQUEST_LOG_PATH = (
+    Path(__file__).resolve().parents[2] / ".local/direct/run-sse-requests.jsonl"
+)
+
+
+def log_run_sse_request(method, url, body):
+    """独立脚本也完整记录每次发送尝试；文件仅当前用户可读写。"""
+    request_id = uuid.uuid4().hex
+    record = {
+        "request_id": request_id,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "method": method,
+        "url": url,
+        "body": body,
+    }
+    append_record(REQUEST_LOG_PATH, record)
+    return request_id
+
+
+def append_record(path, record):
+    line = json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(
+        path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600
+    )
+    with os.fdopen(fd, "a", encoding="utf-8") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        os.fchmod(file.fileno(), 0o600)
+        file.write(line)
+        file.flush()
+        os.fsync(file.fileno())
 
 
 def text(value, label, *, optional=False):
@@ -180,6 +215,11 @@ class RuntimeClient:
         """
         bearer = {"Authorization": f"Bearer {self.key}"}
         for auth in (self.headers, bearer):
+            logged_request_id = None
+            if method.upper() == "POST" and path == "/run_sse":
+                logged_request_id = log_run_sse_request(
+                    method, self.base + path, kwargs.get("json")
+                )
             response = requests.request(
                 method,
                 self.base + path,
@@ -192,6 +232,10 @@ class RuntimeClient:
                 stream=stream,
                 **kwargs,
             )
+            if logged_request_id is not None:
+                capture_response(
+                    response, logged_request_id, REQUEST_LOG_PATH, append_record
+                )
             if response.status_code == 401 and auth != bearer:
                 response.close()
                 continue

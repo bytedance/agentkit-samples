@@ -101,6 +101,8 @@ python run.py run-sse --session-id standalone-demo-002 --prompt "请只回复 CL
 
 脚本向回读的 Runtime Endpoint 下的 `/run_sse` 发送用户消息，输出 SSE JSON 事件，包括 `functionCall` 和 `functionResponse`。复用同一组会话标识即可继续上下文；收到完整模型文本才认为本轮成功。
 
+请求和响应原文同时保存在相对于脚本的 `../../.local/direct/`：`run-sse-requests.jsonl` 保存完整请求体，`run-sse-responses.jsonl` 保存状态码、响应头、正文文件名和完整性状态，`run-sse-response-<request_id>.body` 保存未经脱敏或截断的响应正文。请求与响应通过 `request_id` 对应，鉴权重试也分别记录，文件权限均为 `0600`。详见 [Direct 模式的记录说明](../README.md#2-调用-run_sse)。独立复制本目录时仍按上述相对位置保存记录。
+
 ## MCP 与 Skill
 
 在本目录 YAML 的 `agent` 下配置 MCP：
@@ -136,4 +138,4 @@ python run.py run-sse --prompt "请读取 example-skill 的 SKILL.md，按照技
 
 ## 能力边界
 
-本目录调用 Runtime 数据面，并可通过只读 `GetRuntime` 获取连接，不创建或更新 Runtime、Agent、Environment，也不自动清理资源。失败返回非零退出码；断流不会自动重发消息。日志隐藏已知 Runtime/MCP Key，保留工具结果供核对。
+本目录调用 Runtime 数据面，并可通过只读 `GetRuntime` 获取连接，不创建或更新 Runtime、Agent、Environment，也不自动清理资源。失败返回非零退出码；断流不会自动重发消息。终端输出隐藏已知 Runtime/MCP Key，保留工具结果供核对；本地请求和响应记录保留完整原文。

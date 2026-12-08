@@ -174,6 +174,10 @@ python run.py run-sse --prompt "上一轮我要求你回复什么？只输出那
 
 两次调用向 Runtime 的 `/run_sse` 发送消息，复用同一 Session，流式返回 Agent 回复。两轮均应返回 `CLOUD_OK`，用于检查基础对话和上下文记忆。
 
+所有 `/run_sse` 发送尝试（普通对话、`test-mcp` 和独立 `run-sse/run.py`）在发送前追加到 `../.local/direct/run-sse-requests.jsonl`。每行包含 UTC `timestamp`、`method`、`url` 和完整 `body`，保留会话标识、用户消息及 `harness` 中的全部字段，包括 MCP `api_key` 原文，不脱敏、不截断；HTTP 鉴权头不写入该文件。401 鉴权重试会另记一行，HTTP/网络失败的请求也保留。文件权限为 `0600`，并由 `.gitignore` 排除；记录写入失败时停止发送。此功能从修改后开始记录，无法补回此前未保存的请求体。
+
+每次收到 `/run_sse` 响应后，`../.local/direct/run-sse-responses.jsonl` 记录开始和结束信息：UTC 时间、HTTP 状态码、全部响应头、正文文件名、字节数及 `complete` 标记。`request_id` 与请求日志中的同名字段对应，401 重试分别记录。正文逐块保存到同目录的 `run-sse-response-<request_id>.body`，保留 HTTP 解压后的完整原始字节，包括 SSE 注释、事件类型、工具调用/结果、错误帧、空行和 `[DONE]`，不脱敏、不截断；普通 HTTP 错误正文也保存。关闭响应时继续读取尚未消费的正文，断流则保留已收到的部分，并记录 `complete: false` 和错误原因。索引与正文权限均为 `0600`。无响应的网络失败不会生成正文；此前未保存的响应无法补回。
+
 调用失败时，终端显示 HTTP 状态、服务端错误消息，以及响应中提供的错误码和请求 ID；SSE 的 `error` 帧和 ADK 错误事件同样显示具体原因。Runtime、模型和 MCP 的已知密钥在输出前脱敏。若服务端只返回通用错误，需要结合对应 Runtime 的日志继续排查。
 
 ### 3. 验证远程工具执行

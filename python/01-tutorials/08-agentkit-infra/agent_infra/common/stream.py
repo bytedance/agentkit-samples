@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, quote, urlsplit
 import requests
 
 from .clients import DataPlaneClient
+from .request_log import log_run_sse_request, log_run_sse_response
 from .state import redact
 
 
@@ -62,6 +63,11 @@ def request_secrets(value):
 def request(method, base, path, headers, *, allowed=(), **kwargs):
     """保留网关路径前缀，HTTP 失败时返回脱敏正文和请求 ID。"""
     secrets = [*headers.values(), *request_secrets(kwargs.get("json"))]
+    logged_request_id = None
+    if method.upper() == "POST" and path == "/run_sse":
+        logged_request_id = log_run_sse_request(
+            method, base.rstrip("/") + path, kwargs.get("json")
+        )
     try:
         response = requests.request(
             method,
@@ -75,6 +81,8 @@ def request(method, base, path, headers, *, allowed=(), **kwargs):
         raise RuntimeError(
             f"{method} {path}: 网络请求失败：{error_details(str(exc), *secrets)}"
         ) from None
+    if logged_request_id is not None:
+        log_run_sse_response(response, logged_request_id)
     if not (200 <= response.status_code < 300 or response.status_code in allowed):
         status = response.status_code
         try:
