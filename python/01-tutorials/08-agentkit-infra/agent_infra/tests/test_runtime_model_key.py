@@ -20,7 +20,7 @@ class RuntimeModelKeyTests(unittest.TestCase):
         raw = yaml.safe_load(config_module.EXAMPLE_CONFIG_PATH.read_text())
         value = uuid.uuid4().hex
         raw["runtime_template"]["envs"]["MODEL_API_KEY"] = value
-        self.assertIsNone(raw["agent"]["model"]["api_key"])
+        self.assertEqual(raw["agent"]["model"][0]["apiKey"], "")
         with patch.object(config_module, "_read_yaml", return_value=raw):
             config = config_module.validated_config(
                 require_credentials=False, require_model_key_name=False
@@ -28,19 +28,17 @@ class RuntimeModelKeyTests(unittest.TestCase):
         for mode in ("direct", "queue-selfhost", "queue-cloud"):
             with (
                 self.subTest(mode=mode),
-                patch.object(configuration, "_read_yaml", return_value=raw),
+                patch.object(config_module, "_read_yaml", return_value=raw),
             ):
                 configured = configuration.configure_integrations(config, mode)
             self.assertEqual(configured.runtime_template.envs["MODEL_API_KEY"], value)
-            self.assertNotIn(
-                "ApiKey", workflow.agent_configuration(configured)["Model"]
-            )
+            self.assertEqual(workflow.agent_configuration(configured)["Payload"]["model"][0]["apiKey"], "")
 
     def test_agent_and_runtime_keys_remain_independent(self):
         """保留 Agent 显式 Key，两个配置位置各自传递，不互相覆盖。"""
         raw = yaml.safe_load(config_module.EXAMPLE_CONFIG_PATH.read_text())
         agent_value, runtime_value = uuid.uuid4().hex, uuid.uuid4().hex
-        raw["agent"]["model"]["api_key"] = agent_value
+        raw["agent"]["model"][0]["apiKey"] = agent_value
         raw["runtime_template"]["envs"]["MODEL_API_KEY"] = runtime_value
         with patch.object(config_module, "_read_yaml", return_value=raw):
             config = config_module.validated_config(
@@ -49,11 +47,11 @@ class RuntimeModelKeyTests(unittest.TestCase):
         for mode in ("direct", "queue-selfhost", "queue-cloud"):
             with (
                 self.subTest(mode=mode),
-                patch.object(configuration, "_read_yaml", return_value=raw),
+                patch.object(config_module, "_read_yaml", return_value=raw),
             ):
                 configured = configuration.configure_integrations(config, mode)
             self.assertEqual(
-                workflow.agent_configuration(configured)["Model"]["ApiKey"],
+                workflow.agent_configuration(configured)["Payload"]["model"][0]["apiKey"],
                 agent_value,
             )
             self.assertEqual(
@@ -74,7 +72,7 @@ class RuntimeModelKeyTests(unittest.TestCase):
             )
             with (
                 self.subTest(name=name),
-                patch.object(configuration, "_read_yaml", return_value=raw),
+                patch.object(config_module, "_read_yaml", return_value=raw),
                 self.assertRaisesRegex(RuntimeError, "移到 agent"),
             ):
                 configuration.configure_integrations(changed, "direct")

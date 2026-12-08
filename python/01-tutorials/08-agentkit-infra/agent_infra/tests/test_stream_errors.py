@@ -9,8 +9,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import stream
-from common import request_log
+from common import request_log, stream
 
 
 class StreamErrorTests(unittest.TestCase):
@@ -50,9 +49,11 @@ class StreamErrorTests(unittest.TestCase):
             self.assertEqual(records[-1]["body"], kwargs["json"])
             return next(responses)
 
-        with patch.object(stream.requests, "request", side_effect=send) as transport:
-            with app.call("POST", "/run_sse", json=payload, stream=True):
-                pass
+        with (
+            patch.object(stream.requests, "request", side_effect=send) as transport,
+            app.call("POST", "/run_sse", json=payload, stream=True),
+        ):
+            pass
         records = [json.loads(line) for line in self.log_path.read_text().splitlines()]
         self.assertEqual(len(records), 2)
         self.assertEqual(transport.call_count, 2)
@@ -64,14 +65,18 @@ class StreamErrorTests(unittest.TestCase):
 
     def test_network_failure_is_logged_and_log_failure_prevents_send(self):
         """网络失败保留请求，记录失败则不调用网络。"""
-        with patch.object(
-            stream.requests, "request", side_effect=stream.requests.ConnectionError()
+        with (
+            patch.object(
+                stream.requests, "request", side_effect=stream.requests.ConnectionError()
+            ),
+            self.assertRaises(RuntimeError),
         ):
-            with self.assertRaises(RuntimeError):
-                stream.request("POST", "https://example.com", "/run_sse", {}, json={})
+            stream.request("POST", "https://example.com", "/run_sse", {}, json={})
         self.assertEqual(json.loads(self.log_path.read_text())["body"], {})
         with (
-            patch.object(stream, "log_run_sse_request", side_effect=OSError("disk full")),
+            patch.object(
+                stream, "log_run_sse_request", side_effect=OSError("disk full")
+            ),
             patch.object(stream.requests, "request") as send,
         ):
             with self.assertRaises(OSError):
@@ -102,9 +107,9 @@ class StreamErrorTests(unittest.TestCase):
                 "request",
                 side_effect=[MagicMock(status_code=401), MagicMock(status_code=200)],
             ),
+            client.call("POST", "/run_sse", json=payload, stream=True),
         ):
-            with client.call("POST", "/run_sse", json=payload, stream=True):
-                pass
+            pass
         records = [json.loads(line) for line in self.log_path.read_text().splitlines()]
         self.assertEqual([record["body"] for record in records], [payload, payload])
         self.assertEqual(self.log_path.stat().st_mode & 0o777, 0o600)
@@ -175,14 +180,7 @@ class StreamErrorTests(unittest.TestCase):
                 app.run_sse(
                     {"app_name": "app", "user_id": "user", "id": "session"},
                     "test",
-                    harness={
-                        "mcp_servers": [
-                            {
-                                "endpoint": "https://example.com/mcp",
-                                "api_key": "credential-test",
-                            }
-                        ]
-                    },
+                    secrets=("credential-test",),
                 )
         self.assertIn("MCP_AUTH_FAILED", str(caught.exception))
         self.assertIn("req-test", str(caught.exception))

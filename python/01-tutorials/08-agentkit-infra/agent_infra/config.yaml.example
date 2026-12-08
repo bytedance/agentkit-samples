@@ -18,63 +18,65 @@ session:
   title: "AgentKit Infra sample"
   prompt: "请只回复 AGENT_INFRA_OK"
 
+# agent_loop / model_project_name 为资源与 SDK 配置，其余字段写入 Agent.Payload。
 agent:
-  system_prompt: "按用户要求调用已配置工具，并基于真实工具结果简洁回答。"
+  version: v1
+  systemPrompt: 按用户要求调用已配置工具，并基于真实工具结果简洁回答。
+  soul: ''
   model:
-    provider: "openai" # 方舟的 OpenAI 兼容协议；三个模式共用
-    agent_name: "doubao-seed-evolving" # 按环境确认：方舟模型 ID
-    api_base: "https://ark.cn-beijing.volces.com/api/v3" # 写入 Agent Model.BaseUrl
-    api_key_name: "" # 写入 Agent Model.ApiKeyName；队列模式必填
-    api_key: null # 可选，写入 Agent Model.ApiKey，不注入 Runtime；环境变量引用见 README
-    project_name: "default" # 按环境确认：Ark SDK 使用的方舟项目
-  agent_loop: "adk" # adk / codex / piagent
+  - model: doubao-seed-2-1-turbo-260628
+    modelBaseUrl: https://ark.cn-beijing.volces.com/api/v3
+    apiKey: ''
+    apiKeyName: ''
+  skills: []
+  mcpServers: []
+  knowledge: []
   tools:
-    - Type: "agent_toolset_20260401"
-      DefaultConfig:
-        Enabled: false
-        PermissionPolicy:
-          Type: "always_allow"
-      Configs:
-        - Type: "write"
-          Enabled: true
-          PermissionPolicy: {Type: "always_allow"}
-        - Type: "edit"
-          Enabled: true
-          PermissionPolicy: {Type: "always_allow"}
-        - Type: "read"
-          Enabled: true
-          PermissionPolicy: {Type: "always_allow"}
-        - Type: "grep"
-          Enabled: true
-          PermissionPolicy: {Type: "always_allow"}
-        - Type: "glob"
-          Enabled: true
-          PermissionPolicy: {Type: "always_allow"}
-        - Type: "bash"
-          Enabled: true
-          PermissionPolicy: {Type: "always_allow"}
-  skills: [] # 写入 Agent.Skills：平台技能引用或外部 HTTPS ZIP 包
+  - Type: agent_toolset_20260401
+    DefaultConfig:
+      Enabled: false
+      PermissionPolicy:
+        Type: always_allow
+    Configs:
+    - Type: write
+      Enabled: true
+      PermissionPolicy:
+        Type: always_allow
+    - Type: edit
+      Enabled: true
+      PermissionPolicy:
+        Type: always_allow
+    - Type: read
+      Enabled: true
+      PermissionPolicy:
+        Type: always_allow
+    - Type: grep
+      Enabled: true
+      PermissionPolicy:
+        Type: always_allow
+    - Type: glob
+      Enabled: true
+      PermissionPolicy:
+        Type: always_allow
+    - Type: bash
+      Enabled: true
+      PermissionPolicy:
+        Type: always_allow
+  webSearch: true
+  agent_loop: adk
+  model_project_name: default
   # skills:
-  #   - Type: "custom"
-  #     SkillId: "ss-example/s-example"
-  #     Version: "1" # 完整技能引用必须固定版本
-  #   - Type: "external_skill_package"
-  #     Source: "public_url" # 无需鉴权的 HTTPS 下载，支持重定向
-  #     Url: "https://skills.example.com/example-skill.zip"
-  mcp_servers: [] # 临时仅 Direct：每轮传入 /run_sse.harness.mcp_servers，不写入 Agent
-  # mcp_servers:
-  #   - name: "docs"
-  #     endpoint: "https://your-mcp-host/mcp"
-  #     protocol: "streamable-http" # streamable-http / sse
-  #     api_key: "${DOCS_MCP_API_KEY}" # 可选；默认 Authorization: Bearer <Key>
-  #     api_key_header: "Authorization"
-  #     api_key_bearer: true
-  #   - name: "external_mcp"
-  #     endpoint: "https://mcp.example.com/mcp"
-  #     protocol: "streamable-http"
-  #     api_key: "${MCP_API_KEY}"
-  #     api_key_header: "x-auth-key" # 按目标服务要求设置，不是固定 Header
-  #     api_key_bearer: false # 发送 x-auth-key: <Key>，不加 Bearer
+  #   - type: external_skill_package
+  #     source: public_url
+  #     url: "https://api.skillhub.cn/api/v1/download?slug=%40ake%2Fdev-god"
+  #     version: v1
+  # mcpServers:
+  #   - name: dhd_demo_thinking
+  #     url: "https://your-mcp-host/mcp"
+  #     headers: {Authorization: "${MCP_AUTHORIZATION}"}
+  #     protocol: streamable_http
+  #   - name: deepwiki
+  #     url: "https://mcp.deepwiki.com/mcp"
 
 session_store:
   project_name: "default" # Serverless PG 所属项目

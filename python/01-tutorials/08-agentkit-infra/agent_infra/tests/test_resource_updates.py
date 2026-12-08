@@ -18,7 +18,7 @@ class ResourceUpdateTests(unittest.TestCase):
     def setUp(self):
         """使用公开模板构造配置，不读取用户本地凭据。"""
         raw = yaml.safe_load(configuration.EXAMPLE_CONFIG_PATH.read_text())
-        raw["agent"]["model"]["api_key_name"] = "test-model-key"
+        raw["agent"]["model"][0]["apiKeyName"] = "test-model-key"
         with patch.object(configuration, "_read_yaml", return_value=raw):
             self.config = configuration.validated_config(require_credentials=False)
         self.state = {
@@ -164,7 +164,7 @@ class ResourceUpdateTests(unittest.TestCase):
             "Status": "Active",
             "AgentLoop": self.config.harness.agent_loop,
         }
-        client.call.return_value["Model"].update(
+        client.call.return_value["Payload"]["model"][0].update(
             {"Effort": "", "Speed": "", "InferenceGeo": ""}
         )
         with patch.object(workflow, "update_resource"):

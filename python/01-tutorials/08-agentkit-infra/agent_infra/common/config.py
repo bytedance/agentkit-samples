@@ -49,6 +49,11 @@ class HarnessConfig:
     skills: list[Any]
     mcp_servers: list[Any]
     model_api_key: str = field(default="", repr=False)
+    models: list[dict[str, str]] = field(default_factory=list, repr=False)
+    version: str = "v1"
+    soul: str = ""
+    knowledge: list[Any] = field(default_factory=list)
+    web_search: bool = True
 
 
 @dataclass(frozen=True)
@@ -151,6 +156,15 @@ def _string(value: Any, name: str, *, allow_empty: bool = False) -> str:
     reference = ENV_REFERENCE_PATTERN.fullmatch(resolved)
     if reference:
         resolved = os.getenv(reference.group(1), "").strip()
+    elif "${" in resolved:
+
+        def expand(match: re.Match[str]) -> str:
+            value = os.getenv(match.group(1), "").strip()
+            if not value:
+                raise RuntimeError(f"{name} references an unset environment variable")
+            return value
+
+        resolved = re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", expand, resolved)
     if not resolved and not allow_empty:
         raise RuntimeError(f"{name} must be a non-empty string")
     return resolved
@@ -317,65 +331,82 @@ def _harness_config(
     require_model_key_name: bool,
 ) -> HarnessConfig:
     harness = _mapping(raw.get("agent"), "agent")
-    model = _mapping(harness.get("model"), "agent.model")
-    resolved_model_id = _reject_placeholder(
-        "agent.model.agent_name",
-        model_id
-        or _string(
-            model.get("agent_name"),
-            "agent.model.agent_name",
-            allow_empty=True,
+    entries = _list(harness.get("model"), "agent.model")
+    if not entries:
+        raise RuntimeError("agent.model must contain at least one model")
+    models = []
+    for index, entry in enumerate(entries):
+        label = f"agent.model[{index}]"
+        entry = _mapping(entry, label)
+        if set(entry) - {"model", "modelBaseUrl", "apiKey", "apiKeyName"}:
+            raise RuntimeError(f"{label} contains unsupported model fields")
+        models.append(
+            {
+                "model": _reject_placeholder(
+                    f"{label}.model",
+                    (model_id if index == 0 else "")
+                    or _string(entry.get("model", DEFAULT_MODEL_ID), f"{label}.model"),
+                ),
+                "modelBaseUrl": _validate_url(
+                    f"{label}.modelBaseUrl",
+                    (model_base_url if index == 0 else "")
+                    or _string(
+                        entry.get("modelBaseUrl", DEFAULT_MODEL_BASE_URL),
+                        f"{label}.modelBaseUrl",
+                    ),
+                ),
+                "apiKey": _string(
+                    entry.get("apiKey", ""), f"{label}.apiKey", allow_empty=True
+                ),
+                "apiKeyName": (model_api_key_name if index == 0 else "")
+                or _string(
+                    entry.get("apiKeyName", ""), f"{label}.apiKeyName", allow_empty=True
+                ),
+            }
         )
-        or DEFAULT_MODEL_ID,
-    )
-    resolved_model_url = _validate_url(
-        "agent.model.api_base",
-        _reject_placeholder(
-            "agent.model.api_base",
-            model_base_url
-            or _string(
-                model.get("api_base"),
-                "agent.model.api_base",
-                allow_empty=True,
-            )
-            or DEFAULT_MODEL_BASE_URL,
-        ),
-    )
-    key_name = model_api_key_name or _string(
-        model.get("api_key_name"),
-        "agent.model.api_key_name",
-        allow_empty=True,
-    )
+    model = models[0]
+    key_name = model["apiKeyName"]
     if require_model_key_name:
-        key_name = _reject_placeholder("agent.model.api_key_name", key_name)
+        key_name = _reject_placeholder("agent.model[0].apiKeyName", key_name)
         if MODEL_KEY_NAME_PATTERN.fullmatch(key_name) is None:
             raise RuntimeError(
-                "agent.model.api_key_name must match [A-Za-z0-9_-]{1,128}"
+                "agent.model[0].apiKeyName must match [A-Za-z0-9_-]{1,128}"
             )
     agent_loop = _string(harness.get("agent_loop"), "agent.agent_loop")
     if agent_loop not in {"adk", "codex", "piagent"}:
         raise RuntimeError("agent.agent_loop must be adk, codex, or piagent")
+    version = _string(harness.get("version", "v1"), "agent.version")
+    if version != "v1":
+        raise RuntimeError("agent.version must be v1")
+    web_search = harness.get("webSearch", True)
+    if not isinstance(web_search, bool):
+        raise TypeError("agent.webSearch must be a boolean")
     return HarnessConfig(
         system_prompt=_string(
-            harness.get("system_prompt"), "agent.system_prompt", allow_empty=True
+            harness.get("systemPrompt"), "agent.systemPrompt", allow_empty=True
         ),
-        model_id=resolved_model_id,
-        model_base_url=resolved_model_url,
+        model_id=model["model"],
+        model_base_url=model["modelBaseUrl"],
         model_api_key_name=key_name,
         model_project_name=_reject_placeholder(
-            "agent.model.project_name",
+            "agent.model_project_name",
             _string(
-                model.get("project_name", "default"),
-                "agent.model.project_name",
+                harness.get("model_project_name", "default"),
+                "agent.model_project_name",
             ),
         ),
         agent_loop=agent_loop,
         tools=_list(harness.get("tools", []), "agent.tools"),
         skills=_list(harness.get("skills", []), "agent.skills"),
-        mcp_servers=_list(harness.get("mcp_servers", []), "agent.mcp_servers"),
+        mcp_servers=_list(harness.get("mcpServers", []), "agent.mcpServers"),
         model_api_key=_string(
-            model.get("api_key", ""), "agent.model.api_key", allow_empty=True
+            model.get("apiKey", ""), "agent.model[0].apiKey", allow_empty=True
         ),
+        models=models,
+        version=version,
+        soul=_string(harness.get("soul", ""), "agent.soul", allow_empty=True),
+        knowledge=_list(harness.get("knowledge", []), "agent.knowledge"),
+        web_search=web_search,
     )
 
 
@@ -624,9 +655,12 @@ def _environment_config(
         raise RuntimeError(
             "environment.env_vars requires valid variable names and string values"
         )
-    if "env_vars" in environment and "envs" in environment:
-        if environment["envs"] != env_vars:
-            raise RuntimeError("use only environment.env_vars; envs is a legacy alias")
+    if (
+        "env_vars" in environment
+        and "envs" in environment
+        and environment["envs"] != env_vars
+    ):
+        raise RuntimeError("use only environment.env_vars; envs is a legacy alias")
     return EnvironmentConfig(
         type=environment_type,
         resources=resources,

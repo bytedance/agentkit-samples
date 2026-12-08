@@ -4,8 +4,7 @@ import re
 from dataclasses import replace
 from urllib.parse import urlsplit
 
-from .config import _read_yaml, _string
-
+from .config import _string
 
 MANAGED_ENVS = {
     "MODEL_NAME",
@@ -26,7 +25,7 @@ MANAGED_ENVS = {
 
 
 def _mcp_servers(entries):
-    """校验 MCP，并生成 CreateAgent / UpdateAgent 的 McpServers。
+    """校验 MCP，并生成 CreateAgent / UpdateAgent 的 Payload.mcpServers。
 
     输入：远程 URL 配置或平台 MCPServiceId 引用，兼容 API 字段拼写。
     输出：保留服务名称的 Agent 配置，不生成 Runtime 环境变量。
@@ -50,7 +49,7 @@ def _mcp_servers(entries):
         "apiKeyBearer": "api_key_bearer",
     }
     for index, entry in enumerate(entries):
-        label = f"agent.mcp_servers[{index}]"
+        label = f"agent.mcpServers[{index}]"
         if not isinstance(entry, dict):
             raise TypeError(f"{label} 必须是映射")
         server = {}
@@ -110,14 +109,16 @@ def _mcp_servers(entries):
                 and not url.fragment
                 and not any(c.isspace() or ord(c) < 32 for c in endpoint)
             )
-            url.port
+            _ = url.port
         except ValueError:
             valid = False
         if not valid:
             raise RuntimeError(f"{label}.endpoint 必须是无内嵌凭据的 HTTP(S) 地址")
-        protocol = server.get("protocol", "streamable-http")
-        if protocol not in {"streamable-http", "sse"}:
-            raise RuntimeError(f"{label}.protocol 仅支持 streamable-http 或 sse")
+        protocol = _string(
+            server.get("protocol", "streamable_http"), f"{label}.protocol"
+        ).replace("-", "_")
+        if protocol not in {"streamable_http", "sse"}:
+            raise RuntimeError(f"{label}.protocol 仅支持 streamable_http 或 sse")
         definition = {
             "Name": name,
             "Type": "url",
@@ -156,53 +157,34 @@ def _mcp_servers(entries):
                 definition["Headers"][header] = text
         servers.append(definition)
     if len(servers) > 20:
-        raise RuntimeError("agent.mcp_servers 最多 20 项")
-    return servers
-
-
-def mcp_request_overrides(entries):
-    """把 YAML MCP 转换为 Direct 对话请求的连接配置。
-
-    输入：YAML MCP 配置或已转换的 Agent McpServers 对象。
-    输出：/run_sse.harness.mcp_servers 使用的 Runtime 连接字段。
-    边界：临时方案仅支持 URL MCP；空数组明确禁用部署默认 MCP。
-    """
-    servers = _mcp_servers(entries)
-    aliases = {
-        "Url": "endpoint",
-        "Protocol": "protocol",
-        "ApiKey": "api_key",
-        "ApiKeyHeader": "api_key_header",
-        "ApiKeyBearer": "api_key_bearer",
-    }
+        raise RuntimeError("agent.mcpServers 最多 20 项")
     connections = []
     for server in servers:
-        if server["Type"] != "url":
-            raise RuntimeError("请求级 MCP 仅支持 URL 配置，请将平台引用改为服务 URL")
-        if "Headers" in server:
-            raise RuntimeError(
-                "请求级 MCP 不支持 Headers；请使用 ApiKeyHeader 和 ApiKey"
-            )
-        connections.append(
-            {
-                target: server[source]
-                for source, target in aliases.items()
-                if source in server
+        if server["Type"] == "custom":
+            definition = {"type": "custom", "mcpServiceId": server["MCPServiceId"]}
+            if "Name" in server:
+                definition["name"] = server["Name"]
+        else:
+            definition = {
+                "name": server["Name"],
+                "url": server["Url"],
+                "protocol": server["Protocol"],
             }
-        )
-    return {"mcp_servers": connections}
-
-
-def mcp_test_overrides(entries):
-    """生成独立测试请求；没有 MCP 配置时直接报错，避免假通过。"""
-    overrides = mcp_request_overrides(entries)
-    if not overrides["mcp_servers"]:
-        raise RuntimeError("test-mcp 需要 agent.mcp_servers 中配置至少一个 URL MCP")
-    return overrides
+            headers = dict(server.get("Headers", {}))
+            if "ApiKey" in server:
+                header = server.get("ApiKeyHeader", "Authorization")
+                if any(key.lower() == header.lower() for key in headers):
+                    raise RuntimeError("MCP headers 与 api_key 重复定义鉴权头")
+                bearer = server.get("ApiKeyBearer", header.lower() == "authorization")
+                headers[header] = ("Bearer " if bearer else "") + server["ApiKey"]
+            if headers:
+                definition["headers"] = headers
+        connections.append(definition)
+    return connections
 
 
 def _skills(entries):
-    """将技能转换为 CreateAgent / UpdateAgent 的 Skills 对象数组。
+    """将技能转换为 CreateAgent / UpdateAgent 的 Payload.skills 对象数组。
 
     输入：custom / anthropic 引用或 external_skill_package 对象。
     输出：统一 API 字段，不把技能选择写入 Runtime。
@@ -249,8 +231,10 @@ def _skills(entries):
                 if canonical not in packages:
                     packages.append(canonical)
                 continue
-            if set(package) - {"Type", "Source", "Url"}:
-                raise RuntimeError(f"{label} 外部 Skill 仅支持 Type、Source、Url")
+            if set(package) - {"Type", "Source", "Url", "Version"}:
+                raise RuntimeError(
+                    f"{label} 外部 Skill 仅支持 type、source、url、version"
+                )
             if package.get("Type") != "external_skill_package":
                 raise RuntimeError(f"{label}.Type 必须是 external_skill_package")
             if package.get("Source", "public_url") != "public_url":
@@ -266,7 +250,7 @@ def _skills(entries):
                     and not url.fragment
                     and not any(c.isspace() or ord(c) < 32 for c in address)
                 )
-                url.port
+                _ = url.port
             except ValueError:
                 valid = False
             if not valid:
@@ -275,6 +259,7 @@ def _skills(entries):
                 "Type": "external_skill_package",
                 "Source": "public_url",
                 "Url": address,
+                "Version": _string(package.get("Version", "v1"), f"{label}.version"),
             }
             if canonical not in packages:
                 packages.append(canonical)
@@ -285,23 +270,28 @@ def _skills(entries):
         )
     if len(packages) > 20:
         raise RuntimeError("agent.skills 最多 20 项")
-    return packages
+    aliases = {
+        "Type": "type",
+        "Source": "source",
+        "Url": "url",
+        "SkillId": "skillId",
+        "Version": "version",
+    }
+    return [
+        {aliases[key]: value for key, value in package.items()} for package in packages
+    ]
 
 
 def configure_integrations(config, mode, *, require_model_key=False):
     """转换配置，不修改 YAML 或向工具 Worker 注入模型密钥。
 
-    输入：已校验的资源配置及模式。读取同一个 config.yaml 的模型扩展字段。
-    输出：Skill 写入 Agent；MCP 暂留在客户端配置，供 Direct 请求覆盖。
+    输入：已校验的资源配置及模式。
+    输出：模型、Skill 和 MCP 写入 Agent Payload。
     凭据：显式 MODEL_API_KEY 保留在 Runtime 环境变量，不复制到 Agent。
     冲突：其他能力配置必须写在 agent 下，不能通过 runtime_template.envs 覆盖。
     """
     direct = mode == "direct"
-    raw = _read_yaml()
-    model = raw["agent"]["model"]
-    provider = _string(model.get("provider", "openai"), "agent.model.provider")
-    if not direct and provider != "openai":
-        raise RuntimeError("Queue 示例使用方舟命名 Key，只支持 openai 兼容协议")
+    provider = "openai"
     conflicts = sorted(MANAGED_ENVS.intersection(config.runtime_template.envs))
     if conflicts:
         raise RuntimeError(
@@ -318,14 +308,8 @@ def configure_integrations(config, mode, *, require_model_key=False):
     if direct:
         envs["MODEL_PROVIDER"] = provider
     elif require_model_key and not config.model_api_key_name:
-        raise RuntimeError("Queue 模式必须填写 agent.model.api_key_name")
+        raise RuntimeError("Queue 模式必须填写 agent.model[0].apiKeyName")
     servers = _mcp_servers(config.harness.mcp_servers)
-    if direct:
-        mcp_request_overrides(servers)
-    elif servers:
-        raise RuntimeError(
-            "临时请求级 MCP 方案仅支持 Direct；Queue 请清空 agent.mcp_servers"
-        )
     packages = _skills(config.harness.skills)
     return replace(
         config,

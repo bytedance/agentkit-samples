@@ -25,7 +25,10 @@ spec.loader.exec_module(standalone)
 def response_for(body, status=200):
     response = requests.Response()
     response.status_code = status
-    response.headers = {"Content-Type": "text/event-stream", "x-request-id": "server-id"}
+    response.headers = {
+        "Content-Type": "text/event-stream",
+        "x-request-id": "server-id",
+    }
     response.raw = io.BytesIO(body)
     response.encoding = "utf-8"
     return response
@@ -36,14 +39,18 @@ class ResponseLogTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)
-        patcher = patch.object(request_log, "REQUEST_LOG_PATH", self.folder / "requests.jsonl")
+        patcher = patch.object(
+            request_log, "REQUEST_LOG_PATH", self.folder / "requests.jsonl"
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def index(self):
         return [
             json.loads(line)
-            for line in (self.folder / "run-sse-responses.jsonl").read_text().splitlines()
+            for line in (self.folder / "run-sse-responses.jsonl")
+            .read_text()
+            .splitlines()
         ]
 
     def test_raw_sse_keeps_utf8_crlf_comments_and_done(self):
@@ -51,7 +58,10 @@ class ResponseLogTests(unittest.TestCase):
         for name, module in (("common", response_log), ("standalone", standalone)):
             with self.subTest(client=name):
                 response = module.capture_response(
-                    response_for(raw), name, request_log.REQUEST_LOG_PATH, request_log.append_record
+                    response_for(raw),
+                    name,
+                    request_log.REQUEST_LOG_PATH,
+                    request_log.append_record,
                 )
                 with response:
                     received = b"".join(response.iter_content(chunk_size=1))
@@ -69,11 +79,13 @@ class ResponseLogTests(unittest.TestCase):
         for name, module in (("common", response_log), ("standalone", standalone)):
             with self.subTest(client=name):
                 response = module.capture_response(
-                    response_for(raw), name, request_log.REQUEST_LOG_PATH, request_log.append_record
+                    response_for(raw),
+                    name,
+                    request_log.REQUEST_LOG_PATH,
+                    request_log.append_record,
                 )
-                with self.assertRaises(RuntimeError) as caught:
-                    with response:
-                        list(stream.events(response, secrets=("credential-test",)))
+                with self.assertRaises(RuntimeError) as caught, response:
+                    list(stream.events(response, secrets=("credential-test",)))
                 self.assertNotIn("credential-test", str(caught.exception))
                 self.assertEqual(
                     (self.folder / f"run-sse-response-{name}.body").read_bytes(), raw
@@ -84,11 +96,15 @@ class ResponseLogTests(unittest.TestCase):
         response = response_for(b"", 400)
         response._content = b'{"detail":"private-test"}'
         response._content_consumed = True
-        with patch.object(stream.requests, "request", return_value=response):
-            with self.assertRaisesRegex(RuntimeError, "HTTP 400"):
-                stream.request("POST", "https://example.com", "/run_sse", {}, json={})
+        with (
+            patch.object(stream.requests, "request", return_value=response),
+            self.assertRaisesRegex(RuntimeError, "HTTP 400"),
+        ):
+            stream.request("POST", "https://example.com", "/run_sse", {}, json={})
         end = self.index()[-1]
-        self.assertEqual((self.folder / end["body_file"]).read_bytes(), response.content)
+        self.assertEqual(
+            (self.folder / end["body_file"]).read_bytes(), response.content
+        )
         request = json.loads(request_log.REQUEST_LOG_PATH.read_text())
         self.assertEqual(end["request_id"], request["request_id"])
         self.assertTrue(end["complete"])
@@ -123,11 +139,13 @@ class ResponseLogTests(unittest.TestCase):
                 response = response_for(b"")
                 response.raw = BrokenBody(b"data: partial\n")
                 response = module.capture_response(
-                    response, name, request_log.REQUEST_LOG_PATH, request_log.append_record
+                    response,
+                    name,
+                    request_log.REQUEST_LOG_PATH,
+                    request_log.append_record,
                 )
-                with self.assertRaises(requests.ConnectionError):
-                    with response:
-                        list(response.iter_content(chunk_size=2))
+                with self.assertRaises(requests.ConnectionError), response:
+                    list(response.iter_content(chunk_size=2))
                 end = self.index()[-1]
                 self.assertFalse(end["complete"])
                 self.assertIn("ConnectionError", end["error"])
@@ -136,17 +154,25 @@ class ResponseLogTests(unittest.TestCase):
                 )
 
     def test_auth_retry_records_both_error_and_success(self):
-        app = stream.HarnessApp({
-            "Status": "Ready",
-            "Endpoint": "https://example.com",
-            "AuthorizerConfiguration": {"KeyAuth": {"ApiKey": "runtime-test"}},
-        })
-        with patch.object(stream.requests, "request", side_effect=[
-            response_for(b'{"detail":"unauthorized"}', 401),
-            response_for(b"data: [DONE]\n\n"),
-        ]):
-            with app.call("POST", "/run_sse", json={}, stream=True) as response:
-                list(stream.events(response))
+        app = stream.HarnessApp(
+            {
+                "Status": "Ready",
+                "Endpoint": "https://example.com",
+                "AuthorizerConfiguration": {"KeyAuth": {"ApiKey": "runtime-test"}},
+            }
+        )
+        with (
+            patch.object(
+                stream.requests,
+                "request",
+                side_effect=[
+                    response_for(b'{"detail":"unauthorized"}', 401),
+                    response_for(b"data: [DONE]\n\n"),
+                ],
+            ),
+            app.call("POST", "/run_sse", json={}, stream=True) as response,
+        ):
+            list(stream.events(response))
         ends = [record for record in self.index() if record["phase"] == "end"]
         self.assertEqual([record["status_code"] for record in ends], [401, 200])
         self.assertTrue(all(record["complete"] for record in ends))

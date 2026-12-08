@@ -36,13 +36,13 @@ test -f ../config.yaml ||
 
 - `volcengine`：填写账号 AK/SK 和地域。AK/SK 留空时读取 `HARNESS_INFRA_ACCESS_KEY`、`HARNESS_INFRA_SECRET_KEY`。
 - `project_name`：AgentKit 公开接口创建和列表操作的项目名称，创建省略为 `default`。
-- `agent.model`：填写方舟模型 ID、模型地址及可选 Key 名称，写入 CreateAgent.Model。
-- `agent.agent_loop`：使用 `adk`；`agent.system_prompt` 填写 Agent 的系统提示词。
+- `agent.model`：模型对象数组，填写 model、modelBaseUrl、apiKey、apiKeyName，写入 CreateAgent.Payload.model。
+- `agent.agent_loop`：使用 `adk`；`agent.systemPrompt` 填写 Agent 的系统提示词。
 - `runtime_template`：填写 Runtime 镜像、执行角色和规格；`environment.resources` 配置 Cloud Sandbox 的 CPU 和内存规格。
 - `route.apig_gateway_id`：账号没有 Endpoint 时填写，用于 `CreateRoute`；已有多个 Endpoint 时，用 `route.endpoint_id` 指定要复用的就绪 Endpoint。
-模型声明、MCP、Skill 在 YAML 的 `agent` 下配置，见[共享配置说明](../README.md#agent-能力)。模型声明和 Skill 通过 CreateAgent / UpdateAgent 保存；临时方案中 Agent.McpServers 始终为空，MCP 仅在普通 `/run_sse` 请求的 `harness.mcp_servers` 中传入，不注入 Runtime 环境变量。模型 Key 支持两种配置：`agent.model.api_key` 写入 Agent，更新时执行 `update-agent`；`runtime_template.envs.MODEL_API_KEY` 写入 Runtime，更新时执行 `update-runtime-template`。两处配置独立保存，不互相复制。
+模型、MCP、Skill 在 YAML 的 `agent` 下配置，见[共享配置说明](../README.md#agent-能力)。通过 CreateAgent / UpdateAgent 的 Payload 保存，并由会话绑定的 Agent 版本加载。`run-sse` 只发送会话信息和用户消息。模型 Key 可独立写入 Agent Payload 或 `runtime_template.envs.MODEL_API_KEY`。
 
-`agent.mcp_servers` 在当前临时方案中仅接受远程 URL 配置，作为客户端请求参数，不写入 Agent。`agent.skills` 接受 custom / anthropic 引用及 external_skill_package 对象；完整自定义技能引用须固定版本，Runtime 必须支持对应 Skill 类型的快照加载。
+`agent.mcpServers` 使用 name、url、headers、protocol 字段。`agent.skills` 使用小写字段，外部技能包支持 type、source、url、version；Runtime 负责下载和加载。
 
 ## 逐步创建资源
 
@@ -145,13 +145,13 @@ python run.py update-agent
 | `update-environment` | 更新元数据、Sandbox CPU / 内存和环境变量，等待资源 Ready；Cloud 网络变更需重建 |
 | `update-session-store` | 回查项目、VPC，并按本地创建记录校验子网；这些创建属性变化时提示创建新 SessionStore，并重建绑定它的 Runtime |
 | `update-runtime-template` | 对已记录的 Runtime 调用 `UpdateRuntime`，更新并发布镜像、CPU / 内存、副本数和 YAML 声明的环境变量；网络、执行角色、SessionStore 绑定和启动声明变化需重建 |
-| `update-agent` | 更新模型、提示词、工具和 Skill；配置一致时不新增版本 |
+| `update-agent` | 更新完整 Payload，包括模型、提示词、工具、Skill 和 MCP；配置一致时不新增版本 |
 
 所有命令支持 `--dry-run` 预览。更新不隐式创建或删除资源，不会把原地更新不支持的字段当作成功。只有成功创建的资源才能更新；状态保存在 `../.local/direct/resources.json`。Runtime 自动注入的环境变量保留，移除 YAML 中本轮已记录的自定义环境变量会清除对应值。
 
 `GetSessionStore` 不回读子网；本地记录缺少子网时，命令明确提示无法确认一致性。更新命令只处理上表中的字段。
 
-`update-agent` 通过 GetAgent 回读当前配置和版本，有变化时携带 AgentVersion 调用 UpdateAgent，成功后保存新版本。`agent_loop` 仅支持创建时设置；`model.provider` 和 `model.project_name` 不作为 UpdateAgent 字段提交。MCP 使用请求级配置，修改 `agent.mcp_servers` 后，下一次 `run-sse` 自动读取并传入，不增加 Agent 版本。
+`update-agent` 通过 GetAgent 回读当前 Payload 和版本，有变化时携带 AgentVersion 调用 UpdateAgent，成功后保存新版本。修改模型、Skill、MCP、提示词等能力均更新 Payload，并需创建绑定新版本的会话。`agent_loop` 仅支持创建时设置，`model_project_name` 为本地 SDK 项目配置。
 
 网络变更应先完成 `cleanup`，再按照创建顺序重建。Runtime 与 SessionStore 的 VPC 必须一致。Agent 更新后，已有会话仍绑定原版本，使用新版本需删除原会话再创建。
 
@@ -174,7 +174,7 @@ python run.py run-sse --prompt "上一轮我要求你回复什么？只输出那
 
 两次调用向 Runtime 的 `/run_sse` 发送消息，复用同一 Session，流式返回 Agent 回复。两轮均应返回 `CLOUD_OK`，用于检查基础对话和上下文记忆。
 
-所有 `/run_sse` 发送尝试（普通对话、`test-mcp` 和独立 `run-sse/run.py`）在发送前追加到 `../.local/direct/run-sse-requests.jsonl`。每行包含 UTC `timestamp`、`method`、`url` 和完整 `body`，保留会话标识、用户消息及 `harness` 中的全部字段，包括 MCP `api_key` 原文，不脱敏、不截断；HTTP 鉴权头不写入该文件。401 鉴权重试会另记一行，HTTP/网络失败的请求也保留。文件权限为 `0600`，并由 `.gitignore` 排除；记录写入失败时停止发送。此功能从修改后开始记录，无法补回此前未保存的请求体。
+所有 `/run_sse` 发送尝试（普通对话、`test-mcp` 和独立 `run-sse/run.py`）在发送前追加到 `../.local/direct/run-sse-requests.jsonl`。每行包含 UTC `timestamp`、`method`、`url` 和完整 `body`，完整保留会话标识和用户消息，不脱敏、不截断；HTTP 鉴权头不写入该文件。401 鉴权重试会另记一行，HTTP/网络失败的请求也保留。文件权限为 `0600`，并由 `.gitignore` 排除；记录写入失败时停止发送。此功能从修改后开始记录，无法补回此前未保存的请求体。
 
 每次收到 `/run_sse` 响应后，`../.local/direct/run-sse-responses.jsonl` 记录开始和结束信息：UTC 时间、HTTP 状态码、全部响应头、正文文件名、字节数及 `complete` 标记。`request_id` 与请求日志中的同名字段对应，401 重试分别记录。正文逐块保存到同目录的 `run-sse-response-<request_id>.body`，保留 HTTP 解压后的完整原始字节，包括 SSE 注释、事件类型、工具调用/结果、错误帧、空行和 `[DONE]`，不脱敏、不截断；普通 HTTP 错误正文也保存。关闭响应时继续读取尚未消费的正文，断流则保留已收到的部分，并记录 `complete: false` 和错误原因。索引与正文权限均为 `0600`。无响应的网络失败不会生成正文；此前未保存的响应无法补回。
 
@@ -187,32 +187,44 @@ python run.py run-sse --prompt "上一轮我要求你回复什么？只输出那
 python run.py run-sse --prompt '请在沙箱中执行 echo CLOUD_SANDBOX_OK，只回复真实命令输出。'
 
 # 在远端沙箱写入并读取文件
-python run.py run-sse --prompt '请在沙箱的 /tmp/cloud-demo.txt 写入 CLOUD_FILE_OK，然后读取该文件，只回复读取到的内容。'
+python run.py run-sse --prompt '请使用 WriteFile 在沙箱的 /workspace/cloud-demo.txt 写入 CLOUD_FILE_OK，再使用 ReadFile 读取该文件，只回复读取到的内容。'
 ```
 
 检查 SSE 中的 `functionCall` 和 `functionResponse`，确认工具执行成功，且工具结果包含对应的 `CLOUD_SANDBOX_OK` 或 `CLOUD_FILE_OK`。这些操作发生在远端 Sandbox，验证时以工具返回结果为准。
 
+原生文件工具的路径必须位于 `/workspace` 内；使用绝对路径 `/workspace/...`，避免写入 `/tmp` 时被路径校验拒绝。
+
 完成业务 VPC 网络接入后，可继续发送“请在沙箱中访问 `<业务服务健康检查地址>`，返回实际状态码和响应内容”，检查内网访问。
+
+## Agent MCP 测试
+
+资源就绪且 Agent Payload 中已保存 MCP 后，可创建临时绑定会话测试，无需先创建正式会话：
+
+```bash
+python run.py test-mcp --prompt "请实际调用已配置 MCP 的一个只读工具，返回真实工具结果。"
+```
+
+命令绑定当前 Agent 版本和 Environment，回读并核验绑定，依据真实 MCP 调用和成功结果判断通过，结束后删除临时会话。修改 YAML 后须先执行 update-agent；正式会话和资源状态保持不变。
 
 ## MCP 与 Skill 使用
 
 在共享 YAML 的 `agent` 下配置外部服务，例如：
 
 ```yaml
-mcp_servers:
+mcpServers:
   - name: external_mcp
-    endpoint: https://mcp.example.com/mcp
-    protocol: streamable-http
-    api_key: "${MCP_API_KEY}"
-    api_key_header: x-auth-key
-    api_key_bearer: false
+    url: https://mcp.example.com/mcp
+    protocol: streamable_http
+    headers:
+      x-auth-key: "${MCP_API_KEY}"
 skills:
-  - Type: external_skill_package
-    Source: public_url
-    Url: "https://skills.example.com/example-skill.zip"
+  - type: external_skill_package
+    source: public_url
+    url: "https://skills.example.com/example-skill.zip"
+    version: v1
 ```
 
-`x-auth-key` 会直接携带 Key，不添加 `Bearer`。省略鉴权头配置时，默认使用 `Authorization: Bearer <Key>`；`api_key_bearer` 仅对 `Authorization` 头控制 Bearer 前缀。通过环境变量提供真实 Key：
+`headers` 按服务要求完整填写鉴权值，例如 x-auth-key 使用原始 Key，Authorization 使用 Bearer 前缀。通过环境变量提供真实 Key：
 
 ```bash
 read -r -s -p "External MCP Key: " MCP_API_KEY
@@ -221,7 +233,7 @@ export MCP_API_KEY
 
 外部 Skill 地址必须无需额外鉴权、使用 HTTPS，下载结果必须是包含有效 `SKILL.md` 的 ZIP 包；Runtime 支持跟随下载重定向，不支持为 Skill 配置自定义鉴权头。Runtime 必须能访问 MCP 和 Skill 下载服务。示例只校验配置格式，下载、解包和加载由 Runtime 执行。
 
-Skill 在创建或更新 Agent 时保存，MCP 在每轮 `run-sse` 时读取 YAML 并传入。具体配置见[共享说明](../README.md#mcp-与-skill-验证命令)。资源和会话就绪后执行：
+Skill 和 MCP 均在创建或更新 Agent 时保存至 Payload。修改后执行 update-agent 并创建新版本会话，具体配置见[共享说明](../README.md#mcp-与-skill-验证命令)。资源和会话就绪后执行：
 
 ```bash
 python run.py run-sse --prompt "请实际调用已配置的 docs MCP 的一个只读工具，给出工具名称和真实返回结果。"
@@ -231,7 +243,7 @@ python run.py run-sse --prompt "请实际调用已配置的 external_mcp 的一�
 python run.py run-sse --prompt "请读取 example-skill 的 SKILL.md，并依照技能说明完成一项只读查询，给出实际结果。"
 ```
 
-替换工具名、技能名及任务描述为实际配置。核对 SSE 中真实工具调用及结果，读取实际 SKILL.md 确认 Skill 加载成功。Skill 按 Agent 版本绑定，更新后需新会话；MCP 在下一次请求生效。YAML MCP 为空时发送 `harness.mcp_servers: []`，明确禁用部署默认 MCP。
+替换工具名、技能名及任务描述为实际配置。核对 SSE 中真实工具调用及结果，读取实际 SKILL.md 确认 Skill 加载成功。Skill 和 MCP 均按 Agent 版本绑定，更新后需新会话；清空 MCP 通过 update-agent 保存。
 
 ## 清理资源
 

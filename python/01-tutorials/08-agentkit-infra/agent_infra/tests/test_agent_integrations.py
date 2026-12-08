@@ -1,23 +1,24 @@
-"""核验 MCP 临时请求覆盖、Skill 持久化及更新不修改 Runtime。"""
+"""核验 Agent Payload 持久化及对话不注入 MCP。"""
 
+import sys
+import unittest
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
-import sys
-import unittest
 from unittest.mock import MagicMock, Mock, patch
 
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import config as config_module, configuration, sample, workflow
+from common import config as config_module
+from common import configuration, sample, workflow
 
 
 class AgentIntegrationTests(unittest.TestCase):
     def setUp(self):
         """加载公开模板，使用合成服务与技能配置构造隔离测试数据。"""
         raw = yaml.safe_load(config_module.EXAMPLE_CONFIG_PATH.read_text())
-        raw["agent"]["model"]["api_key_name"] = "test-model-key"
+        raw["agent"]["model"][0]["apiKeyName"] = "test-model-key"
         with patch.object(config_module, "_read_yaml", return_value=raw):
             config = config_module.validated_config(require_credentials=False)
         self.raw = raw
@@ -53,33 +54,25 @@ class AgentIntegrationTests(unittest.TestCase):
         self.addCleanup(self.env_patch.stop)
 
     def test_all_modes_keep_integrations_on_agent(self):
-        """Skill 各模式保留；MCP 仅 Direct 请求使用，不注入 Runtime。"""
+        """所有模式都保存 MCP 和 Skill，不通过 Runtime 环境变量传递。"""
         for mode in ("direct", "queue-selfhost", "queue-cloud"):
-            config = (
-                self.config
-                if mode == "direct"
-                else replace(
-                    self.config, harness=replace(self.config.harness, mcp_servers=[])
+            with self.subTest(mode=mode):
+                configured = configuration.configure_integrations(self.config, mode)
+                payload = workflow.agent_configuration(configured)["Payload"]
+                self.assertEqual(payload["mcpServers"][0]["name"], "docs")
+                self.assertEqual(
+                    payload["mcpServers"][0]["headers"],
+                    {"x-auth-key": "synthetic-test-key"},
                 )
-            )
-            with (
-                self.subTest(mode=mode),
-                patch.object(configuration, "_read_yaml", return_value=self.raw),
-            ):
-                configured = configuration.configure_integrations(config, mode)
-            if mode == "direct":
-                self.assertEqual(configured.harness.mcp_servers[0]["Name"], "docs")
-            else:
-                self.assertEqual(configured.harness.mcp_servers, [])
-            self.assertEqual(
-                configured.harness.skills[0]["Type"], "external_skill_package"
-            )
-            self.assertEqual(configured.runtime_template.envs["CUSTOM_SETTING"], "keep")
-            self.assertNotIn("MCP_SERVERS", configured.runtime_template.envs)
-            self.assertNotIn("SKILLS", configured.runtime_template.envs)
-            self.assertNotIn(
-                "synthetic-test-key", configured.runtime_template.envs.values()
-            )
+                self.assertEqual(payload["skills"][0]["type"], "external_skill_package")
+                self.assertEqual(
+                    configured.runtime_template.envs["CUSTOM_SETTING"], "keep"
+                )
+                self.assertNotIn("MCP_SERVERS", configured.runtime_template.envs)
+                self.assertNotIn("SKILLS", configured.runtime_template.envs)
+                self.assertNotIn(
+                    "synthetic-test-key", configured.runtime_template.envs.values()
+                )
 
     def test_create_and_update_send_identical_integrations(self):
         """通过真实工作流入口核验创建和更新使用同样的规范字段。"""
@@ -125,11 +118,13 @@ class AgentIntegrationTests(unittest.TestCase):
         with patch("common.state.save_state"):
             workflow.update_agent(client, state, self.config)
         updated = client.call.call_args.args[1]
-        for key in ("McpServers", "Skills", "Tools"):
+        for key in ("Payload",):
             self.assertEqual(created[key], updated[key])
-        self.assertEqual(created["McpServers"], [])
-        self.assertEqual(updated["McpServers"], [])
-        self.assertEqual(updated["Skills"][0]["Type"], "external_skill_package")
+        self.assertNotIn("McpServers", created)
+        self.assertNotIn("McpServers", updated)
+        self.assertEqual(
+            updated["Payload"]["skills"][0]["type"], "external_skill_package"
+        )
         self.assertEqual(state["resources"]["runtime"], before["resources"]["runtime"])
         self.assertEqual(state["direct_session"], before["direct_session"])
         self.assertEqual(state["resources"]["harness"]["runtime_id"], "r-test")
@@ -147,30 +142,26 @@ class AgentIntegrationTests(unittest.TestCase):
             self.config, harness=replace(self.config.harness, mcp_servers=[], skills=[])
         )
         body = workflow.agent_configuration(config)
-        self.assertEqual(body["McpServers"], [])
-        self.assertEqual(body["Skills"], [])
+        self.assertEqual(body["Payload"]["mcpServers"], [])
+        self.assertEqual(body["Payload"]["skills"], [])
         self.assertNotIn("Runtime", body)
         self.assertNotIn("Envs", body)
 
-    def test_run_sse_sends_only_mcp_request_override(self):
-        """普通对话按 YAML 覆盖 MCP，模型和 Skill 继续使用 Agent 快照。"""
-        client = Mock()
+    def test_run_sse_uses_agent_snapshot_without_override(self):
+        """普通对话不传 MCP；模型、Skill 和 MCP 均从绑定的 Agent 读取。"""
+        client, app = Mock(), MagicMock()
         client.call.return_value = {"RuntimeId": "r-test"}
-        app = MagicMock()
         state = {
             "resources": {"runtime": {"id": "r-test"}},
             "direct_session": {"id": "session-old", "ready": True},
         }
         with patch.object(sample, "HarnessApp", return_value=app):
             sample.direct_session(client, state, "run-sse", "hello", config=self.config)
-        passed = app.run_sse.call_args.kwargs["harness"]
-        self.assertEqual(set(passed), {"mcp_servers"})
-        self.assertEqual(passed["mcp_servers"][0]["api_key_header"], "x-auth-key")
-        self.assertFalse(passed["mcp_servers"][0]["api_key_bearer"])
-        self.assertEqual(passed["mcp_servers"][0]["api_key"], "synthetic-test-key")
+        self.assertNotIn("harness", app.run_sse.call_args.kwargs)
+        self.assertNotIn("mcpServers", app.run_sse.call_args.kwargs)
 
-    def test_run_sse_empty_mcp_disables_runtime_defaults(self):
-        """空 YAML 配置仍发送空数组，避免继承 Runtime 已有 MCP 默认值。"""
+    def test_run_sse_empty_mcp_does_not_send_override(self):
+        """YAML MCP 为空也不注入请求参数。"""
         client, app = Mock(), MagicMock()
         state = {
             "resources": {"runtime": {"id": "r-test"}},
@@ -181,39 +172,50 @@ class AgentIntegrationTests(unittest.TestCase):
         )
         with patch.object(sample, "HarnessApp", return_value=app):
             sample.direct_session(client, state, "run-sse", "hello", config=config)
-        self.assertEqual(app.run_sse.call_args.kwargs["harness"], {"mcp_servers": []})
+        self.assertNotIn("harness", app.run_sse.call_args.kwargs)
 
-    def test_create_session_rejects_old_agent_mcp_before_runtime_request(self):
-        """旧 Agent 尚未清空 MCP 时给出迁移指引，不再发送可能返回 422 的 POST。"""
+    def test_create_session_accepts_agent_with_mcp(self):
+        """新会话按指定 Agent 版本绑定，不因配置 MCP 而拒绝创建。"""
         client, app = Mock(), MagicMock()
-        client.call.return_value = {
-            "McpServers": [{"Type": "url", "Url": "https://example.com/mcp"}]
-        }
-        state = {
-            "resources": {
-                "runtime": {"id": "r-test", "status": "Ready"},
-                "environment": {"id": "e-test", "status": "Active"},
-                "harness": {"id": "a-test", "status": "Active", "version": 1},
-            }
-        }
-        with patch.object(sample, "HarnessApp", return_value=app):
-            with self.assertRaisesRegex(RuntimeError, "update-agent"):
-                sample.direct_session(
-                    client, state, "create-session", "", config=self.config
-                )
-        self.assertEqual(client.call.call_args.args[0], "GetAgent")
-        app.call.assert_not_called()
+        client.call.return_value = {"RuntimeId": "r-test"}
+        response = app.call.return_value.__enter__.return_value
+        response.status_code = 200
+        response.json.side_effect = [
+            ["harness_agent"],
+            {
+                "state": {
+                    "agentId": "a-test",
+                    "agentVersion": 1,
+                    "environmentId": "e-test",
+                }
+            },
+        ]
+        state = self.bound_test_state()
+        state.pop("direct_session")
+        with (
+            patch.object(sample, "HarnessApp", return_value=app),
+            patch.object(sample, "save_state"),
+        ):
+            sample.direct_session(
+                client, state, "create-session", "", config=self.config
+            )
+        self.assertTrue(state["direct_session"]["ready"])
+        self.assertEqual(app.call.call_args.kwargs["json"]["agentVersion"], 1)
 
-    def test_queue_rejects_request_only_mcp(self):
-        """队列数据面未接入请求覆盖时明确拒绝配置，避免静默丢弃。"""
-        with patch.object(configuration, "_read_yaml", return_value=self.raw):
-            with self.assertRaisesRegex(RuntimeError, "仅支持 Direct"):
-                configuration.configure_integrations(self.config, "queue-cloud")
+    def test_queue_preserves_payload_mcp(self):
+        """Queue 也通过 Agent Payload 保存 MCP。"""
+        configured = configuration.configure_integrations(self.config, "queue-cloud")
+        self.assertEqual(
+            workflow.agent_configuration(configured)["Payload"]["mcpServers"][0][
+                "name"
+            ],
+            "docs",
+        )
 
     def test_deleted_session_can_be_replaced_with_new_agent_version(self):
         """只删除会话后可直接新建，沿用 Runtime 并绑定更新后的 Agent 版本。"""
         client, app = Mock(), MagicMock()
-        client.call.side_effect = [{"McpServers": []}, {"RuntimeId": "r-test"}]
+        client.call.return_value = {"RuntimeId": "r-test"}
         response = app.call.return_value.__enter__.return_value
         response.status_code = 200
         response.json.side_effect = [
@@ -273,15 +275,35 @@ class AgentIntegrationTests(unittest.TestCase):
         adapt.assert_called_once()
         update.assert_called_once()
 
-    def test_mcp_test_uses_unbound_session_and_preserves_resources(self):
-        """测试请求携带 URL 鉴权字段，临时会话清理且正式状态不变。"""
-        client = Mock()
-        client.call.return_value = {"RuntimeId": "r-test"}
-        app = MagicMock()
-        app.call.return_value.__enter__.return_value.json.return_value = {"state": {}}
+    def bound_test_state(self):
+        return {
+            "resources": {
+                "runtime": {"id": "r-test", "status": "Ready"},
+                "environment": {"id": "e-test", "status": "Active"},
+                "harness": {"id": "a-test", "status": "Active", "version": 1},
+            },
+            "direct_session": {"id": "original", "ready": True},
+        }
+
+    def mock_bound_mcp(self, client, app):
+        client.call.side_effect = [
+            {
+                "Payload": {
+                    "mcpServers": [{"name": "docs", "url": "https://example.com/mcp"}]
+                }
+            },
+            {"RuntimeId": "r-test"},
+        ]
+        app.call.return_value.__enter__.return_value.json.return_value = {
+            "state": {"agentId": "a-test", "agentVersion": 1, "environmentId": "e-test"}
+        }
+
+    def test_mcp_test_uses_bound_session_and_preserves_resources(self):
+        """独立测试绑定 Agent 版本，不通过运行请求注入 MCP，清理临时会话。"""
+        client, app = Mock(), MagicMock()
+        self.mock_bound_mcp(client, app)
 
         def stream(*args, on_event, **kwargs):
-            """模拟 SSE 事件，让命令依据工具事件完成验收。"""
             on_event(
                 {"content": {"parts": [{"functionCall": {"name": "mcp_1_verify"}}]}}
             )
@@ -301,74 +323,68 @@ class AgentIntegrationTests(unittest.TestCase):
             )
 
         app.run_sse.side_effect = stream
-        state = {
-            "resources": {"runtime": {"id": "r-test", "status": "Ready"}},
-            "direct_session": {"id": "original", "ready": True},
-        }
+        state = self.bound_test_state()
         before = deepcopy(state)
         with patch.object(sample, "HarnessApp", return_value=app):
             sample.direct_mcp_test(client, state, self.config, "call the tool")
-        session = app.create_session.call_args.args[0]
-        self.assertNotEqual(session["id"], "original")
-        self.assertNotIn("agentId", session)
-        passed = app.run_sse.call_args.kwargs["harness"]["mcp_servers"][0]
-        self.assertEqual(passed["api_key_header"], "x-auth-key")
-        self.assertFalse(passed["api_key_bearer"])
-        self.assertEqual(passed["api_key"], "synthetic-test-key")
+        post = app.call.call_args_list[0]
+        self.assertEqual(post.args[0], "POST")
+        self.assertEqual(
+            post.kwargs["json"],
+            {"agentId": "a-test", "agentVersion": 1, "environmentId": "e-test"},
+        )
+        self.assertNotIn("harness", app.run_sse.call_args.kwargs)
         self.assertEqual(state, before)
         self.assertEqual(
-            [call.args[0] for call in client.call.call_args_list], ["GetRuntime"]
+            [call.args[0] for call in client.call.call_args_list],
+            ["GetAgent", "GetRuntime"],
         )
         self.assertEqual(app.call.call_args.args[0], "DELETE")
 
     def test_mcp_test_cleans_up_after_sse_failure(self):
-        """工具调用失败时同样回收测试会话，不写正式会话状态。"""
         client, app = Mock(), MagicMock()
-        app.call.return_value.__enter__.return_value.json.return_value = {"state": {}}
+        self.mock_bound_mcp(client, app)
         app.run_sse.side_effect = RuntimeError("MCP rejected")
-        state = {"resources": {"runtime": {"id": "r-test", "status": "Ready"}}}
-        with patch.object(sample, "HarnessApp", return_value=app):
-            with self.assertRaisesRegex(RuntimeError, "MCP rejected"):
-                sample.direct_mcp_test(client, state, self.config, "call")
+        with (
+            patch.object(sample, "HarnessApp", return_value=app),
+            self.assertRaisesRegex(RuntimeError, "MCP rejected"),
+        ):
+            sample.direct_mcp_test(client, self.bound_test_state(), self.config, "call")
         self.assertEqual(app.call.call_args.args[0], "DELETE")
 
-    def test_mcp_test_rejects_platform_references_and_empty_config(self):
-        """请求级测试不忽略平台引用或额外 Header，也不发送空选择。"""
-        for entries in (
-            [],
-            [{"Type": "custom", "MCPServiceId": "m-test"}],
-            [
-                {
-                    "Type": "url",
-                    "Name": "docs",
-                    "Url": "https://example.com/mcp",
-                    "Headers": {"x-extra": "test"},
-                }
-            ],
+    def test_mcp_test_requires_saved_mcp(self):
+        client, app = Mock(), MagicMock()
+        client.call.return_value = {"Payload": {"mcpServers": []}}
+        with (
+            patch.object(sample, "HarnessApp", return_value=app),
+            self.assertRaisesRegex(RuntimeError, "至少一个 MCP"),
         ):
-            with self.subTest(entries=entries), self.assertRaises(RuntimeError):
-                configuration.mcp_test_overrides(entries)
+            sample.direct_mcp_test(client, self.bound_test_state(), self.config, "call")
+        app.call.assert_not_called()
 
     def test_mcp_test_requires_actual_tool_events(self):
-        """仅收到模型文本不能判定测试通过，仍需删除临时会话。"""
         client, app = Mock(), MagicMock()
-        app.call.return_value.__enter__.return_value.json.return_value = {"state": {}}
-        state = {"resources": {"runtime": {"id": "r-test", "status": "Ready"}}}
-        with patch.object(sample, "HarnessApp", return_value=app):
-            with self.assertRaisesRegex(RuntimeError, "真实调用"):
-                sample.direct_mcp_test(client, state, self.config, "just answer")
+        self.mock_bound_mcp(client, app)
+        with (
+            patch.object(sample, "HarnessApp", return_value=app),
+            self.assertRaisesRegex(RuntimeError, "真实调用"),
+        ):
+            sample.direct_mcp_test(
+                client, self.bound_test_state(), self.config, "just answer"
+            )
         self.assertEqual(app.call.call_args.args[0], "DELETE")
 
-    def test_mcp_test_rejects_bound_session(self):
-        """Runtime 自动绑定 Agent 时停止测试，不将快照加载算作请求覆盖。"""
+    def test_mcp_test_rejects_wrong_binding(self):
         client, app = Mock(), MagicMock()
+        self.mock_bound_mcp(client, app)
         app.call.return_value.__enter__.return_value.json.return_value = {
-            "state": {"agentId": "a-test"}
+            "state": {"agentId": "a-other"}
         }
-        state = {"resources": {"runtime": {"id": "r-test", "status": "Ready"}}}
-        with patch.object(sample, "HarnessApp", return_value=app):
-            with self.assertRaisesRegex(RuntimeError, "不应绑定"):
-                sample.direct_mcp_test(client, state, self.config, "call")
+        with (
+            patch.object(sample, "HarnessApp", return_value=app),
+            self.assertRaisesRegex(RuntimeError, "未绑定指定"),
+        ):
+            sample.direct_mcp_test(client, self.bound_test_state(), self.config, "call")
         app.run_sse.assert_not_called()
         self.assertEqual(app.call.call_args.args[0], "DELETE")
 
@@ -407,7 +423,7 @@ class AgentIntegrationTests(unittest.TestCase):
         servers = configuration._mcp_servers(
             [{"Type": "custom", "MCPServiceId": "m-test"}]
         )
-        self.assertEqual(servers, [{"Type": "custom", "MCPServiceId": "m-test"}])
+        self.assertEqual(servers, [{"type": "custom", "mcpServiceId": "m-test"}])
         skills = configuration._skills(
             [
                 {"type": "custom", "skill_id": "ss-example/s-example", "version": "3"},
@@ -416,9 +432,9 @@ class AgentIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(
             skills[0],
-            {"Type": "custom", "SkillId": "ss-example/s-example", "Version": "3"},
+            {"type": "custom", "skillId": "ss-example/s-example", "version": "3"},
         )
-        self.assertEqual(skills[1], {"Type": "anthropic", "SkillId": "xlsx"})
+        self.assertEqual(skills[1], {"type": "anthropic", "skillId": "xlsx"})
 
     def test_old_skill_strings_require_migration(self):
         """旧 Runtime 字符串格式必须显式迁移，避免悄悄跳过用户配置。"""
@@ -466,7 +482,7 @@ class AgentIntegrationTests(unittest.TestCase):
                 ),
             )
             with (
-                patch.object(configuration, "_read_yaml", return_value=self.raw),
+                patch.object(config_module, "_read_yaml", return_value=self.raw),
                 self.assertRaisesRegex(RuntimeError, "移到 agent"),
             ):
                 configuration.configure_integrations(config, "direct")

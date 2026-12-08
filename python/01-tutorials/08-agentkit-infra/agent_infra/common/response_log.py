@@ -1,7 +1,7 @@
 """逐块保存 HTTP/SSE 原始正文，不缓冲整个回复或改变事件内容。"""
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 def capture_response(response, request_id, request_log_path, append_record):
@@ -24,7 +24,7 @@ def capture_response(response, request_id, request_log_path, append_record):
         append_record(
             index_path,
             {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "request_id": request_id,
                 "phase": phase,
                 "status_code": response.status_code,
@@ -82,7 +82,7 @@ def capture_response(response, request_id, request_log_path, append_record):
         return iterator
 
     def close():
-        nonlocal iterator
+        nonlocal iterator, failure
         try:
             if not finished:
                 if iterator is None:
@@ -91,9 +91,9 @@ def capture_response(response, request_id, request_log_path, append_record):
                 try:
                     for _ in iterator:
                         pass
-                except Exception:
+                except Exception as exc:  # noqa: BLE001
                     # 已记录断流原因；不覆盖调用者正在处理的服务端错误。
-                    pass
+                    failure = f"{type(exc).__name__}: {exc}"
         finally:
             try:
                 finish()

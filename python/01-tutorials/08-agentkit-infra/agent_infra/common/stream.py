@@ -4,7 +4,7 @@ import json
 import re
 import time
 import uuid
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -227,8 +227,8 @@ class HarnessApp:
             with self.call("GET", path):
                 pass
 
-    def run_sse(self, session, prompt, secrets=(), *, harness=None, on_event=None):
-        """发送一轮用户消息和可选能力覆盖；事件输出隐藏 Runtime 与 MCP 密钥。"""
+    def run_sse(self, session, prompt, secrets=(), *, on_event=None):
+        """发送用户消息，能力由会话绑定的 Agent Payload 提供。"""
         payload = {
             "app_name": session["app_name"],
             "user_id": session["user_id"],
@@ -236,23 +236,6 @@ class HarnessApp:
             "new_message": {"role": "user", "parts": [{"text": prompt}]},
             "streaming": True,
         }
-        if harness is not None:
-            payload["harness"] = harness
-            secrets = (
-                *secrets,
-                *(
-                    server["api_key"]
-                    for server in harness.get("mcp_servers", [])
-                    if server.get("api_key")
-                ),
-                *(
-                    value
-                    for server in harness.get("mcp_servers", [])
-                    for name, value in parse_qsl(urlsplit(server["endpoint"]).query)
-                    if name.lower() in {"key", "api_key", "token", "access_token"}
-                    and value
-                ),
-            )
         final_text = False
         with self.call("POST", "/run_sse", json=payload, stream=True) as response:
             for event in events(response, secrets=(self.key, *secrets)):

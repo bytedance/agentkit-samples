@@ -25,11 +25,4 @@ agent:
   id: ""
   environment_id: ""
   version: null
-  # 每轮 run-sse 时传入 harness.mcp_servers；空数组禁用部署默认 MCP。
-  mcp_servers:
-    - name: external_mcp
-      endpoint: https://mcp.example.com/mcp
-      protocol: streamable-http
-      api_key: "${MCP_API_KEY}"
-      api_key_header: x-auth-key
-      api_key_bearer: false
+  # 模型、Skill、MCP 由此 Agent 版本的 Payload 加载；本脚本只发送用户消息。

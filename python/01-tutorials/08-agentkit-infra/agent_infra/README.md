@@ -73,55 +73,47 @@ flowchart LR
 
 三个案例均展示连续对话，可用内置沙箱工具完成一个简单检查。工具配置保存在 Harness 中；Direct 的文件和命令工具需按该模式教程开启 `DefaultConfig.Enabled`。
 
-模型声明、MCP 与 Skill 配置在 `agent_infra/config.yaml` 的 `agent` 下；模型 Key 可配置在 `agent.model.api_key` 或 `runtime_template.envs.MODEL_API_KEY`，分别写入 Agent 或 Runtime。
-
-模型和 Skill 在三个模式中通过 CreateAgent / UpdateAgent 写入 Agent。临时方案中 MCP 不写入 Agent，Direct 每轮通过 `/run_sse.harness.mcp_servers` 传入；Queue 暂不支持该请求覆盖，须将 MCP 配置留空。
-
-| 配置 | Direct Cloud | Queue SelfHosted | Queue Cloud |
-| --- | --- | --- | --- |
-| `model` | ID、地址及 Key 名称写入 CreateAgent.Model；显式 Key 可写入 Agent 或 Runtime 环境变量 | 模型声明写入 Agent，Session 保留方舟 Key 名称关联；显式 Key 可写入 Agent 或 Runtime 环境变量 | 与 Queue SelfHosted 相同 |
-| `mcp_servers` | 暂不写入 Agent；每轮通过 harness.mcp_servers 传入 | 临时方案须留空 | 临时方案须留空 |
-| `skills` | 写入 Agent.Skills，由会话快照加载 | 同样写入 Agent，执行器负责加载 | 与 Queue SelfHosted 相同 |
+模型、Skill、MCP 等能力在 `config.yaml` 的 `agent` 下按 Payload 格式配置，三个模式均通过 CreateAgent / UpdateAgent 的 `Payload` 保存。`run-sse` 发送会话信息和用户消息，能力从会话绑定的 Agent 版本加载。
 
 ```yaml
 agent:
+  version: v1
+  systemPrompt: "按用户要求调用已配置工具，并基于真实工具结果简洁回答。"
+  soul: ""
   model:
-    provider: openai
-    agent_name: doubao-seed-evolving
-    api_base: https://ark.cn-beijing.volces.com/api/v3
-    api_key_name: your-ark-key-name
-    api_key: null # 可选，写入 Agent；也可使用下面的 Runtime MODEL_API_KEY
-    project_name: default
+    - model: doubao-seed-2-1-turbo-260628
+      modelBaseUrl: https://ark.cn-beijing.volces.com/api/v3
+      apiKey: "${MODEL_API_KEY}"
+      apiKeyName: ""
   skills:
-    - Type: custom
-      SkillId: ss-example/s-example
-      Version: "1"
-    - Type: external_skill_package
-      Source: public_url
-      Url: "https://skills.example.com/example-skill.zip"
-  mcp_servers:
+    - type: external_skill_package
+      source: public_url
+      url: "https://api.skillhub.cn/api/v1/download?slug=%40ake%2Fdev-god"
+      version: v1
+  mcpServers:
     - name: docs
-      endpoint: https://your-mcp-host/mcp
-      protocol: streamable-http
-      api_key: "${DOCS_MCP_API_KEY}"
-      api_key_header: Authorization # 可改为 x-auth-key 等目标服务要求的 Header
-      api_key_bearer: true # 自定义头直接发送原始 Key；Authorization 可设 false
-runtime_template:
-  envs:
-    MODEL_API_KEY: "" # 填写显式模型 Key，不写入 Agent
+      url: https://your-mcp-host/mcp
+      protocol: streamable_http
+      headers:
+        Authorization: "Bearer ${DOCS_MCP_API_KEY}"
+    - name: deepwiki
+      url: https://mcp.deepwiki.com/mcp
+  knowledge: []
+  tools: []
+  webSearch: true
+  agent_loop: adk
+  model_project_name: default
 ```
 
-`agent.model.api_key` 随 Agent 创建或更新写入；`runtime_template.envs.MODEL_API_KEY` 随 Runtime 创建或更新写入。Direct 分别使用 `update-agent` 和 `update-runtime-template` 更新，两个位置不互相复制。
+`model` 是对象数组，所有模型条目均保留并传入 `Payload.model`。`modelBaseUrl`、`apiKey`、`apiKeyName` 使用上述大小写；空 Key 字段仍保留为空字符串。队列模式通过第一个模型的 `apiKeyName` 保留方舟命名 Key 关联。`agent_loop` 是创建 Agent 的顶层 `AgentLoop`；`model_project_name` 是本地 Ark SDK 项目配置，两者不放入 Payload。
 
-将示例地址和 Key 名称替换为实际值。Direct 的 MCP 请求发自 Harness App Runtime，因此该 Runtime 必须能访问目标 MCP 服务。
+`skills` 使用小写字段 `type`、`source`、`url`、`version`。外部包下载地址需无需额外鉴权且使用 HTTPS，可带查询参数和重定向。平台引用可用 `type: custom`、`skillId`、固定 `version`，或 `type: anthropic`、`skillId`。
 
-当前 `mcp_servers` 仅支持远程 URL，支持 `streamable-http`、`sse` 和可选 API Key、自定义鉴权头及 Bearer 开关。Direct 将其转换为请求的 `endpoint`、`protocol`、`api_key`、`api_key_header`、`api_key_bearer` 字段；Agent 创建和更新均发送 `McpServers: []`。不支持平台 MCPServiceId 引用和额外 Headers。`x-auth-key` 示例见[Direct 使用说明](01_direct_mode/README.md#mcp-与-skill-使用)。
+`mcpServers` 保留服务 `name`、`url`、`headers`、`protocol`；协议支持 `streamable_http`（缺省）及 `sse`。鉴权头按目标服务填写，例如 `Authorization: "Bearer ${DOCS_MCP_API_KEY}"` 或 `x-auth-key: "${MCP_API_KEY}"`。环境变量引用在创建或更新 Agent 的本地命令中解析。MCP 连接及 Skill 下载由 Runtime 执行，需能访问对应地址。
 
-`skills` 使用 Agent 对象数组：平台自定义技能为 `Type: custom`、`SkillId`、`Version`；完整 `空间ID/技能ID` 引用必须填写固定版本。Anthropic 技能使用 `Type: anthropic`、`SkillId`，执行器须支持对应类型。外部 ZIP 使用 `Type: external_skill_package`、`Source: public_url`、`Url: <HTTPS 下载地址>`，由支持此扩展的 Runtime 下载和加载。下载地址须无需额外鉴权，可带查询参数和重定向；不支持自定义下载鉴权头。部署后以加载日志或实际技能文件读取结果确认成功。
+`version`、`systemPrompt`、`soul`、`knowledge`、`tools`、`webSearch` 均写入 Payload。修改任一能力后执行 `update-agent` 并创建绑定新版本的会话；已有会话仍使用原 Agent 快照。清空 `mcpServers` 或 `skills` 数组通过更新 Agent 保存。
 
-`agent.model.api_base`、`api_key_name`、`api_key` 分别写入 `CreateAgent.Model.BaseUrl`、`ApiKeyName`、`ApiKey`，空凭据字段不发送。这三个字段不生成 Runtime 环境变量；执行器是否使用 Agent 中的凭据取决于实际部署版本的支持。
-
-`runtime_template.envs` 用于其他 Runtime 设置；MCP 和 Skill 不生成 Runtime 环境变量。修改模型或 Skill 后执行 `update-agent` 并创建新版本会话；修改 MCP 后下一次 `run-sse` 即使用新配置，空配置发送空数组禁用请求中的 MCP。更新 Agent 不修改 Runtime 的镜像、环境变量、版本及资源规格，详见 [更新 Agent](01_direct_mode/README.md#3-更新-agent)。
+`agent.model[0].apiKey` 随 Agent 创建或更新写入；`runtime_template.envs.MODEL_API_KEY` 随 Runtime 创建或更新写入，两处独立保存。MCP 和 Skill 不生成 Runtime 环境变量。更新 Agent 不修改 Runtime 镜像、环境变量或资源规格，详见 [更新 Agent](01_direct_mode/README.md#3-更新-agent)。
 
 `runtime_template.network` 会转换为 `CreateRuntimeTemplate.NetworkConfiguration`。
 缺省或 `use_private_network: false` 使用公网，不发送 VPC 字段。
@@ -186,7 +178,7 @@ test -f config.yaml ||
   install -m 600 config.yaml.example config.yaml
 ```
 
-填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。AgentKit 公开接口的创建和列表操作使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目。Direct Harness App 使用 Agent 绑定协议。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Agent 前须填写 `agent.model.api_key_name`，即方舟 Key 的名称。Direct 的显式 Key 使用 `agent.model.api_key` 配置；模型地址和凭据均写入 Agent。`${变量名}` 在本地执行命令时解析，模型 Key 引用应在创建或更新 Agent 前设置；MCP Key 引用在读取 Direct 配置的各次命令执行前均须可用。
+填写账号凭据（或通过环境变量提供）、模型 ID 和模型地址。如果没有账号 Endpoint，填写 `route.apig_gateway_id`；有多个时指定 `route.endpoint_id`。AgentKit 公开接口的创建和列表操作使用顶层 `project_name`，创建省略为 `default`，列表省略查询账号范围；按 ID 操作和版本列表不传项目。Direct Harness App 使用 Agent 绑定协议。SessionStore 网络和执行角色按实际环境配置。队列模式在创建 Agent 前须填写 `agent.model[0].apiKeyName`，即方舟 Key 的名称。Direct 的显式 Key 使用 `agent.model[0].apiKey` 配置；模型地址和凭据均写入 Agent。`${变量名}` 在本地执行命令时解析，模型 Key 引用应在创建或更新 Agent 前设置；MCP Key 引用应在创建或更新 Agent 前设置。
 
 顶层 `route` 描述 APIG Endpoint 的复用和创建参数。API 调用凭据留在 `volcengine`，Runtime、Environment、SessionStore 的规格和网络留在各自配置段。
 
@@ -250,15 +242,15 @@ python advanced/03_queue_cloud_mode/run.py run-sse --prompt "上一轮我要求�
 
 ### MCP 与 Skill 验证命令
 
-Direct 提供单独的请求级 URL MCP 测试，无需先创建绑定 Agent 的正式会话：
+Direct 提供单独的 Agent MCP 测试，资源就绪后可使用临时绑定会话，无需先创建正式会话：
 
 ```bash
 python 01_direct_mode/run.py test-mcp --prompt "请实际调用 verify_local_header，challenge 为 LOCAL_MCP_CHECK，返回真实工具结果。"
 ```
 
-命令将 YAML `agent.mcp_servers` 转换为 `/run_sse.harness.mcp_servers`，创建临时未绑定会话并自动清理，依据真实 MCP 调用与成功结果判定通过。普通 `run-sse` 同样通过请求传入 MCP，但仍使用正式会话中的 Agent 模型和 Skill 快照；详情见 [Direct 请求级测试](01_direct_mode/README.md#请求级-mcp-测试)。
+命令创建绑定当前 Agent 版本和 Environment 的临时会话并自动清理，依据真实 MCP 调用与成功结果判定通过。MCP 来自已保存的 Agent Payload；修改 YAML 后需先执行 update-agent。详情见 [Direct MCP 测试](01_direct_mode/README.md#agent-mcp-测试)。
 
-以下验证命令仅用于 01 Direct。先在 YAML 中填写实际的 `agent.mcp_servers`，完成 Direct 资源和会话创建，再执行验证命令。下面使用共享配置示例中的 `docs` 服务；若服务名不同，替换提示词中的名称。根据该 MCP 实际提供的工具，补充查询参数。
+以下验证命令仅用于 01 Direct。先在 YAML 中填写实际的 `agent.mcpServers`，完成 Direct 资源和会话创建，再执行验证命令。下面使用共享配置示例中的 `docs` 服务；若服务名不同，替换提示词中的名称。根据该 MCP 实际提供的工具，补充查询参数。
 
 ```bash
 python 01_direct_mode/run.py run-sse --prompt "请实际调用已配置的 docs MCP 的一个只读工具，给出工具名称和真实返回结果。"
@@ -270,7 +262,7 @@ python 01_direct_mode/run.py run-sse --prompt "请实际调用已配置的 docs 
 python 01_direct_mode/run.py run-sse --prompt "请实际读取已配置技能的 SKILL.md，按照其中说明完成一项只读任务，给出真实结果。"
 ```
 
-如果 Direct 的模型或 MCP Key 使用 YAML 中的环境变量引用，在创建 Agent / Runtime 前设置对应变量。例如配置了 `agent.model.api_key: "${MODEL_API_KEY}"` 和 MCP 的 `api_key: "${DOCS_MCP_API_KEY}"` 时，在 Bash 中执行：
+如果 Direct 的模型或 MCP Key 使用 YAML 中的环境变量引用，在创建 Agent / Runtime 前设置对应变量。例如配置了 `agent.model[0].apiKey: "${MODEL_API_KEY}"` 和 MCP 的 `headers.Authorization: "Bearer ${DOCS_MCP_API_KEY}"` 时，在 Bash 中执行：
 
 ```bash
 read -r -s -p "Direct 模型 API Key: " MODEL_API_KEY

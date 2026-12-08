@@ -8,9 +8,9 @@ import re
 import sys
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 import yaml
@@ -29,7 +29,7 @@ def log_run_sse_request(method, url, body):
     request_id = uuid.uuid4().hex
     record = {
         "request_id": request_id,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "method": method,
         "url": url,
         "body": body,
@@ -41,9 +41,7 @@ def log_run_sse_request(method, url, body):
 def append_record(path, record):
     line = json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(
-        path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600
-    )
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "a", encoding="utf-8") as file:
         fcntl.flock(file, fcntl.LOCK_EX)
         os.fchmod(file.fileno(), 0o600)
@@ -303,54 +301,6 @@ def create_session(client, session, raw):
     print(f"会话已就绪：{session['id']}", flush=True)
 
 
-def mcp_config(raw):
-    """生成每轮 MCP 覆盖。
-
-    输入：YAML agent.mcp_servers URL 列表。
-    输出：/run_sse 请求的 harness.mcp_servers 与待隐藏凭据。
-    边界：name 仅用于本地配置标识，不传入请求；空列表禁用默认 MCP。
-    不接受平台 MCPServiceId 引用。
-    """
-    agent = mapping(raw.get("agent", {}), "agent")
-    entries = agent.get("mcp_servers", [])
-    if not isinstance(entries, list) or len(entries) > 20:
-        raise ValueError("agent.mcp_servers 必须是最多 20 项的列表")
-    servers, secrets = [], []
-    names = set()
-    for index, entry in enumerate(entries):
-        label = f"agent.mcp_servers[{index}]"
-        server = mapping(entry, label)
-        if set(server) - {
-            "name",
-            "endpoint",
-            "protocol",
-            "api_key",
-            "api_key_header",
-            "api_key_bearer",
-        }:
-            raise ValueError(f"{label} 包含不支持的字段")
-        if "name" in server:
-            name = text(server["name"], f"{label}.name")
-            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", name) or name in names:
-                raise ValueError(f"{label}.name 格式无效或重复")
-            names.add(name)
-        url = endpoint(server.get("endpoint"), f"{label}.endpoint")
-        protocol = server.get("protocol", "streamable-http")
-        if protocol not in {"streamable-http", "sse"}:
-            raise ValueError(f"{label}.protocol 仅支持 streamable-http 或 sse")
-        key, header, bearer = auth_options(server, label)
-        # 显式填写了 Key 引用就必须解析成功，避免悄悄变成无鉴权调用。
-        if server.get("api_key") and not key:
-            raise ValueError(f"{label}.api_key 的环境变量未设置")
-        connection = {"endpoint": url, "protocol": protocol}
-        if key:
-            connection.update(api_key=key, api_key_header=header, api_key_bearer=bearer)
-            secrets.append(key)
-        secrets.extend(value for _, value in parse_qsl(urlsplit(url).query) if value)
-        servers.append(connection)
-    return {"mcp_servers": servers}, secrets
-
-
 def events(response):
     """读取 SSE 事件。
 
@@ -393,14 +343,12 @@ def run_sse(client, session, raw, prompt):
     输入：固定会话与用户消息；输出：包含真实工具调用/返回的 JSON 事件。
     验证：必须收到非 partial 的模型文本；已知调用 Key 从输出隐藏。
     """
-    harness, secrets = mcp_config(raw)
     payload = {
         "app_name": session["app_name"],
         "user_id": session["user_id"],
         "session_id": session["id"],
         "new_message": {"role": "user", "parts": [{"text": prompt}]},
         "streaming": True,
-        "harness": harness,
     }
     complete = False
     with client.call("POST", "/run_sse", json=payload, stream=True) as response:
@@ -417,7 +365,7 @@ def run_sse(client, session, raw, prompt):
                     for part in parts
                 )
             output = json.dumps(event, ensure_ascii=False)
-            for secret in sorted([client.key, *secrets], key=len, reverse=True):
+            for secret in sorted([client.key], key=len, reverse=True):
                 output = output.replace(
                     json.dumps(secret, ensure_ascii=False)[1:-1], "<redacted>"
                 )

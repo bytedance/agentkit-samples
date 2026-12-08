@@ -16,7 +16,7 @@ from .config import (
     persist_session,
     persist_workspace,
 )
-from .configuration import _skills
+from .configuration import _mcp_servers, _skills
 from .display import display_selfhost_connection
 from .iam import ensure_runtime_role
 from .state import (
@@ -609,44 +609,45 @@ def create_resources(
 def agent_configuration(config: ExampleConfig) -> dict[str, Any]:
     """将 YAML agent 的可更新字段转换为公开控制面请求。
 
-    输入：共享配置中的模型、系统提示词、工具和 Skill。
-    输出：可写字段；McpServers 暂时始终为空，清除已有 Agent MCP。
+    输入：共享配置中的完整 Agent 能力配置。
+    输出：CreateAgent / UpdateAgent 共用的 Payload。
     边界：不包含创建时的 AgentLoop、资源绑定或 Runtime 环境变量。
     """
     agent = config.harness
-    model = {"Id": agent.model_id, "BaseUrl": agent.model_base_url}
-    if agent.model_api_key_name:
-        model["ApiKeyName"] = agent.model_api_key_name
-    if agent.model_api_key:
-        model["ApiKey"] = agent.model_api_key
     return {
-        "Model": model,
-        "System": agent.system_prompt,
-        "Tools": agent.tools,
-        "McpServers": [],
-        "Skills": _skills(agent.skills),
+        "Payload": {
+            "version": agent.version,
+            "systemPrompt": agent.system_prompt,
+            "soul": agent.soul,
+            "model": agent.models,
+            "tools": agent.tools,
+            "mcpServers": _mcp_servers(agent.mcp_servers),
+            "skills": _skills(agent.skills),
+            "knowledge": agent.knowledge,
+            "webSearch": agent.web_search,
+        },
     }
 
 
 def agent_configuration_matches(
     current: dict[str, Any], desired: dict[str, Any]
 ) -> bool:
-    """比较示例管理的 Agent 字段，模型回读中的空默认扩展不构成变更。
+    """比较 Payload 中管理的字段，忽略服务端额外的默认扩展字段。"""
 
-    Model 只比较本示例支持的 Id、BaseUrl、ApiKeyName、ApiKey。
-    不把服务端新增的 Effort、Speed 等默认字段误判为用户配置变化。
-    """
-    for key, value in desired.items():
-        if key == "Model":
-            model = current.get("Model") or {}
-            if any(
-                (model.get(field) or "") != (value.get(field) or "")
-                for field in ("Id", "BaseUrl", "ApiKeyName", "ApiKey")
-            ):
-                return False
-        elif (current.get(key) or ([] if isinstance(value, list) else "")) != value:
-            return False
-    return True
+    def matches(actual: Any, expected: Any) -> bool:
+        if isinstance(expected, dict):
+            return isinstance(actual, dict) and all(
+                matches(actual.get(key), value) for key, value in expected.items()
+            )
+        if isinstance(expected, list):
+            return (
+                isinstance(actual, list)
+                and len(actual) == len(expected)
+                and all(matches(left, right) for left, right in zip(actual, expected))
+            )
+        return actual == expected
+
+    return matches(current.get("Payload"), desired["Payload"])
 
 
 def update_agent(
@@ -681,14 +682,7 @@ def update_agent(
     desired = agent_configuration(config)
     if agent_configuration_matches(current, desired):
         update_resource(state, "harness", {"version": version, "status": "Active"})
-        print(
-            f"Agent 模型、系统提示词、工具和 Skill 配置一致，"
-            f"保持不变：{agent_id}，版本 {version}"
-        )
-        print(
-            "MCP 使用请求级配置，不通过 update-agent 保存；"
-            "修改 agent.mcp_servers 后，下一次 run-sse 自动读取并传入。"
-        )
+        print(f"Agent Payload 配置一致，保持不变：{agent_id}，版本 {version}")
         return
     updated = client.call(
         "UpdateAgent",

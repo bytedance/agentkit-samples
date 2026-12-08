@@ -44,7 +44,6 @@ chmod 600 config.yaml
 | `session.prompt` | 未传 `--prompt` 时使用的消息 |
 | `agent.id` / `agent.environment_id` | 创建会话时绑定的 AgentID / EnvironmentId |
 | `agent.version` | 创建会话时绑定的 Agent 版本，填写正整数；`null` 由 Runtime 选择 |
-| `agent.mcp_servers` | 每轮转换为请求的 `harness.mcp_servers`；空数组明确禁用部署默认 MCP |
 | `volcengine.access_key` / `secret_key` | 自动获取连接时用于 OpenAPI 签名的 AK/SK；留空读取环境变量 |
 | `volcengine.session_token` | 临时 STS 凭据对应的 Token，长期 AK/SK 可留空 |
 | `volcengine.region` | Runtime 所在地域，默认 `cn-beijing` |
@@ -83,7 +82,7 @@ python run.py create-session
 
 脚本向 `/apps/{app_name}/users/{user_id}/sessions/{id}` 创建会话，顶层传入 `agentId`、`environmentId` 及可选 `agentVersion`，并核对返回的绑定。重复创建遇到 400/409 时会回读已有会话，绑定一致才继续。
 
-已有会话可直接使用：填写其原始 `app_name`、`user_id`、`id`，跳过创建步骤。直接调用 `run-sse` 无需填写 `agent.id`、`agent.environment_id` 或 `agent.version`；Agent 和 Skill 使用已有会话绑定的配置，MCP 从 `agent.mcp_servers` 读取。修改 YAML 中的 Agent ID 或版本不会改变已有会话，需使用新会话 ID 重新创建。
+已有会话可直接使用：填写其原始 `app_name`、`user_id`、`id`，跳过创建步骤。直接调用 `run-sse` 无需填写 `agent.id`、`agent.environment_id` 或 `agent.version`；模型、Skill 和 MCP 均使用已有会话绑定的 Agent Payload 配置。修改 YAML 中的 Agent ID 或版本不会改变已有会话，需使用新会话 ID 重新创建。
 
 ## 调用 run_sse
 
@@ -105,37 +104,17 @@ python run.py run-sse --session-id standalone-demo-002 --prompt "请只回复 CL
 
 ## MCP 与 Skill
 
-在本目录 YAML 的 `agent` 下配置 MCP：
-
-```yaml
-agent:
-  mcp_servers:
-    - name: external_mcp
-      endpoint: https://mcp.example.com/mcp
-      protocol: streamable-http
-      api_key: "${MCP_API_KEY}"
-      api_key_header: x-auth-key
-      api_key_bearer: false
-```
+模型、MCP 和 Skill 需先通过共享配置及 CreateAgent / UpdateAgent 保存到 Agent Payload，再创建绑定该版本的会话。本目录仅保存 Agent ID 和版本等会话绑定信息，run_sse 只发送用户消息。
 
 ```bash
-read -r -s -p "MCP Key: " MCP_API_KEY
-export MCP_API_KEY
 python run.py run-sse --prompt "请实际调用已配置的 MCP 的一个只读工具，给出工具名称和真实返回结果。"
-```
-
-`x-auth-key` 直接携带 Key；默认鉴权为 `Authorization: Bearer <Key>`。协议支持 `streamable-http` 和 `sse`。可选 `name` 用于本地配置标识，须唯一、以字母开头，仅含字母、数字、下划线或连字符，最多 64 字符。脚本读取 YAML 的 `agent.mcp_servers`，将连接和鉴权字段传入 `/run_sse.harness.mcp_servers`；`name` 不传入请求。配置不接受平台 MCPServiceId 或任意 `headers`。
-
-MCP 由 Runtime 连接，服务地址须对 Runtime 可访问。修改 YAML 后下一轮生效；本目录不向 Agent 或 Runtime 环境变量写入 MCP。创建会话前，须确保所选 Agent 版本没有会触发快照加载 422 的 URL MCP 配置；请求级参数不会清除已有 Agent 配置。
-
-Skill 使用会话绑定的 Agent 版本，须先通过 Agent 配置保存，再创建会话：
-
-```bash
 python run.py run-sse --prompt "请读取 example-skill 的 SKILL.md，按照技能说明完成一项任务，给出实际结果。"
 ```
+
+修改共享 YAML 的 MCP 或 Skill 后，执行 update-agent 并创建新版本会话。服务地址须对 Runtime 可访问，详情见 [Agent 能力配置](../../README.md#agent-能力)。
 
 将技能名和任务替换为实际配置。核对 SSE 中的真实工具调用、返回以及 `SKILL.md` 读取结果，判断 MCP 或 Skill 是否实际使用。
 
 ## 能力边界
 
-本目录调用 Runtime 数据面，并可通过只读 `GetRuntime` 获取连接，不创建或更新 Runtime、Agent、Environment，也不自动清理资源。失败返回非零退出码；断流不会自动重发消息。终端输出隐藏已知 Runtime/MCP Key，保留工具结果供核对；本地请求和响应记录保留完整原文。
+本目录调用 Runtime 数据面，并可通过只读 `GetRuntime` 获取连接，不创建或更新 Runtime、Agent、Environment，也不自动清理资源。失败返回非零退出码；断流不会自动重发消息。终端输出隐藏 Runtime 调用 Key，保留工具结果供核对；本地请求和响应记录保留完整原文。
