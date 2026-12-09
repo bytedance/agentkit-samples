@@ -152,7 +152,8 @@ self_host:
     idle_timeout_seconds: 180
 
 mpa:
-  exclusive_gateway_id: "" # 可选：留空时若账号下仅 1 个就绪的独享 IM 网关则自动选用，多个时必填 g-...
+  exclusive_gateway_id: "" # 可选：留空时若账号下仅 1 个就绪的独享 Runtime 网关则自动选用，多个时必填 g-...
+  runtime_role_name: "" # 可选：已有独立 Main Runtime IAM 角色；留空时准备默认共享角色
   name: "" # 可选：[a-z][a-z0-9-]{3,39}；留空自动生成 mpa-YYYYMMDD-HHMMSS
   agent_id: "" # 可选：复用已有 Active AgentID（跳过 CreateAgent，cleanup 时不归档）
   skill_space_id: "" # 可选：复用已有 SkillSpace ID（跳过 CreateSkillSpace，cleanup 时不删除）

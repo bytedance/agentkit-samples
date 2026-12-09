@@ -1,0 +1,104 @@
+{
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["sts:GetCallerIdentity"],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "agentkit:ListGatewayInstances",
+        "agentkit:GetIMChannelGatewayStatus",
+        "agentkit:ListEndpoints"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "agentkit:GetAvailabilityZones",
+        "agentkit:CreateGatewayInstance",
+        "agentkit:GetGatewayInstance",
+        "agentkit:CreateIMChannelGateway"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "vpc:DescribeVpcs",
+        "vpc:DescribeSubnets",
+        "vpc:CreateVpc",
+        "vpc:CreateSubnet"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "agentkit:CreateEnvironment",
+        "agentkit:GetEnvironment",
+        "agentkit:ListEnvironments",
+        "agentkit:GetTool",
+        "agentkit:UpdateTool",
+        "agentkit:CreateAPIKey",
+        "agentkit:CreateAgent",
+        "agentkit:GetAgent",
+        "agentkit:UpdateAgent",
+        "agentkit:CreateRuntimeTemplate",
+        "agentkit:ListRuntimes",
+        "agentkit:GetRuntime",
+        "agentkit:UpdateRuntime",
+        "agentkit:ReleaseRuntime"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "agentkit:ListSkillSpaces",
+        "agentkit:CreateSkillSpace"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "aidap:CreateWorkspace",
+        "aidap:DescribeWorkspaces",
+        "aidap:DescribeBranches",
+        "aidap:DescribeComputes",
+        "aidap:DescribeWorkspaceEndpoint",
+        "aidap:DescribeDBAccounts",
+        "aidap:DescribeDatabases",
+        "aidap:DescribeDBAccountConnection"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["iam:GetRole"],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["tag:TagResources", "agentkit:TagResources"],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "vikingdb:CreateOpenVikingCollection",
+        "vikingdb:GetOpenVikingCollection",
+        "vikingdb:AccessOpenVikingApiKey"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["agentkit:GetRuntimeIMChannelConfig"],
+      "Resource": ["*"]
+    }
+  ]
+}

@@ -50,58 +50,13 @@ _LATEST_CR_RE = re.compile(
 )
 
 SHARED_MPA_ROLE_NAME = "IDRoleForArkClawShareAgent"
-MPA_RUNTIME_POLICY_NAME = "VeADKMPARuntimeAccessV1"
-MPA_BIND_POLICY_NAME = "VeADKMPARuntimeIMChannelBindV1"
-MPA_RUNTIME_SYSTEM_POLICIES = (
-    "AgentKitSkillsSandboxAccess",
-    "AgentKitToolAccess",
-    "LLMShieldProtectSdkAccess",
-    "Mem0ReadOnlyAccess",
-    "AgentKitRuntimeAccess",
-    "AgentKitTosAccess",
-    "CloudControlReadOnlyAccess",
-    "TorchlightApiFullAccess",
-    "IDReadOnlyAccess",
-    "VikingdbFullAccess",
-    "APMPlusServerDataExportRolePolicy",
-    "AgentKitReadOnlyAccess",
-)
-MPA_RUNTIME_ACTIONS = (
-    "arkclaw:ListResources",
-    "arkclaw:GetMpaInstanceConf",
-    "apig:ListGateways",
-    "apig:GetGateway",
-    "apig:CreateGateway",
-    "apig:CreateIMChannelGateway",
-    "apig:GetIMChannelGatewayStatus",
-    "apig:CreateUpstream",
-    "apig:CreateRoute",
-    "agentkit:DeleteSession",
-    "agentkit:PauseSession",
-    "agentkit:ResumeSession",
-    "agentkit:SetSessionTtl",
-    "agentkit:CreateSessionSnapshot",
-)
+MPA_RUNTIME_POLICY_NAME = "VeADKMPARuntimeExclusiveAccessV1"
 MPA_TRUST_POLICY = {
     "Statement": [
         {
             "Effect": "Allow",
             "Action": ["sts:AssumeRole"],
             "Principal": {"Service": ["vefaas", "apig"]},
-        }
-    ]
-}
-MPA_RUNTIME_POLICY_DOC = {
-    "Statement": [
-        {"Effect": "Allow", "Action": list(MPA_RUNTIME_ACTIONS), "Resource": ["*"]}
-    ]
-}
-MPA_BIND_POLICY_DOC = {
-    "Statement": [
-        {
-            "Effect": "Allow",
-            "Action": ["agentkit:BindRuntimeIMChannel"],
-            "Resource": ["*"],
         }
     ]
 }
@@ -696,20 +651,22 @@ def _parse_policy_doc(raw: Any) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
-def _validate_mpa_role_trust(role: dict[str, Any], account_id: str) -> None:
-    if role.get("RoleName") != SHARED_MPA_ROLE_NAME:
-        raise RuntimeError("共享 MPA RoleName 不匹配")
-    expected_trn = f"trn:iam::{account_id}:role/{SHARED_MPA_ROLE_NAME}"
+def _validate_mpa_role_trust(
+    role: dict[str, Any], account_id: str, role_name: str = SHARED_MPA_ROLE_NAME
+) -> None:
+    if role.get("RoleName") != role_name:
+        raise RuntimeError("MPA Runtime RoleName 不匹配")
+    expected_trn = f"trn:iam::{account_id}:role/{role_name}"
     if role.get("Trn") != expected_trn:
-        raise RuntimeError(f"共享角色归属异常：{role.get('Trn')}")
+        raise RuntimeError(f"MPA Runtime 角色归属异常：{role.get('Trn')}")
     trust = _parse_policy_doc(role.get("TrustPolicyDocument"))
     statements = trust.get("Statement")
     if not isinstance(statements, list):
-        raise TypeError("共享 MPA 角色信任策略格式无效")
+        raise TypeError("MPA Runtime 角色信任策略格式无效")
     services: set[str] = set()
     for stmt in statements:
         if not isinstance(stmt, dict) or stmt.get("Effect") == "Deny":
-            raise RuntimeError("共享 MPA 角色信任策略存在拒绝项")
+            raise RuntimeError("MPA Runtime 角色信任策略存在拒绝项")
         actions = stmt.get("Action", [])
         principal = stmt.get("Principal", {})
         if (
@@ -725,14 +682,25 @@ def _validate_mpa_role_trust(role: dict[str, Any], account_id: str) -> None:
             if isinstance(svc, list) and all(isinstance(s, str) for s in svc):
                 services.update(svc)
     if not {"vefaas", "apig"} <= services:
-        raise RuntimeError("共享 MPA 角色信任策略缺少 vefaas 或 apig 服务主体")
+        raise RuntimeError("MPA Runtime 角色信任策略缺少 vefaas 或 apig 服务主体")
+
+
+def verify_existing_mpa_runtime_role(
+    client: VolcServiceClient, account_id: str, role_name: str
+) -> None:
+    """只读校验用户提供的 Runtime 角色，策略由角色所有者管理。"""
+    result = client.call("iam", "GetRole", {"RoleName": role_name})
+    _validate_mpa_role_trust(result.get("Role", result), account_id, role_name)
 
 
 def ensure_mpa_runtime_role(
     client: VolcServiceClient,
     account_id: str,
 ) -> tuple[str, bool]:
-    """复用或创建共享 MPA 执行角色 IDRoleForArkClawShareAgent 并确保策略齐备。"""
+    """准备默认角色并确保已绑定 Direct MPA 最小权限策略。"""
+    policy_path = Path(__file__).with_name("runtime-policy.exclusive.json")
+    policy_doc = json.loads(policy_path.read_text(encoding="utf-8"))
+    policy_binding = (MPA_RUNTIME_POLICY_NAME, "Custom")
 
     def _wait_ready(read_fn: Any, check_fn: Any, message: str) -> Any:
         deadline = time.monotonic() + 120
@@ -754,54 +722,32 @@ def ensure_mpa_runtime_role(
         role = res.get("Role", res)
         return role if isinstance(role, dict) and role.get("RoleName") else None
 
-    def _get_policy(policy_name: str) -> dict[str, Any] | None:
+    def _get_policy() -> dict[str, Any] | None:
         try:
             return client.call(
                 "iam",
                 "GetPolicy",
-                {"PolicyName": policy_name, "PolicyType": "Custom"},
+                {"PolicyName": MPA_RUNTIME_POLICY_NAME, "PolicyType": "Custom"},
             )
         except HarnessInfraError as exc:
             if is_not_found(exc):
                 return None
             raise
 
-    def _ensure_policy(policy_name: str, doc: dict[str, Any]) -> Any:
-        policy = _get_policy(policy_name)
-        if policy is None:
-            try:
-                client.call(
-                    "iam",
-                    "CreatePolicy",
-                    {
-                        "PolicyName": policy_name,
-                        "PolicyDocument": json.dumps(doc),
-                        "Description": "Managed MPA runtime permissions",
-                    },
-                )
-            except HarnessInfraError as exc:
-                if "AlreadyExist" not in (exc.code or "") and exc.status_code != 409:
-                    raise
-            policy = _wait_ready(
-                lambda: _get_policy(policy_name),
-                bool,
-                f"等待 IAM 策略 {policy_name} 可读超时",
-            )
-        inner = policy.get("Policy", policy)
-        return _canonical_policy(_parse_policy_doc(inner.get("PolicyDocument")))
-
-    def _bindings() -> set[tuple[str, str]]:
+    def _policy_attached() -> bool:
         res = client.call(
             "iam", "ListAttachedRolePolicies", {"RoleName": SHARED_MPA_ROLE_NAME}
         )
-        return {
-            (str(item.get("PolicyName")), str(item.get("PolicyType")))
+        bindings = {
+            (item["PolicyName"], item["PolicyType"])
             for item in (res.get("AttachedPolicyMetadata") or [])
-            if any(
-                scope.get("PolicyScopeType") == "Global"
-                for scope in (item.get("PolicyScope") or [])
-            )
         }
+        if not reused and (extra := bindings - {policy_binding}):
+            names = ", ".join(f"{name} ({kind})" for name, kind in sorted(extra))
+            raise RuntimeError(
+                f"新建共享角色 {SHARED_MPA_ROLE_NAME} 出现预期外的策略：{names}"
+            )
+        return policy_binding in bindings
 
     role = _get_role()
     reused = role is not None
@@ -819,53 +765,50 @@ def ensure_mpa_runtime_role(
         except HarnessInfraError as exc:
             if "AlreadyExists" not in (exc.code or "") and exc.status_code != 409:
                 raise
+            reused = True
         role = _wait_ready(_get_role, bool, "等待共享 MPA Role 可读超时")
     _validate_mpa_role_trust(role, account_id)
 
-    base_doc = _ensure_policy(MPA_RUNTIME_POLICY_NAME, MPA_RUNTIME_POLICY_DOC)
-    required: set[tuple[str, str]] = {
-        (name, "System") for name in MPA_RUNTIME_SYSTEM_POLICIES
-    } | {(MPA_RUNTIME_POLICY_NAME, "Custom")}
-    combined_doc = _canonical_policy(
-        {
-            "Statement": [
+    already_attached = _policy_attached()
+    policy = _get_policy()
+    if policy is None:
+        try:
+            client.call(
+                "iam",
+                "CreatePolicy",
                 {
-                    "Effect": "Allow",
-                    "Action": [*MPA_RUNTIME_ACTIONS, "agentkit:BindRuntimeIMChannel"],
-                    "Resource": ["*"],
-                }
-            ]
-        }
-    )
-    if base_doc == _canonical_policy(MPA_RUNTIME_POLICY_DOC):
-        if _ensure_policy(
-            MPA_BIND_POLICY_NAME, MPA_BIND_POLICY_DOC
-        ) != _canonical_policy(MPA_BIND_POLICY_DOC):
-            raise RuntimeError(f"自定义策略 {MPA_BIND_POLICY_NAME} 内容与预期冲突")
-        required.add((MPA_BIND_POLICY_NAME, "Custom"))
-    elif base_doc != combined_doc:
+                    "PolicyName": MPA_RUNTIME_POLICY_NAME,
+                    "PolicyDocument": json.dumps(policy_doc),
+                    "Description": "Direct MPA exclusive Runtime permissions",
+                },
+            )
+        except HarnessInfraError as exc:
+            if "AlreadyExist" not in (exc.code or "") and exc.status_code != 409:
+                raise
+        policy = _wait_ready(
+            _get_policy, bool, f"等待 IAM 策略 {MPA_RUNTIME_POLICY_NAME} 可读超时"
+        )
+    inner = policy.get("Policy", policy)
+    if _canonical_policy(_parse_policy_doc(inner.get("PolicyDocument"))) != (
+        _canonical_policy(policy_doc)
+    ):
         raise RuntimeError(f"自定义策略 {MPA_RUNTIME_POLICY_NAME} 内容与预期冲突")
 
-    missing = required - _bindings()
-    for policy_name, policy_type in sorted(missing):
+    if not already_attached:
         try:
             client.call(
                 "iam",
                 "AttachRolePolicy",
                 {
                     "RoleName": SHARED_MPA_ROLE_NAME,
-                    "PolicyName": policy_name,
-                    "PolicyType": policy_type,
+                    "PolicyName": MPA_RUNTIME_POLICY_NAME,
+                    "PolicyType": "Custom",
                 },
             )
         except HarnessInfraError as exc:
             if exc.code != "PolicyAttachConflict" and exc.status_code != 409:
                 raise
-    _wait_ready(
-        _bindings,
-        lambda attached: required <= attached,
-        "等待共享 MPA 角色策略绑定生效超时",
-    )
+    _wait_ready(_policy_attached, bool, "等待共享 MPA 角色策略绑定生效超时")
     return SHARED_MPA_ROLE_NAME, reused
 
 
@@ -1126,9 +1069,19 @@ class AidapClient:
         self, workspace_id: str, *, timeout_seconds: int = 900
     ) -> dict[str, str]:
         deadline = time.monotonic() + timeout_seconds
-        with wait_progress("等待 AIDAP Serverless PG 就绪"):
+        with wait_progress("等待 AIDAP Serverless PG 就绪") as progress:
             while True:
-                conn = self.try_connection(workspace_id)
+                try:
+                    conn = self.try_connection(workspace_id)
+                except HarnessInfraError as exc:
+                    if (
+                        exc.operation != "aidap:DescribeWorkspaceEndpoint"
+                        or exc.status_code != 400
+                        or exc.code != "OperationDenied_WorkspaceStatusNotRunning"
+                    ):
+                        raise
+                    progress("Workspace 尚未 Running")
+                    conn = None
                 if conn is not None:
                     return conn
                 if time.monotonic() >= deadline:

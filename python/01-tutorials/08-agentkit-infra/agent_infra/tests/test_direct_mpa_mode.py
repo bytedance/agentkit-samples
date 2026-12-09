@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import stat
 import sys
@@ -13,7 +14,7 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import ANY, MagicMock, Mock, call, patch
 
 import yaml
 
@@ -34,13 +35,18 @@ def _rand_val(prefix: str = "sample") -> str:
 
 
 def _fake_config(
-    *, explicit_model_val: str = "", runtime_model_val: str = ""
+    *,
+    explicit_model_val: str = "",
+    runtime_model_val: str = "",
+    model_base_url: str = "",
 ) -> config_module.ExampleConfig:
     raw = yaml.safe_load(config_module.EXAMPLE_CONFIG_PATH.read_text(encoding="utf-8"))
     raw["volcengine"]["access_key"] = _rand_val("ak")
     raw["volcengine"]["secret_key"] = _rand_val("sk")
     if explicit_model_val:
         raw["agent"]["model"][0]["apiKey"] = explicit_model_val
+    if model_base_url:
+        raw["agent"]["model"][0]["modelBaseUrl"] = model_base_url
     if runtime_model_val:
         raw["runtime_template"]["envs"]["MODEL_API_KEY"] = runtime_model_val
     with patch.object(config_module, "_read_yaml", return_value=raw):
@@ -63,6 +69,188 @@ def _gateway_row(gateway_id: str = "g-test-1", project: str = "gw-proj") -> dict
         "ApigGatewayId": "apig-gw-1",
         "ProjectName": project,
     }
+
+
+class SharedMpaRoleTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.account_id = "210001"
+        self.role_name = mpa_client.SHARED_MPA_ROLE_NAME
+        self.policy_name = mpa_client.MPA_RUNTIME_POLICY_NAME
+        self.policy_doc = json.loads(
+            (MPA_DIR / "runtime-policy.exclusive.json").read_text(encoding="utf-8")
+        )
+        self.client = Mock()
+        self.role = {
+            "Role": {
+                "RoleName": self.role_name,
+                "Trn": f"trn:iam::{self.account_id}:role/{self.role_name}",
+                "TrustPolicyDocument": mpa_client.MPA_TRUST_POLICY,
+            }
+        }
+        self.expected_binding = {"PolicyName": self.policy_name, "PolicyType": "Custom"}
+        self.legacy_binding = {
+            "PolicyName": "VikingdbFullAccess",
+            "PolicyType": "System",
+            "PolicyScope": [{"PolicyScopeType": "Project"}],
+        }
+        self.get_role = call("iam", "GetRole", {"RoleName": self.role_name})
+        self.get_bindings = call(
+            "iam", "ListAttachedRolePolicies", {"RoleName": self.role_name}
+        )
+        self.get_policy = call("iam", "GetPolicy", self.expected_binding)
+
+    def test_create_shared_role_attaches_only_the_exclusive_policy(self) -> None:
+        for concurrent in (False, True):
+            with self.subTest(concurrent=concurrent):
+                self.client.reset_mock()
+                conflict = HarnessInfraError(
+                    "iam", "AlreadyExists", "", status_code=409
+                )
+                attachment_conflict = HarnessInfraError(
+                    "iam", "PolicyAttachConflict", "", status_code=409
+                )
+                previous_bindings = [self.legacy_binding] if concurrent else []
+                final_bindings = {
+                    "AttachedPolicyMetadata": [
+                        *previous_bindings,
+                        self.expected_binding,
+                    ]
+                }
+                self.client.call.side_effect = [
+                    HarnessInfraError("GetRole", "RoleNotFound", "", status_code=404),
+                    conflict if concurrent else {},
+                    self.role,
+                    {"AttachedPolicyMetadata": previous_bindings},
+                    HarnessInfraError(
+                        "GetPolicy", "PolicyNotFound", "", status_code=404
+                    ),
+                    conflict if concurrent else {},
+                    {"Policy": {"PolicyDocument": json.dumps(self.policy_doc)}},
+                    attachment_conflict if concurrent else {},
+                    final_bindings,
+                ]
+                self.assertEqual(
+                    mpa_client.ensure_mpa_runtime_role(self.client, self.account_id),
+                    (self.role_name, concurrent),
+                )
+                calls = self.client.call.call_args_list
+                self.assertEqual(
+                    [args.args[1] for args in calls],
+                    [
+                        "GetRole",
+                        "CreateRole",
+                        "GetRole",
+                        "ListAttachedRolePolicies",
+                        "GetPolicy",
+                        "CreatePolicy",
+                        "GetPolicy",
+                        "AttachRolePolicy",
+                        "ListAttachedRolePolicies",
+                    ],
+                )
+                self.assertEqual(calls[1].args[2]["RoleName"], self.role_name)
+                self.assertEqual(calls[5].args[2]["PolicyName"], self.policy_name)
+                self.assertEqual(
+                    json.loads(calls[5].args[2]["PolicyDocument"]), self.policy_doc
+                )
+                self.assertEqual(
+                    calls[7],
+                    call(
+                        "iam",
+                        "AttachRolePolicy",
+                        {"RoleName": self.role_name, **self.expected_binding},
+                    ),
+                )
+
+    def test_reuse_correct_policy_and_legacy_policy_without_rebinding(self) -> None:
+        policy = {"Statement": list(reversed(self.policy_doc["Statement"]))}
+        project_binding = {
+            "AttachedPolicyMetadata": [
+                {
+                    **self.expected_binding,
+                    "PolicyScope": [{"PolicyScopeType": "Project"}],
+                },
+                self.legacy_binding,
+            ]
+        }
+        self.client.call.side_effect = [
+            self.role,
+            project_binding,
+            {"PolicyDocument": policy},
+            project_binding,
+        ]
+        self.assertEqual(
+            mpa_client.ensure_mpa_runtime_role(self.client, self.account_id),
+            (self.role_name, True),
+        )
+        self.assertEqual(
+            self.client.call.call_args_list,
+            [self.get_role, self.get_bindings, self.get_policy, self.get_bindings],
+        )
+
+    def test_existing_shared_role_keeps_legacy_policy_when_binding_required_policy(
+        self,
+    ) -> None:
+        self.client.call.side_effect = [
+            self.role,
+            {"AttachedPolicyMetadata": [self.legacy_binding]},
+            {"PolicyDocument": self.policy_doc},
+            {},
+            {"AttachedPolicyMetadata": [self.legacy_binding, self.expected_binding]},
+        ]
+        self.assertEqual(
+            mpa_client.ensure_mpa_runtime_role(self.client, self.account_id),
+            (self.role_name, True),
+        )
+        self.assertEqual(
+            self.client.call.call_args_list,
+            [
+                self.get_role,
+                self.get_bindings,
+                self.get_policy,
+                call(
+                    "iam",
+                    "AttachRolePolicy",
+                    {"RoleName": self.role_name, **self.expected_binding},
+                ),
+                self.get_bindings,
+            ],
+        )
+
+    def test_new_shared_role_rejects_unexpected_policy(self) -> None:
+        self.client.call.side_effect = [
+            HarnessInfraError("GetRole", "RoleNotFound", "", status_code=404),
+            {},
+            self.role,
+            {"AttachedPolicyMetadata": [self.legacy_binding]},
+        ]
+        with self.assertRaisesRegex(RuntimeError, "新建共享角色 .*VikingdbFullAccess"):
+            mpa_client.ensure_mpa_runtime_role(self.client, self.account_id)
+        self.assertEqual(
+            [args.args[1] for args in self.client.call.call_args_list],
+            ["GetRole", "CreateRole", "GetRole", "ListAttachedRolePolicies"],
+        )
+
+    def test_rejects_preexisting_same_name_policy_with_different_permissions(
+        self,
+    ) -> None:
+        self.client.call.side_effect = [
+            self.role,
+            {"AttachedPolicyMetadata": []},
+            {
+                "PolicyDocument": {
+                    "Statement": [
+                        {"Effect": "Allow", "Action": ["*"], "Resource": ["*"]}
+                    ]
+                }
+            },
+        ]
+        with self.assertRaisesRegex(RuntimeError, "策略 .* 内容与预期冲突"):
+            mpa_client.ensure_mpa_runtime_role(self.client, self.account_id)
+        self.assertEqual(
+            self.client.call.call_args_list,
+            [self.get_role, self.get_bindings, self.get_policy],
+        )
 
 
 class DirectMpaModeTests(unittest.TestCase):
@@ -166,8 +354,6 @@ class DirectMpaModeTests(unittest.TestCase):
                     "Total": 1,
                     "GatewayInstances": [_gateway_row("g-only", "proj-a")],
                 }
-            if action == "GetIMChannelGatewayStatus":
-                return {"Status": "RUNNING", "IMGatewayId": "im-1"}
             raise AssertionError(action)
 
         client.call_agentkit.side_effect = side_effect_one
@@ -183,8 +369,6 @@ class DirectMpaModeTests(unittest.TestCase):
                     "Total": 2,
                     "GatewayInstances": [_gateway_row("g-one"), _gateway_row("g-two")],
                 }
-            if action == "GetIMChannelGatewayStatus":
-                return {"Status": "RUNNING", "IMGatewayId": "im-x"}
             raise AssertionError(action)
 
         client.call_agentkit.side_effect = side_effect_two
@@ -199,6 +383,15 @@ class DirectMpaModeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "未发现就绪的独享"):
             mpa.select_exclusive_gateway(client, "")
 
+        invalid = {**_gateway_row("g-no-private"), "EnablePrivateNetwork": False}
+        client.call_agentkit.side_effect = None
+        client.call_agentkit.return_value = {
+            "Total": 1,
+            "GatewayInstances": [invalid],
+        }
+        with self.assertRaisesRegex(RuntimeError, "不满足公私网或 VPC/子网"):
+            mpa.select_exclusive_gateway(client, "")
+
     def test_create_route_reuses_or_creates_with_409_reconcile(self) -> None:
         """create-route 使用独享网关 ApigGatewayId 调 CreateRoute，并在 409 时回读对账。"""
         config = _fake_config()
@@ -211,8 +404,6 @@ class DirectMpaModeTests(unittest.TestCase):
             nonlocal list_calls
             if action == "ListGatewayInstances":
                 return {"Total": 1, "GatewayInstances": [_gateway_row("g-test-1")]}
-            if action == "GetIMChannelGatewayStatus":
-                return {"Status": "RUNNING", "IMGatewayId": "im-1"}
             if action == "ListEndpoints":
                 list_calls += 1
                 if list_calls == 1:
@@ -253,6 +444,201 @@ class DirectMpaModeTests(unittest.TestCase):
             state["resources"]["endpoint"]["base_url"], "https://apig.example"
         )
         self.assertFalse(state["resources"]["endpoint"]["owned"])
+
+    def test_feishu_binding_checks_runtime_gateway_before_requesting_qr(self) -> None:
+        client = mpa_client.VolcServiceClient(_fake_config().control)
+        state = self._new_state(client)
+        state["resources"]["runtime"] = {"id": "rt-1"}
+        runtime = {
+            "RuntimeId": "rt-1",
+            "Status": "Ready",
+            "GatewayInstanceId": "g-test",
+        }
+        config = {
+            "RuntimeId": "rt-1",
+            "IMChannels": [
+                {
+                    "ChannelType": "Feishu",
+                    "ChannelConfig": {"Feishu": {"AppId": "cli-example"}},
+                    "BindingId": "binding-1",
+                    "IMChannelResourceId": "im-channel-1",
+                }
+            ],
+        }
+        with (
+            patch.object(mpa, "STATE_DIR", self.state_dir),
+            patch.object(
+                client,
+                "call_agentkit",
+                side_effect=[
+                    runtime,
+                    {"Status": "RUNNING", "IMGatewayId": "im-1"},
+                    config,
+                ],
+            ) as agentkit,
+            patch.object(mpa, "MpaRuntimeClient") as http,
+        ):
+            http.return_value.request.side_effect = [
+                {"id": "binding-1"},
+                {"status": "BOUND", "appId": "cli-example"},
+                {
+                    "appId": "cli-example",
+                    "gatewayConfigured": True,
+                    "routeConfigured": True,
+                    "missingConfiguration": [],
+                },
+            ]
+            mpa.step_bind_feishu(client, state)
+        self.assertEqual(
+            agentkit.call_args_list,
+            [
+                call("GetRuntime", {"RuntimeId": "rt-1"}),
+                call("GetIMChannelGatewayStatus", {"GatewayInstanceId": "g-test"}),
+                call("GetRuntimeIMChannelConfig", {"RuntimeId": "rt-1"}),
+            ],
+        )
+        self.assertEqual(state["resources"]["feishu_binding"]["status"], "BOUND")
+
+    def test_feishu_binding_uses_main_when_native_record_is_unavailable(self) -> None:
+        client = Mock()
+        runtime = {
+            "RuntimeId": "rt-1",
+            "Status": "Ready",
+            "GatewayInstanceId": "g-test",
+        }
+        native_empty = {"RuntimeId": "rt-1", "IMChannels": []}
+        matching_row = {
+            "ChannelType": "Feishu",
+            "ChannelConfig": {"Feishu": {"AppId": "cli-example"}},
+            "BindingId": "binding-1",
+        }
+        main_ready = {
+            "appId": "cli-example",
+            "gatewayConfigured": True,
+            "routeConfigured": True,
+            "missingConfiguration": [],
+        }
+        cases = (
+            ("empty", native_empty, main_ready, ""),
+            (
+                "access denied",
+                HarnessInfraError(
+                    "GetRuntimeIMChannelConfig", "AccessDenied", "", status_code=403
+                ),
+                main_ready,
+                "",
+            ),
+            (
+                "no matching App",
+                {
+                    **native_empty,
+                    "IMChannels": [
+                        {
+                            **matching_row,
+                            "ChannelConfig": {"Feishu": {"AppId": "cli-other"}},
+                        },
+                    ],
+                },
+                main_ready,
+                "",
+            ),
+            (
+                "missing Main route",
+                native_empty,
+                {**main_ready, "routeConfigured": False},
+                "Main 飞书渠道诊断未通过",
+            ),
+            (
+                "wrong App",
+                native_empty,
+                {**main_ready, "appId": "cli-other"},
+                "Main 飞书渠道诊断未通过",
+            ),
+            (
+                "wrong Runtime",
+                {**native_empty, "RuntimeId": "rt-other"},
+                main_ready,
+                "其他 Runtime",
+            ),
+            (
+                "incomplete matching record",
+                {**native_empty, "IMChannels": [matching_row]},
+                main_ready,
+                "不完整或重复",
+            ),
+        )
+        for label, native, diag, error in cases:
+            with (
+                self.subTest(label),
+                patch.object(mpa, "STATE_DIR", self.state_dir),
+                patch.object(mpa, "MpaRuntimeClient") as http,
+                patch.object(mpa, "emit") as emit,
+            ):
+                state = {
+                    "resources": {
+                        "runtime": {"id": "rt-1"},
+                        "feishu_binding": {"id": "qr-1", "status": "BOUND"},
+                    },
+                }
+                client.call_agentkit.side_effect = [
+                    runtime,
+                    {"Status": "RUNNING", "IMGatewayId": "im-1"},
+                    native,
+                ]
+                http.return_value.request.side_effect = [
+                    {"status": "BOUND", "appId": "cli-example"},
+                    diag,
+                ]
+                if error:
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        mpa.step_bind_feishu(client, state, json_output=True)
+                else:
+                    mpa.step_bind_feishu(client, state, json_output=True)
+                    self.assertEqual(
+                        [invocation.args[0] for invocation in emit.call_args_list],
+                        ["step", "warning", "completed"],
+                    )
+                    self.assertEqual(
+                        http.return_value.request.call_args_list,
+                        [
+                            call("GET", "/api/v1/channels/feishu/bindings/qr-1"),
+                            call(
+                                "GET",
+                                "/api/v1/channels/feishu/diagnostics?appId=cli-example",
+                            ),
+                        ],
+                    )
+
+    def test_feishu_binding_stops_before_qr_if_im_is_not_ready(self) -> None:
+        client = Mock()
+        state = {"resources": {"runtime": {"id": "rt-1"}}}
+        ready_runtime = {"RuntimeId": "rt-1", "Status": "Ready"}
+        for responses, message in (
+            ([ready_runtime], "缺少独享网关 ID"),
+            (
+                [
+                    {**ready_runtime, "GatewayInstanceId": "g-test"},
+                    {"Status": "CREATING"},
+                ],
+                "IM 通道未就绪",
+            ),
+            (
+                [
+                    {**ready_runtime, "GatewayInstanceId": "g-test"},
+                    {"Status": "RUNNING"},
+                ],
+                "IM 通道未就绪",
+            ),
+        ):
+            with (
+                self.subTest(responses=responses),
+                patch.object(mpa, "MpaRuntimeClient") as http,
+            ):
+                client.call_agentkit.side_effect = responses
+                with self.assertRaisesRegex(RuntimeError, message):
+                    mpa.step_bind_feishu(client, state)
+                http.assert_not_called()
+                self.assertNotIn("feishu_binding", state["resources"])
 
     def test_create_agent_reuses_explicit_model_key_and_uses_create_agent_api(
         self,
@@ -376,6 +762,8 @@ class DirectMpaModeTests(unittest.TestCase):
 
         def fake_agentkit(action, body=None, **_kw):
             if action == "CreateAgent":
+                self.assertEqual(body["Payload"]["model"][0]["apiKey"], ark_val)
+                self.assertEqual(body["Payload"]["model"][0]["apiKeyName"], "")
                 return {"AgentID": "ag-2", "AgentVersion": 1, "Status": "Active"}
             if action == "ListSkillSpaces":
                 return {
@@ -398,10 +786,28 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertEqual(state["resources"]["model_key"]["id"], "9988")
         self.assertTrue(state["resources"]["model_key"]["owned"])
         self.assertEqual(mpa.secrets_store().load()["model_api_key"], ark_val)
+        self.assertNotIn(ark_val, self.state_file.read_text(encoding="utf-8"))
         self.assertFalse(state["resources"]["skill_space"]["owned"])
+
+    def test_automatic_ark_key_refuses_custom_model_origin(self) -> None:
+        config = _fake_config(
+            model_base_url="https://ark.cn-beijing.volces.com.example.org/api/v3"
+        )
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        with (
+            patch.object(client, "call", return_value={"AccountId": "210001"}) as cp,
+            patch("mpa.requests.post") as post,
+            self.assertRaisesRegex(RuntimeError, "自定义 modelBaseUrl"),
+        ):
+            mpa.step_create_agent(client, state, config, {"model": config.model_id})
+        cp.assert_called_once_with("sts", "GetCallerIdentity")
+        post.assert_not_called()
+        self.assertNotIn("model_key", state["resources"])
 
     def test_create_runtime_template_payload_and_reserved_env_filtering(self) -> None:
         """验证 CreateRuntimeTemplate 字段适配、保留 env 过滤、二阶段发布与去除 O11Y 变量。"""
+        role_name = "DirectMpaMainRuntime"
         model_val = _rand_val("model")
         pg_val = _rand_val("pg")
         env_val = _rand_val("env")
@@ -449,6 +855,7 @@ class DirectMpaModeTests(unittest.TestCase):
 
         captured: dict = {}
         get_count = 0
+        runtime_image = "registry.example/mpa:v1"
 
         def fake_agentkit(action, body=None, *, project_name="", **_kw):
             nonlocal get_count
@@ -462,8 +869,8 @@ class DirectMpaModeTests(unittest.TestCase):
                     "RuntimeId": "rt-1",
                     "Name": "mpa-demo-main",
                     "Status": "Ready",
-                    "ArtifactUrl": "registry.example/mpa:v1",
-                    "RoleName": mpa.SHARED_MPA_ROLE_NAME,
+                    "ArtifactUrl": runtime_image,
+                    "RoleName": role_name,
                     "GatewayMode": "Exclusive",
                     "GatewayInstanceId": "g-test-1",
                     "ApmplusEnable": True,
@@ -505,6 +912,15 @@ class DirectMpaModeTests(unittest.TestCase):
         def fake_call(svc, action, params=None, **_kw):
             if svc == "sts" and action == "GetCallerIdentity":
                 return {"AccountId": "210001"}
+            if svc == "iam" and action == "GetRole":
+                self.assertEqual(params, {"RoleName": role_name})
+                return {
+                    "Role": {
+                        "RoleName": role_name,
+                        "Trn": f"trn:iam::210001:role/{role_name}",
+                        "TrustPolicyDocument": mpa_client.MPA_TRUST_POLICY,
+                    },
+                }
             if svc == "tag" and action == "TagResources":
                 tag_calls.append(params or {})
                 return {}
@@ -512,30 +928,40 @@ class DirectMpaModeTests(unittest.TestCase):
 
         health_resp = Mock(status_code=200, content=b'{"status":"healthy"}')
         health_resp.json.return_value = {"status": "healthy"}
+        settings = {
+            "main_image": "registry.example/mpa:v1",
+            "worker_image": "registry.example/worker:v1",
+            "model": "doubao-seed-evolving",
+            "runtime_role_name": role_name,
+        }
 
         with (
             patch.object(client, "call", side_effect=fake_call),
-            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
             patch.object(
-                mpa,
-                "ensure_mpa_runtime_role",
-                return_value=(mpa.SHARED_MPA_ROLE_NAME, True),
-            ),
+                client, "call_agentkit", side_effect=fake_agentkit
+            ) as agentkit,
             patch("mpa_client.requests.request", return_value=health_resp),
         ):
-            mpa.step_create_runtime_template(
-                client,
-                state,
-                config,
-                {
-                    "main_image": "registry.example/mpa:v1",
-                    "worker_image": "registry.example/worker:v1",
-                    "model": "doubao-seed-evolving",
-                },
+            mpa.step_create_runtime_template(client, state, config, settings)
+            runtime_image = "registry.example/mpa:v2"
+            agentkit.reset_mock()
+            with patch.object(mpa, "pin_images") as pin_images:
+                resumed = mpa.step_create_runtime_template(
+                    client, state, config, settings
+                )
+            pin_images.assert_not_called()
+            self.assertEqual(resumed["ArtifactUrl"], runtime_image)
+            self.assertEqual(
+                [invocation.args[0] for invocation in agentkit.call_args_list],
+                ["GetRuntime", "GetRuntime"],
             )
 
         self.assertEqual(captured["create_project"], "gw-project")
         create_body = captured["create_body"]
+        self.assertEqual(create_body["RoleName"], role_name)
+        self.assertEqual(state["config"]["role_name"], role_name)
+        self.assertFalse(state["resources"]["runtime_role"]["shared"])
+        self.assertFalse(state["resources"]["runtime_role"]["owned"])
         self.assertEqual(create_body["ImageUrl"], "registry.example/mpa:v1")
         self.assertNotIn("ArtifactUrl", create_body)
         self.assertEqual(
@@ -577,11 +1003,168 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertEqual(update_env_map["MPA_AKX_DEFAULT_AGENT_ID"], "ag-1")
         self.assertEqual(update_env_map["MPA_META_STARTUP_ENABLED"], "true")
         self.assertNotIn("O11YAGENT_ATTR_CLAW_SPACE_ID", update_env_map)
-        self.assertEqual(len(tag_calls), 1)
+        self.assertEqual(len(tag_calls), 2)
         self.assertEqual(
             tag_calls[0]["ResourceTrnList"],
             ["trn:agentkit:cn-beijing:210001:runtime/rt-1"],
         )
+
+    def test_reconcile_runtime_by_name_accepts_existing_image_and_checks_identity(
+        self,
+    ) -> None:
+        client = Mock()
+        secret = _rand_val("mcp")
+        runtime = {
+            "RuntimeId": "rt-1",
+            "RoleName": "DirectMpaMainRuntime",
+            "ArtifactUrl": "registry.example/mpa:v2",
+            "GatewayMode": "Exclusive",
+            "GatewayInstanceId": "g-test-1",
+            "NetworkConfigurations": [
+                {
+                    "NetworkType": "private",
+                    "VpcConfiguration": {
+                        "VpcId": "vpc-gw-1",
+                        "SubnetIds": ["subnet-a"],
+                    },
+                }
+            ],
+            "Envs": {
+                "MCP_TOKEN_SECRET": secret,
+                "MPA_FEISHU_EXCLUSIVE_GATEWAY_ID": "g-test-1",
+                "MPA_FEISHU_EXCLUSIVE_PUBLIC_IM_ENDPOINT": "true",
+                "IM_GATEWAY_STARTUP_ENABLED": "false",
+            },
+        }
+        lookup = {"AgentKitRuntimes": [{"Name": "mpa-demo-main", "RuntimeId": "rt-1"}]}
+        expected = {
+            "runtime_name": "mpa-demo-main",
+            "runtime_project": "gw-project",
+            "role_name": "DirectMpaMainRuntime",
+            "gateway_id": "g-test-1",
+            "vpc_id": "vpc-gw-1",
+            "subnet_ids": ["subnet-a"],
+        }
+        client.call_agentkit.side_effect = [lookup, runtime, lookup, runtime]
+        recovered = mpa._reconcile_runtime_by_name(
+            client, mcp_secret=secret, **expected
+        )
+        self.assertEqual(recovered["RuntimeId"], "rt-1")
+        self.assertEqual(recovered["ArtifactUrl"], "registry.example/mpa:v2")
+        with self.assertRaisesRegex(RuntimeError, "云端同名 Runtime 与本轮部署身份"):
+            mpa._reconcile_runtime_by_name(
+                client, mcp_secret=_rand_val("mcp"), **expected
+            )
+
+    def test_resume_custom_role_without_flag_does_not_prepare_shared_role(self) -> None:
+        client = Mock()
+        role_name = "DirectMpaMainRuntime"
+        state = self._new_state(mpa_client.VolcServiceClient(_fake_config().control))
+        state["config"]["role_name"] = role_name
+        state["resources"].update(
+            runtime_role={"id": role_name, "shared": False},
+            **{
+                key: {"id": f"{key}-1"}
+                for key in (
+                    "exclusive_gateway",
+                    "endpoint",
+                    "postgres",
+                    "environment",
+                    "tool",
+                    mpa.WORKER_CRED_RESOURCE,
+                    "agent",
+                    "skill_space",
+                )
+            },
+        )
+        mpa.secrets_store().save(
+            {
+                "pg": {"PGHOST": "pg.example"},
+                "environment_key": _rand_val("worker"),
+                "model_api_key": _rand_val("model"),
+                "mcp_secret": _rand_val("mcp"),
+            }
+        )
+        with (
+            patch.object(mpa, "ensure_account_id", return_value="210001"),
+            patch.object(
+                mpa,
+                "verify_existing_mpa_runtime_role",
+                side_effect=RuntimeError("iam read failed"),
+            ) as verify,
+            patch.object(mpa, "ensure_mpa_runtime_role") as shared,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "iam read failed"):
+                mpa.step_create_runtime_template(client, state, None, {})
+            verify.assert_called_once_with(client, "210001", role_name)
+            shared.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "与本轮已记录角色不一致"):
+                mpa.step_create_runtime_template(
+                    client, state, None, {"runtime_role_name": "OtherRole"}
+                )
+            verify.assert_called_once()
+
+    def test_preflight_uses_configured_runtime_role_and_cli_override(self) -> None:
+        config = _fake_config()
+        client = Mock()
+        client.control = config.control
+        args = SimpleNamespace(runtime_role_name=None)
+        with patch.object(
+            mpa, "_read_yaml", return_value={"mpa": {"runtime_role_name": "YamlRole"}}
+        ):
+            self.assertEqual(
+                mpa.load_mpa_settings(args, config)["runtime_role_name"], "YamlRole"
+            )
+            args.runtime_role_name = " "
+            self.assertEqual(
+                mpa.load_mpa_settings(args, config)["runtime_role_name"], "YamlRole"
+            )
+            args.runtime_role_name = "CliRole"
+            settings = mpa.load_mpa_settings(args, config)
+        self.assertEqual(settings["runtime_role_name"], "CliRole")
+        with (
+            patch.object(mpa, "ensure_account_id", return_value="210001"),
+            patch.object(
+                mpa, "select_exclusive_gateway", return_value={"id": "g-example"}
+            ),
+            patch.object(mpa, "verify_existing_mpa_runtime_role") as verify,
+        ):
+            mpa.step_preflight(client, settings)
+        verify.assert_called_once_with(client, "210001", "CliRole")
+        client.call.assert_called_once_with(
+            "agentkit", "ListEndpoints", {"MaxResults": 1}
+        )
+
+    def test_existing_runtime_role_requires_matching_account_and_trust(self) -> None:
+        name = "DirectMpaMainRuntime"
+        trn = f"trn:iam::210001:role/{name}"
+        client = Mock()
+        for override, error, pattern in (
+            ({"RoleName": "Other"}, RuntimeError, "RoleName 不匹配"),
+            ({"Trn": f"trn:iam::210002:role/{name}"}, RuntimeError, "角色归属异常"),
+            ({"TrustPolicyDocument": {}}, TypeError, "信任策略格式无效"),
+            (
+                {"TrustPolicyDocument": {"Statement": [{"Effect": "Deny"}]}},
+                RuntimeError,
+                "信任策略存在拒绝项",
+            ),
+            (
+                {"TrustPolicyDocument": {"Statement": []}},
+                RuntimeError,
+                "缺少 vefaas 或 apig",
+            ),
+        ):
+            with self.subTest(pattern=pattern):
+                client.call.return_value = {
+                    "Role": {
+                        "RoleName": name,
+                        "Trn": trn,
+                        "TrustPolicyDocument": mpa_client.MPA_TRUST_POLICY,
+                        **override,
+                    }
+                }
+                with self.assertRaisesRegex(error, pattern):
+                    mpa_client.verify_existing_mpa_runtime_role(client, "210001", name)
 
     def test_update_tool_omits_o11y_attr_and_sets_port_8000(self) -> None:
         """create-environment 容忍云端 DiskSize 扩展字段，且 UpdateTool 不注入 O11YAGENT_ATTR_CLAW_SPACE_ID。"""
@@ -688,6 +1271,7 @@ class DirectMpaModeTests(unittest.TestCase):
                     "create-mpa",
                     "--disable-openviking",
                     "--bind-feishu",
+                    "--allow-main-diagnostics-fallback",
                     "--skip-verify",
                 ]
             )
@@ -696,11 +1280,17 @@ class DirectMpaModeTests(unittest.TestCase):
             bind_mock.assert_called_once()
             verify_mock.assert_not_called()
 
+            bind_mock.reset_mock()
+            mpa.execute(["bind-feishu"])
+            bind_mock.assert_called_once_with(
+                ANY, state_mock.return_value, json_output=False
+            )
+
     def test_aidap_postgres_discovery_and_tls_probe(self) -> None:
         """AIDAP 连接参数解析与 stdlib SSLRequest 探活正确，且凭据仅以 0600 落盘。"""
         pg_val = _rand_val("pg")
         client = Mock()
-        client.call.side_effect = [
+        ready_branch_and_compute = [
             {
                 "Branches": [
                     {"BranchId": "br-1", "BranchName": "main", "BranchStatus": "Ready"}
@@ -715,6 +1305,16 @@ class DirectMpaModeTests(unittest.TestCase):
                     }
                 ]
             },
+        ]
+        client.call.side_effect = [
+            *ready_branch_and_compute,
+            HarnessInfraError(
+                "aidap:DescribeWorkspaceEndpoint",
+                "OperationDenied_WorkspaceStatusNotRunning",
+                "Workspace状态不是运行中",
+                status_code=400,
+            ),
+            *ready_branch_and_compute,
             {
                 "Endpoints": [
                     {"Addresses": [{"AddressId": "addr-1", "AddressType": "public"}]}
@@ -738,7 +1338,15 @@ class DirectMpaModeTests(unittest.TestCase):
                 ]
             },
         ]
-        conn = mpa_client.AidapClient(client).wait_connection("ws-1")
+        with patch("mpa_client.time.sleep") as sleep:
+            conn = mpa_client.AidapClient(client).wait_connection("ws-1")
+        sleep.assert_called_once_with(5)
+        get_endpoint = call(
+            "aidap",
+            "DescribeWorkspaceEndpoint",
+            {"WorkspaceId": "ws-1", "BranchId": "br-1", "ComputeId": "cp-1"},
+        )
+        self.assertEqual(client.call.call_args_list.count(get_endpoint), 2)
         self.assertEqual(conn["PGHOST"], "pg-host.volces.com")
         self.assertEqual(conn[mpa_client.PG_PASS_KEY], pg_val)
         self.assertEqual(conn["PGDATABASE"], "aidb")
@@ -764,6 +1372,40 @@ class DirectMpaModeTests(unittest.TestCase):
         store.save({"pg": conn})
         mode = stat.S_IMODE(store.path.stat().st_mode)
         self.assertEqual(mode, 0o600)
+
+    def test_aidap_workspace_not_running_respects_wait_timeout(self) -> None:
+        aidap = mpa_client.AidapClient(Mock())
+        not_running = HarnessInfraError(
+            "aidap:DescribeWorkspaceEndpoint",
+            "OperationDenied_WorkspaceStatusNotRunning",
+            "",
+            status_code=400,
+        )
+        with (
+            patch.object(aidap, "try_connection", side_effect=not_running),
+            patch("mpa_client.time.monotonic", side_effect=[0, 0, 5]),
+            patch("mpa_client.time.sleep") as sleep,
+            self.assertRaisesRegex(TimeoutError, "ws-1 就绪超时"),
+        ):
+            aidap.wait_connection("ws-1", timeout_seconds=5)
+        sleep.assert_called_once_with(5)
+
+    def test_aidap_wait_propagates_other_endpoint_errors(self) -> None:
+        aidap = mpa_client.AidapClient(Mock())
+        denied = HarnessInfraError(
+            "aidap:DescribeWorkspaceEndpoint",
+            "AccountPermissionDenied",
+            "",
+            status_code=400,
+        )
+        with (
+            patch.object(aidap, "try_connection", side_effect=denied),
+            patch("mpa_client.time.sleep") as sleep,
+            self.assertRaises(HarnessInfraError) as caught,
+        ):
+            aidap.wait_connection("ws-1")
+        self.assertIs(caught.exception, denied)
+        sleep.assert_not_called()
 
     def test_tag_resources_form_signing(self) -> None:
         """tag:TagResources 必须使用 application/x-www-form-urlencoded 签名并发送表单字段。"""
@@ -2167,7 +2809,7 @@ class DirectMpaModeTests(unittest.TestCase):
         state = self._new_state(client)
         state["resources"]["agent"] = {"id": "ag-owned-1", "version": 1, "owned": True}
         settings = {"model": config.model_id, "agent_id": ""}
-        desired = mpa._mpa_agent_configuration(config, settings)
+        desired = mpa._mpa_agent_configuration(config, settings, state)
 
         # 1. Payload 一致（忽略服务端补充的 effort 字段）时不触发 UpdateAgent
         server_payload = deepcopy(desired["Payload"])
@@ -2304,6 +2946,58 @@ class DirectMpaModeTests(unittest.TestCase):
             [a for a, _ in agentkit_calls],
             ["GetAgent", "UpdateAgent", "GetAgent", "ListSkillSpaces"],
         )
+
+    def test_update_agent_reuses_automatically_signed_key(self) -> None:
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"]["agent"] = {"id": "ag-owned-1", "version": 1, "owned": True}
+        current = {
+            "AgentID": "ag-owned-1",
+            "Status": "Active",
+            "AgentVersion": 1,
+            **deepcopy(mpa.agent_configuration(config)),
+        }
+        state["resources"]["model_key"] = {"id": "9988", "source": "ark", "owned": True}
+        ark_val = _rand_val("ark")
+        settings = {"model": config.model_id}
+        mpa.secrets_store().update(model_api_key=ark_val)
+
+        def fake_agentkit(action, body):
+            if action == "UpdateAgent":
+                current.update(Payload=deepcopy(body["Payload"]), AgentVersion=2)
+            return deepcopy(current)
+
+        with (
+            patch.object(client, "call", return_value={"AccountId": "210001"}),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit) as api,
+        ):
+            mpa.step_update_agent(client, state, config, settings)
+            mpa.step_update_agent(client, state, config, settings)
+
+        self.assertEqual(
+            [entry.args[0] for entry in api.call_args_list],
+            ["GetAgent", "UpdateAgent", "GetAgent"],
+        )
+        self.assertEqual(current["Payload"]["model"][0]["apiKey"], ark_val)
+        self.assertEqual(config.harness.models[0]["apiKey"], "")
+        self.assertEqual(state["resources"]["agent"]["version"], 2)
+        self.assertNotIn(ark_val, self.state_file.read_text(encoding="utf-8"))
+
+    def test_named_model_key_takes_precedence_and_missing_auto_key_fails(self) -> None:
+        config = _fake_config()
+        state = {"resources": {"model_key": {"source": "ark", "owned": True}}}
+        config.harness.models[0]["apiKeyName"] = "named-model-key"
+        settings = {"model": config.model_id}
+        desired = mpa._mpa_agent_configuration(config, settings, state)
+        self.assertEqual(desired["Payload"]["model"][0]["apiKey"], "")
+        self.assertEqual(
+            desired["Payload"]["model"][0]["apiKeyName"], "named-model-key"
+        )
+
+        config.harness.models[0]["apiKeyName"] = ""
+        with self.assertRaisesRegex(RuntimeError, "缺少本轮自动签发的 Ark Key"):
+            mpa._mpa_agent_configuration(config, settings, state)
 
 
 if __name__ == "__main__":

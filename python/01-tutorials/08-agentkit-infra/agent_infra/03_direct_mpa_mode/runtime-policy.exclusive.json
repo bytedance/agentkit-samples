@@ -1,0 +1,40 @@
+{
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "agentkit:GetRuntime",
+        "agentkit:ListRuntimeInstances",
+        "agentkit:ListAgents",
+        "agentkit:GetAgent",
+        "agentkit:CreateSession",
+        "agentkit:GetSession",
+        "agentkit:ListSessions",
+        "agentkit:DeleteSession",
+        "agentkit:PauseSession",
+        "agentkit:ResumeSession",
+        "agentkit:SetSessionTtl",
+        "agentkit:CreateSessionSnapshot",
+        "agentkit:ListSkillsBySpaceId"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "vikingdb:RegisterOpenVikingUser",
+        "vikingdb:AccessOpenVikingApiKey"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "agentkit:GetIMChannelGatewayStatus",
+        "agentkit:GetRuntimeIMChannelConfig",
+        "agentkit:BindRuntimeIMChannel"
+      ],
+      "Resource": ["*"]
+    }
+  ]
+}

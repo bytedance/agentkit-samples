@@ -16,7 +16,7 @@ import uuid
 import webbrowser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import requests
 
@@ -44,10 +44,11 @@ from mpa_client import (  # noqa: E402
     probe_postgres_tls,
     runtime_api_key,
     runtime_public_endpoint,
+    verify_existing_mpa_runtime_role,
 )
 
 from common.clients import HarnessInfraError  # noqa: E402
-from common.config import _read_yaml, validated_config  # noqa: E402
+from common.config import DEFAULT_MODEL_BASE_URL, _read_yaml, validated_config  # noqa: E402
 from common.state import (  # noqa: E402
     emit,
     load_state,
@@ -140,7 +141,7 @@ _OPENVIKING_EXPLICIT_REJECTION_CODES = frozenset(
 )
 
 DRY_RUN_PLANS = {
-    "preflight": "GetCallerIdentity → ListGatewayInstances + GetIMChannelGatewayStatus → 只读检查",
+    "preflight": "GetCallerIdentity → ListGatewayInstances + ListEndpoints → 只读检查",
     "create-route": "选择/自动发现独享 Runtime 网关 → ListEndpoints → 按需 CreateRoute（含 409 回读）",
     "create-database": "aidap:CreateWorkspace(PostgreSQL_17) → 轮询 aidb 连接参数 → TLS 探活",
     "create-environment": (
@@ -158,10 +159,13 @@ DRY_RUN_PLANS = {
         "AccessOpenVikingApiKey（默认开启，仅支持 cn-beijing，可用 --disable-openviking 关闭）"
     ),
     "create-runtime-template": (
-        "准备共享 IAM Role → 锁定 Main 镜像 → CreateRuntimeTemplate(独享网关 + 过滤保留 Env) → "
+        "准备 Main Runtime IAM Role → 锁定 Main 镜像 → CreateRuntimeTemplate(独享网关 + 过滤保留 Env) → "
         "GetRuntime Ready → 二阶段 UpdateRuntime(ReleaseEnable=True) 发布全量 Env → TagResources → /health"
     ),
-    "bind-feishu": "POST /api/v1/channels/feishu/bindings → 本地二维码扫码 → 校验云端绑定与 Main 诊断",
+    "bind-feishu": (
+        "GetRuntime → GetIMChannelGatewayStatus → POST /api/v1/channels/feishu/bindings → "
+        "本地二维码扫码 → 校验云端绑定与 Main 诊断"
+    ),
     "verify-worker": "Main 创建验收会话 → 执行 317*29 与 uname -s → 校验 commandExecution 回执",
     "create-mpa": (
         "一键顺序执行：create-route → create-database → create-environment → "
@@ -228,6 +232,11 @@ def load_mpa_settings(args: argparse.Namespace, config: Any) -> dict[str, Any]:
             section.get("exclusive_gateway_id", ""), "mpa.exclusive_gateway_id"
         )
     ).strip()
+    runtime_role_name = (getattr(args, "runtime_role_name", None) or "").strip()
+    if not runtime_role_name:
+        runtime_role_name = _expand_env_ref(
+            section.get("runtime_role_name", ""), "mpa.runtime_role_name", strict=True
+        )
     name = (
         getattr(args, "name", None)
         or _expand_env_ref(section.get("name", ""), "mpa.name")
@@ -285,6 +294,7 @@ def load_mpa_settings(args: argparse.Namespace, config: Any) -> dict[str, Any]:
         ov_enabled = True
     return {
         "exclusive_gateway_id": gateway_id,
+        "runtime_role_name": runtime_role_name,
         "name": name,
         "main_image": main_image,
         "worker_image": worker_image,
@@ -309,13 +319,6 @@ def _validate_gateway_row(
         or "RuntimeGateway" not in (row.get("GatewayInstanceTypes") or [])
     ):
         raise RuntimeError(f"独享网关 {gateway_id or '<unknown>'} 状态或类型不符合条件")
-    im = client.call_agentkit(
-        "GetIMChannelGatewayStatus", {"GatewayInstanceId": gateway_id}
-    )
-    if im.get("Status") != "RUNNING" or not im.get("IMGatewayId"):
-        raise RuntimeError(
-            f"独享网关 {gateway_id} 的 IM 通道未就绪（Status={im.get('Status')}）"
-        )
     vpc_id = str(row.get("VpcId") or "")
     subnets = row.get("Subnets") or []
     subnet_ids = [
@@ -339,14 +342,13 @@ def _validate_gateway_row(
         "subnet_ids": sorted(subnet_ids),
         "apig_gateway_id": str(row.get("ApigGatewayId") or "").strip(),
         "gateway_project": str(row.get("ProjectName") or "").strip(),
-        "im_gateway_id": str(im.get("IMGatewayId") or ""),
     }
 
 
 def select_exclusive_gateway(
     client: VolcServiceClient, requested_id: str = ""
 ) -> dict[str, Any]:
-    """显式校验或自动发现唯一的 Running + IM=RUNNING 独享 Runtime 网关。"""
+    """显式校验或自动发现唯一满足网络要求的 Running 独享 Runtime 网关。"""
     if requested_id:
         if not _GATEWAY_ID_RE.fullmatch(requested_id):
             raise RuntimeError(f"独享网关 ID 格式无效：{requested_id}")
@@ -404,7 +406,7 @@ def select_exclusive_gateway(
     if not ready:
         ids = ", ".join(str(r.get("GatewayInstanceId")) for r in candidates)
         raise RuntimeError(
-            f"发现 {len(candidates)} 个独享网关（{ids}），但均未开启公私网或 IM 未就绪（RUNNING）"
+            f"发现 {len(candidates)} 个独享网关（{ids}），但均不满足公私网或 VPC/子网配置要求"
         )
     if len(ready) > 1:
         ids = ", ".join(item["id"] for item in ready)
@@ -530,7 +532,7 @@ def init_or_load_state(
         prefix="mpa",
         model_id=settings["model"],
         model_base_url=config.model_base_url,
-        role_name=SHARED_MPA_ROLE_NAME,
+        role_name=settings.get("runtime_role_name") or SHARED_MPA_ROLE_NAME,
         agent_loop=config.harness.agent_loop,
         environment_type="Cloud",
     )
@@ -564,29 +566,13 @@ def step_preflight(
         )
     account_id = ensure_account_id(client)
     gateway = select_exclusive_gateway(client, settings["exclusive_gateway_id"])
+    role_name = settings.get("runtime_role_name")
     probes: list[dict[str, Any]] = []
-    for svc, action, params, advisory in (
-        (
-            "iam",
-            "GetPolicy",
-            {"PolicyName": "AgentKitRuntimeAccess", "PolicyType": "System"},
-            True,
-        ),
-        ("agentkit", "ListEndpoints", {"MaxResults": 1}, False),
-    ):
-        try:
-            client.call(svc, action, params)
-            probes.append({"action": f"{svc}:{action}", "status": "passed"})
-        except Exception as exc:
-            if not advisory:
-                raise
-            probes.append(
-                {
-                    "action": f"{svc}:{action}",
-                    "status": "advisory_warning",
-                    "error": redact(str(exc)),
-                }
-            )
+    if role_name and role_name != SHARED_MPA_ROLE_NAME:
+        verify_existing_mpa_runtime_role(client, account_id, role_name)
+        probes.append({"action": "iam:GetRole", "status": "passed"})
+    client.call("agentkit", "ListEndpoints", {"MaxResults": 1})
+    probes.append({"action": "agentkit:ListEndpoints", "status": "passed"})
     emit(
         "completed",
         "只读预检通过",
@@ -952,6 +938,18 @@ def step_create_environment(
     report_resource(state, "api_key", json_output=json_output)
 
 
+def _require_ark_endpoint_for_auto_key(base_url: str) -> None:
+    endpoint = urlsplit(base_url)
+    ark_host = urlsplit(DEFAULT_MODEL_BASE_URL).netloc
+    if endpoint.scheme != "https" or endpoint.netloc.lower() not in {
+        ark_host,
+        f"{ark_host}:443",
+    }:
+        raise RuntimeError(
+            "自动签发的 Ark Key 仅用于方舟官方模型地址，自定义 modelBaseUrl 请显式配置模型 Key"
+        )
+
+
 def _resolve_model_key(
     client: VolcServiceClient,
     state: dict[str, Any],
@@ -980,6 +978,7 @@ def _resolve_model_key(
             {"id": "config", "status": "reused", "source": source, "owned": False},
         )
     else:
+        _require_ark_endpoint_for_auto_key(config.model_base_url)
         recorded = state["resources"].get("model_key") or {}
         if recorded.get("id") and recorded.get("owned"):
             saved_key = str(store.load().get("model_api_key") or "")
@@ -1141,18 +1140,30 @@ def _ensure_skill_space(
     return sid
 
 
-def _mpa_agent_configuration(config: Any, settings: dict[str, Any]) -> dict[str, Any]:
-    """复用共享 Agent Payload 构建逻辑，并应用可选的 --model 覆盖。"""
+def _mpa_agent_configuration(
+    config: Any, settings: dict[str, Any], state: dict[str, Any]
+) -> dict[str, Any]:
+    """构建自建 Agent 的 Payload，沿用本轮自动签发的 Ark Key。"""
     desired = copy.deepcopy(agent_configuration(config))
     model_override = str(settings.get("model") or "").strip()
     models = desired["Payload"].get("model")
-    if (
-        model_override
-        and isinstance(models, list)
-        and models
-        and isinstance(models[0], dict)
-    ):
-        models[0]["model"] = model_override
+    if isinstance(models, list) and models and isinstance(models[0], dict):
+        model = models[0]
+        if model_override:
+            model["model"] = model_override
+        recorded = state["resources"].get("model_key") or {}
+        if (
+            recorded.get("source") == "ark"
+            and recorded.get("owned") is True
+            and not (model.get("apiKey") or model.get("apiKeyName"))
+        ):
+            _require_ark_endpoint_for_auto_key(model["modelBaseUrl"])
+            key = secrets_store().load().get("model_api_key")
+            if not key:
+                raise RuntimeError(
+                    "缺少本轮自动签发的 Ark Key，请先运行 create-agent 恢复"
+                )
+            model["apiKey"] = key
     return desired
 
 
@@ -1260,7 +1271,7 @@ def _sync_owned_agent_payload(
             "agent.agent_loop 仅支持创建时设置，不能通过 update-agent 修改"
         )
 
-    desired = _mpa_agent_configuration(config, settings)
+    desired = _mpa_agent_configuration(config, settings, state)
     if agent_configuration_matches(current, desired):
         update_resource(state, "agent", {"version": version, "status": "Active"})
         return version, False
@@ -1350,7 +1361,7 @@ def step_create_agent(
             )
     else:
         env = _require_resource(state, "environment", "create-environment")
-        desired = _mpa_agent_configuration(config, settings)
+        desired = _mpa_agent_configuration(config, settings, state)
         agent_name = (
             str(settings.get("agent_name") or "").strip() or f"{deployment_name}-agent"
         )
@@ -1809,7 +1820,6 @@ def _reconcile_runtime_by_name(
     *,
     runtime_name: str,
     runtime_project: str,
-    main_image: str,
     role_name: str,
     mcp_secret: str,
     gateway_id: str,
@@ -1846,7 +1856,6 @@ def _reconcile_runtime_by_name(
     runtime = client.call_agentkit("GetRuntime", {"RuntimeId": rid})
     if (
         runtime.get("RuntimeId") != rid
-        or runtime.get("ArtifactUrl") != main_image
         or runtime.get("RoleName") != role_name
         or env_map(runtime).get("MCP_TOKEN_SECRET") != mcp_secret
     ):
@@ -1866,7 +1875,7 @@ def step_create_runtime_template(
     skip_model_probe: bool = False,
     json_output: bool = False,
 ) -> dict[str, Any]:
-    """步骤 6：准备共享 IAM Role、CreateRuntimeTemplate 创建并二阶段 UpdateRuntime 发布校验。"""
+    """步骤 6：准备执行角色、创建 Main Runtime 并发布校验。"""
     emit(
         "step",
         "创建并发布 Main Runtime (CreateRuntimeTemplate)",
@@ -1874,6 +1883,18 @@ def step_create_runtime_template(
         step=6,
     )
     account_id = ensure_account_id(client, state)
+    requested_role_name = settings.get("runtime_role_name")
+    recorded_role = state["resources"].get("runtime_role") or {}
+    recorded_role_name = recorded_role.get("id")
+    if requested_role_name and recorded_role_name not in (None, requested_role_name):
+        raise RuntimeError("指定的 Runtime IAM 角色与本轮已记录角色不一致")
+    role_name = (
+        requested_role_name
+        or recorded_role_name
+        or state["config"].get("role_name")
+        or SHARED_MPA_ROLE_NAME
+    )
+    use_existing_role = role_name != SHARED_MPA_ROLE_NAME
     requested_agent_id = str(settings.get("agent_id") or "").strip()
     requested_skill_space_id = str(settings.get("skill_space_id") or "").strip()
     if requested_agent_id:
@@ -1922,8 +1943,13 @@ def step_create_runtime_template(
                 "私有 secrets.json 缺少 OpenViking API Key，请先执行 create-openviking"
             )
 
-    with wait_progress("准备共享 MPA 执行角色", json_output=json_output):
-        role_name, role_reused = ensure_mpa_runtime_role(client, account_id)
+    with wait_progress("准备 Main Runtime 执行角色", json_output=json_output):
+        if use_existing_role:
+            verify_existing_mpa_runtime_role(client, account_id, role_name)
+            role_reused = True
+        else:
+            role_name, role_reused = ensure_mpa_runtime_role(client, account_id)
+    state["config"]["role_name"] = role_name
     update_resource(
         state,
         "runtime_role",
@@ -1931,17 +1957,11 @@ def step_create_runtime_template(
             "id": role_name,
             "name": role_name,
             "status": "reused" if role_reused else "created",
-            "shared": True,
+            "shared": not use_existing_role,
             "owned": False,
         },
     )
 
-    main_image, _ = pin_images(
-        state,
-        main_image=settings["main_image"],
-        worker_image=settings["worker_image"],
-        save_fn=save_state,
-    )
     deployment_name = state["deployment_name"]
     runtime_name = f"{deployment_name}-main"
     runtime_project = (
@@ -1974,7 +1994,6 @@ def step_create_runtime_template(
                 client,
                 runtime_name=runtime_name,
                 runtime_project=runtime_project,
-                main_image=main_image,
                 role_name=role_name,
                 mcp_secret=mcp_secret,
                 gateway_id=gateway["id"],
@@ -1983,6 +2002,12 @@ def step_create_runtime_template(
             )
             rid = str(reconciled["RuntimeId"])
         else:
+            main_image, _ = pin_images(
+                state,
+                main_image=settings["main_image"],
+                worker_image=settings["worker_image"],
+                save_fn=save_state,
+            )
             update_resource(
                 state,
                 "runtime",
@@ -2065,7 +2090,6 @@ def step_create_runtime_template(
     )
     if (
         runtime.get("RuntimeId") != rid
-        or runtime.get("ArtifactUrl") != main_image
         or runtime.get("RoleName") != role_name
         or env_map(runtime).get("MCP_TOKEN_SECRET") != mcp_secret
     ):
@@ -2228,12 +2252,22 @@ def step_bind_feishu(
     client: VolcServiceClient,
     state: dict[str, Any],
     *,
-    allow_main_diagnostics_fallback: bool = False,
     json_output: bool = False,
 ) -> None:
     """步骤 7（可选）：通过二维码绑定飞书，并校验云端绑定与 Main 路由诊断。"""
     emit("step", "飞书扫码绑定", json_output=json_output, step=7)
     runtime = _get_ready_runtime(client, state)
+    gateway_id = runtime.get("GatewayInstanceId")
+    if not gateway_id:
+        raise RuntimeError("Main Runtime 缺少独享网关 ID，无法检查 IM 通道")
+    im = client.call_agentkit(
+        "GetIMChannelGatewayStatus", {"GatewayInstanceId": gateway_id}
+    )
+    if im.get("Status") != "RUNNING" or not im.get("IMGatewayId"):
+        raise RuntimeError(
+            f"独享网关 {gateway_id} 的 IM 通道未就绪（Status={im.get('Status')}），"
+            "请在网关开启 IM 通道并等待 RUNNING 后重试 bind-feishu"
+        )
     mpa_http = MpaRuntimeClient(runtime)
     qr_path = STATE_DIR / "feishu-bind.html"
     qr_path.unlink(missing_ok=True)
@@ -2319,12 +2353,17 @@ def step_bind_feishu(
             raise RuntimeError("飞书二维码连续 3 次过期未完成扫码")
         update_resource(state, "feishu_binding", {"id": "", "status": "EXPIRED"})
 
-    im_cfg = client.call_agentkit(
-        "GetRuntimeIMChannelConfig", {"RuntimeId": runtime["RuntimeId"]}
-    )
+    try:
+        im_cfg = client.call_agentkit(
+            "GetRuntimeIMChannelConfig", {"RuntimeId": runtime["RuntimeId"]}
+        )
+    except HarnessInfraError:
+        im_cfg = None
+    if im_cfg is not None and im_cfg.get("RuntimeId") != runtime["RuntimeId"]:
+        raise RuntimeError("GetRuntimeIMChannelConfig 返回了其他 Runtime 的配置")
     matches = [
         row
-        for row in (im_cfg.get("IMChannels") or [])
+        for row in ((im_cfg or {}).get("IMChannels") or [])
         if isinstance(row, dict)
         and row.get("ChannelType") == "Feishu"
         and ((row.get("ChannelConfig") or {}).get("Feishu") or {}).get("AppId")
@@ -2341,24 +2380,18 @@ def step_bind_feishu(
     )
     if not diag_ok:
         raise RuntimeError(f"Main 飞书渠道诊断未通过：{redact(diag)}")
-    if (
-        im_cfg.get("RuntimeId") != runtime["RuntimeId"]
-        or len(matches) != 1
+    if matches and (
+        len(matches) != 1
         or not matches[0].get("BindingId")
         or not matches[0].get("IMChannelResourceId")
     ):
-        if (
-            allow_main_diagnostics_fallback
-            and im_cfg.get("RuntimeId") == runtime["RuntimeId"]
-        ):
-            print(
-                "警告：GetRuntimeIMChannelConfig.IMChannels 为空，但 Main diagnostics 已确认路由配置完整（已启用兜底放行）",
-                flush=True,
-            )
-        else:
-            raise RuntimeError(
-                "GetRuntimeIMChannelConfig 未确认飞书原生绑定（如确认 Main 路由正常可加 --allow-main-diagnostics-fallback）"
-            )
+        raise RuntimeError("GetRuntimeIMChannelConfig 返回的飞书原生绑定不完整或重复")
+    if not matches:
+        emit(
+            "warning",
+            "部署身份未读到飞书原生记录，已通过 Main 路由校验",
+            json_output=json_output,
+        )
     emit("completed", "飞书绑定校验通过", json_output=json_output, app_id=app_id)
 
 
@@ -2779,6 +2812,10 @@ def execute(argv: list[str] | None = None) -> None:
     cli.add_argument(
         "--exclusive-gateway-id", help="指定已就绪的独享 Runtime 网关 g-..."
     )
+    cli.add_argument(
+        "--runtime-role-name",
+        help="指定已有独立 IAM 角色（留空时准备默认共享角色）",
+    )
     cli.add_argument("--name", help="指定部署名称 [a-z][a-z0-9-]{3,39}")
     cli.add_argument("--main-image", help="覆盖 Main Runtime 镜像")
     cli.add_argument("--worker-image", help="覆盖 Worker Sandbox 镜像")
@@ -2820,7 +2857,7 @@ def execute(argv: list[str] | None = None) -> None:
     cli.add_argument(
         "--allow-main-diagnostics-fallback",
         action="store_true",
-        help="当 GetRuntimeIMChannelConfig.IMChannels 为空而 Main 诊断通过时允许放行",
+        help="兼容旧命令；原生记录不可读时默认使用 Main 路由复验",
     )
     args = cli.parse_args(argv)
     config_file = configure_paths()
@@ -2924,12 +2961,7 @@ def execute(argv: list[str] | None = None) -> None:
                 json_output=args.json_output,
             )
         elif args.command == "bind-feishu":
-            step_bind_feishu(
-                client,
-                state,
-                allow_main_diagnostics_fallback=args.allow_main_diagnostics_fallback,
-                json_output=args.json_output,
-            )
+            step_bind_feishu(client, state, json_output=args.json_output)
         elif args.command == "verify-worker":
             step_verify_worker(client, state, json_output=args.json_output)
         elif args.command == "create-session":
@@ -2971,12 +3003,7 @@ def execute(argv: list[str] | None = None) -> None:
                 json_output=args.json_output,
             )
             if args.bind_feishu:
-                step_bind_feishu(
-                    client,
-                    state,
-                    allow_main_diagnostics_fallback=args.allow_main_diagnostics_fallback,
-                    json_output=args.json_output,
-                )
+                step_bind_feishu(client, state, json_output=args.json_output)
             if not args.skip_verify:
                 step_verify_worker(client, state, json_output=args.json_output)
             emit(

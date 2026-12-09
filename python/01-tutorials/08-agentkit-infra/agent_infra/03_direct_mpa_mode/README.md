@@ -15,7 +15,7 @@ flowchart LR
     M <-->|"PG TLS (aidb)"| PG["AIDAP Serverless PG"]
     M <-->|"OpenViking API (可选)"| OV["OpenViking 知识库<br/>(vikingdb)"]
     M <-->|"APIG BaseUrl + Worker Key"| W["Cloud Worker Sandbox<br/>(CreateEnvironment + Tool 8000)"]
-    G["独享 RuntimeGateway (已就绪)"] -.->|"VPC / 子网 / IM 通道"| M
+    G["独享 RuntimeGateway (已就绪)"] -.->|"VPC / 子网"| M
 ```
 
 ## 准备工作
@@ -36,6 +36,7 @@ test -f config.yaml || install -m 600 config.yaml.example config.yaml
 2. （可选）在 `agent.model[0].apiKey` 或 `runtime_template.envs.MODEL_API_KEY`（支持 `${ENV_VAR}`）填写显式模型 Key；留空则自动通过 Ark API 创建并探测。
 3. （可选）如果账号下有多个可用独享网关，填写 `mpa.exclusive_gateway_id`（只有 1 个可用网关时会自动发现）。
 4. （可选）如需复用账号下已有的 Active Agent 或 SkillSpace，可在 `mpa.agent_id` / `mpa.skill_space_id` 填写，或运行命令时直接传入 `--agent-id` / `--skill-space-id`。
+5. 默认角色 `IDRoleForArkClawShareAgent` 使用 [18 项最小权限策略](runtime-policy.exclusive.json)。使用已有独立执行角色时，在 `mpa.runtime_role_name` 填写角色名称。[授权与验收步骤](least-privilege.md)
 
 进入本目录执行后续命令：
 
@@ -68,15 +69,15 @@ python run.py create-mpa --bind-feishu
 
 | 步骤 | 命令 | 说明 |
 |---|---|---|
-| 预检 | `python run.py preflight` | 只读检查账号身份、独享网关与 IM 就绪状态（不写状态） |
+| 预检 | `python run.py preflight` | 只读检查账号身份、独享网关、公私网及 VPC/子网，探测 Endpoint 读取权限 |
 | 1 | `python run.py create-route` | 选定独享网关并复用/创建 Account Endpoint（`CreateRoute`） |
 | 2 | `python run.py create-database` | 创建 AIDAP Serverless PG (`aidb`) 并执行 TLS 探活 |
 | 3 | `python run.py create-environment` | 锁定 Worker 镜像、创建 Cloud Environment、配置 Tool 8000 并签发 Worker API Key |
-| 4 | `python run.py create-agent` | 复用或创建模型 Key、按 `config.yaml` 完整 `agent` Payload 执行 `CreateAgent`（或 `--agent-id` 只读复用）与 `CreateSkillSpace`（或 `--skill-space-id` 只读复用） |
-| 4b | `python run.py update-agent` | （可选）修改 `config.yaml` 中 `agent` 字段后，对比并更新本轮自建 Agent 的完整 `Payload`（拒绝修改 `--agent-id` 复用的外部 Agent） |
+| 4 | `python run.py create-agent` | 准备模型 Key，按 `config.yaml` 创建 Agent 与 SkillSpace。模型未显式配置 `apiKey` 或 `apiKeyName` 时，将本轮自动签发的 Ark Key 写入自建 Agent Payload 的首个模型。可用 `--agent-id` 与 `--skill-space-id` 只读复用已有资源 |
+| 4b | `python run.py update-agent` | （可选）对比并更新本轮自建 Agent 的完整 Payload，沿用本轮自动签发的 Ark Key，显式配置优先 |
 | 5 | `python run.py create-openviking` | （默认开启）调用 `vikingdb:CreateOpenVikingCollection` 建库并获取数据面 API Key（可用 `--disable-openviking` 跳过；若跳过步骤 4 可直接传 `--agent-id`） |
-| 6 | `python run.py create-runtime-template` | 准备共享 MPA IAM Role、调用 `CreateRuntimeTemplate` 并自动完成二阶段 `UpdateRuntime` 发布与 `/health` 检查（若跳过步骤 4 可直接传 `--agent-id` / `--skill-space-id`） |
-| 7 | `python run.py bind-feishu` | （可选）生成本地二维码页面完成飞书扫码绑定与诊断校验 |
+| 6 | `python run.py create-runtime-template` | 准备共享角色或校验指定角色，调用 `CreateRuntimeTemplate` 并完成二阶段 `UpdateRuntime` 发布与 `/health` 检查（若跳过步骤 4 可直接传 `--agent-id` / `--skill-space-id`） |
+| 7 | `python run.py bind-feishu` | （可选）确认网关 IM 通道 `RUNNING` 后生成二维码。部署身份未读到原生绑定记录时，同一 App 的 Main 路由诊断通过即可完成回验 |
 
 也可以完全跳过步骤 4（`create-agent`），直接把已有 `--agent-id` / `--skill-space-id` 注入步骤 5 和步骤 6（或配置到 `config.yaml` 的 `mpa.agent_id` / `mpa.skill_space_id`）：
 
@@ -104,6 +105,8 @@ python run.py run-sse --prompt "请帮我在沙箱执行 uname -s 并返回结�
 
 1. **阶段一（`CreateRuntimeTemplate`）**：使用 `ImageUrl`、`Resources`（`CpuMilli`/`MemoryMiB`/`MinReplicas`/`MaxReplicas`）、字典格式 `Envs`（自动过滤保留字段并补充 `DATABASE_POSTGRESQL_HOST`、`MPA_HARNESS_ID`、`MPA_AKX_DEFAULT_AGENT_ID`），对齐独享网关所属项目与全部子网创建 Main Runtime。
 2. **阶段二（`UpdateRuntime` + `ReleaseEnable=True`）**：读取平台分配的公网地址与 `KeyAuth.ApiKey`，补齐 `AGENTKIT_RUNTIME_ID`、`ANTHROPIC_*`、`CODEX_WORKER_MCP_PUBLIC_URL`、`A2A_PUBLIC_URL` 并开启 `MPA_META_STARTUP_ENABLED=true`，打上 Studio 发现标签并验证 `/health` 就绪。
+
+续跑或按名称恢复本轮 Main Runtime 时，使用云端已有镜像，通过 Runtime ID、IAM 角色、部署身份标记和专享网关核对资源归属。
 
 ## 清理资源
 
