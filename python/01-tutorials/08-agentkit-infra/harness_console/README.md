@@ -140,14 +140,6 @@ node --check static/app.js
 
 浏览器测试需要已安装 Google Chrome；它会启动本地模拟上游与独立临时配置，不触碰云端资源，截图写入忽略的 `.local/`。
 
-2026-10-16 验证结果：
-
-- 15 项本地 HTTP 协议测试通过：资源 CRUD、分页/异常游标、签名、Session 创建/归档删除、事件幂等与 end_turn、密钥持久化与脱敏、绑定隔离、同源访问限制。
-- Chrome 浏览器操作通过：分页、详情、创建、归档、Session 聊天、移动端宽度检查；无浏览器脚本错误。
-- 使用现有本地配置对云端执行只读列表查询通过：Endpoint 1、Harness 2、RuntimeTemplate 2、Environment 2、API Key 1、EnvironmentResource 2、所选环境 Session 1。数量是当时快照。
-- 真实配置下 Chrome 只读验证通过：Endpoint 列表、Session 列表和历史消息加载正常，浏览器无脚本错误。
-- 云端创建/删除、云端 REST Endpoint 删除以及真实模型聊天 **未执行**。本地模拟测试不代表云端端到端通过。
-
 ## 源码契约依据
 
 对照相邻工作区 `ak-x/akx`：

@@ -126,12 +126,9 @@ resource_to_chat_http/.venv/bin/python resource_to_chat_http/02_invoke_session_h
 ## 效果展示
 
 成功时输出 `Tool Ready`、`Runtime Ready`，单工具轮次及
-`HTTP 对话校验通过`。此前使用当前标准 Dispatcher 镜像的
-**同一轮连续工具调用**测试中，第二个调用出现超时，日志曾显示
-`ignoring duplicate claim for active session`；
-根因尚未确认，`write → edit → read/grep/glob/bash` 的完整六工具校验需单独验收。
-先用单工具
-提示词验证链路：
+`HTTP 对话校验通过`。当前标准 Dispatcher 的同一轮连续工具调用可能超时；
+`write → edit → read/grep/glob/bash` 的完整六工具校验需逐项核对真实结果。
+先用单工具提示词验证链路：
 
 ```bash
 resource_to_chat_http/.venv/bin/python resource_to_chat_http/02_invoke_session_http.py \
@@ -151,8 +148,8 @@ idle 回收后的续聊可能创建新实例，需要长期保留的文件请写
 部署状态保存在本目录 `.sandbox_agentkit_backend.json`，只保存公开资源 ID、
 配置摘要及创建 token，权限为 `0600`，被仓库忽略。每次创建返回 ID 后立即保存，
 异步等待失败可重跑恢复，已就绪资源只查询。请求发生变化时拒绝复用旧资源。
-新增观测默认值也会改变创建请求；旧状态不会自动更新已有资源，使用新状态
-创建时才应用新默认值。显式复用的 Tool 保持原有观测配置，输出其实际状态。
+观测配置属于创建请求；旧状态不会自动更新已有资源，使用新状态创建时才应用当前配置。
+显式复用的 Tool 保持原有观测配置，输出其实际状态。
 
 `HARNESS_INFRA_CONFIG`、`HARNESS_INFRA_STATE` 分别指定共享配置和资源状态；
 `HARNESS_INFRA_BACKEND_STATE` 指定独立后端状态。路径的父目录应预先创建。

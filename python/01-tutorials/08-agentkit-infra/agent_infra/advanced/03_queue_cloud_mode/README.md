@@ -38,15 +38,7 @@ python run.py create-environment
 
 创建 `Config.Type=Cloud` 的 Environment，等待 Environment 为 `Active`、平台 Sandbox 为 `Ready`。
 
-### 3. CreateAgent
-
-```bash
-python run.py create-agent
-```
-
-保存模型、工具和 Agent Loop 配置，记录 `AgentID` 和 `AgentVersion` 供创建会话使用。
-
-### 4. CreateSessionStore
+### 3. CreateSessionStore
 
 ```bash
 python run.py create-session-store
@@ -54,13 +46,25 @@ python run.py create-session-store
 
 创建 `SERVERLESS_PG` 类型的 SessionStore，等待 `Ready` 并记录 `SessionStoreId`。
 
-### 5. CreateRuntimeTemplate
+### 4. CreateRuntimeTemplate
 
 ```bash
 python run.py create-runtime-template
 ```
 
 准备 IAM 执行角色，用 `SessionStoreId` 创建模型 Runtime，再用 `GetRuntime` 等待 `Ready`。
+
+### 5. CreateAgent
+
+```bash
+python run.py create-agent
+```
+
+确认 Environment 为 `Active`、Runtime 为 `Ready`，在 `CreateAgent` 中传入本轮 `RuntimeId` 和 `EnvironmentId`。队列使用 akx 的独立 `Model`、`System`、`Tools`、`Skills`、`McpServers`、`KnowledgeContexts` 字段，不发送 `Payload`。`update-agent` 使用相同字段；模型、Skill 和 MCP 不通过 Runtime 环境变量配置。核验服务端绑定后记录 `AgentID` 和 `AgentVersion`。
+
+模型取 `agent.model[0]`，映射为 `Model.Id / BaseUrl`；方舟 `apiKeyName` 在创建 Session 时关联。`systemPrompt` 与 `soul` 合并为 `System`。MCP 定义映射为 `Type: url`，并为缺少工具集的服务添加对应 `mcp_toolset`；显式工具策略保持原值。`webSearch` 开启时补充缺少的 `web_search` 工具。
+
+Skills 必须使用已注册的 `custom / anthropic` 引用；外部 ZIP 不能直接用于队列。先注册后填写，例如 `type: custom`、`skillId: ss-example.s-example`、`version: v1`，或清空 `skills`。不兼容的外部包会在提交 CreateAgent 前报错。旧轮次仅有 Payload 时，调整配置后执行 `update-agent`，并创建新 Session 使用新版本。
 
 ### 6. CreateAPIKey
 

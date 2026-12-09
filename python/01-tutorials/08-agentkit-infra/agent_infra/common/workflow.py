@@ -17,6 +17,7 @@ from .config import (
     persist_workspace,
 )
 from .configuration import _mcp_servers, _skills
+from .queue_agent import configuration as queue_agent_configuration, public_fields
 from .display import display_selfhost_connection
 from .iam import ensure_runtime_role
 from .state import (
@@ -587,14 +588,24 @@ def create_resources(
     )
     config = create_environment(client, state, config, json_output=json_output)
     environment_id = state["resources"]["environment"]["id"]
-    create_harness(client, state, config, json_output=json_output)
-    emit("request", "创建 SessionStore", json_output=json_output, step=4)
+    emit("request", "创建 SessionStore", json_output=json_output, step=3)
     session_store = _create_session_store(
         client, state, config, json_output=json_output
     )
-    emit("request", "创建 Runtime", json_output=json_output, step=5)
+    emit("request", "创建 Runtime", json_output=json_output, step=4)
     create_runtime_template(
         client, state, config, session_store["SessionStoreId"], json_output=json_output
+    )
+    create_harness(
+        client,
+        state,
+        config,
+        runtime_id=state["resources"]["runtime"]["id"],
+        environment_id=environment_id,
+        mode="queue-selfhost"
+        if config.environment.type == "SelfHosted"
+        else "queue-cloud",
+        json_output=json_output,
     )
     return _finish_queue_resources(
         client,
@@ -606,13 +617,19 @@ def create_resources(
     )
 
 
-def agent_configuration(config: ExampleConfig) -> dict[str, Any]:
+def agent_configuration(
+    config: ExampleConfig, *, mode: str = "direct"
+) -> dict[str, Any]:
     """将 YAML agent 的可更新字段转换为公开控制面请求。
 
     输入：共享配置中的完整 Agent 能力配置。
-    输出：CreateAgent / UpdateAgent 共用的 Payload。
+    输出：Direct 使用 Payload；Queue 使用 akx 独立执行字段。
     边界：不包含创建时的 AgentLoop、资源绑定或 Runtime 环境变量。
     """
+    if mode in {"queue-selfhost", "queue-cloud"}:
+        return queue_agent_configuration(config)
+    if mode != "direct":
+        raise RuntimeError(f"未知 Agent 模式：{mode}")
     agent = config.harness
     return {
         "Payload": {
@@ -632,7 +649,7 @@ def agent_configuration(config: ExampleConfig) -> dict[str, Any]:
 def agent_configuration_matches(
     current: dict[str, Any], desired: dict[str, Any]
 ) -> bool:
-    """比较 Payload 中管理的字段，忽略服务端额外的默认扩展字段。"""
+    """比较模式对应的配置字段，忽略服务端补充的默认扩展字段。"""
 
     def matches(actual: Any, expected: Any) -> bool:
         if isinstance(expected, dict):
@@ -647,7 +664,12 @@ def agent_configuration_matches(
             )
         return actual == expected
 
-    return matches(current.get("Payload"), desired["Payload"])
+    if "Payload" in desired:
+        return matches(current.get("Payload"), desired["Payload"])
+    return matches(
+        public_fields({key: current.get(key) for key in desired}),
+        public_fields(desired),
+    )
 
 
 def update_agent(
@@ -679,10 +701,10 @@ def update_agent(
         raise RuntimeError(
             "agent.agent_loop 仅支持创建时设置，不能通过 update-agent 修改"
         )
-    desired = agent_configuration(config)
+    desired = agent_configuration(config, mode=state.get("sample_mode", "direct"))
     if agent_configuration_matches(current, desired):
         update_resource(state, "harness", {"version": version, "status": "Active"})
-        print(f"Agent Payload 配置一致，保持不变：{agent_id}，版本 {version}")
+        print(f"Agent 配置一致，保持不变：{agent_id}，版本 {version}")
         return
     updated = client.call(
         "UpdateAgent",
@@ -719,6 +741,7 @@ def create_harness(
     *,
     runtime_id: str = "",
     environment_id: str = "",
+    mode: str | None = None,
     json_output: bool = False,
 ) -> None:
     """创建 Agent，可选绑定 Runtime 和默认环境；续跑时回读并核验指定绑定。"""
@@ -734,7 +757,7 @@ def create_harness(
             "request",
             "创建 Agent",
             json_output=json_output,
-            step=5 if state.get("sample_mode") == "direct" else 3,
+            step=5,
         )
         with wait_progress("创建 Agent", json_output=json_output):
             harness = client.call(
@@ -742,7 +765,9 @@ def create_harness(
                 {
                     "Name": names["harness"],
                     "Description": "Harness Infra resource-to-chat HTTP tutorial",
-                    **agent_configuration(config),
+                    **agent_configuration(
+                        config, mode=mode or state.get("sample_mode", "direct")
+                    ),
                     "AgentLoop": config.harness.agent_loop,
                     "Metadata": {"purpose": "resource-to-chat-tutorial"},
                     "ClientToken": tokens["harness_create"],
@@ -767,6 +792,18 @@ def create_harness(
         harness = client.call(
             "GetAgent", {"AgentID": state["resources"]["harness"]["id"]}
         )
+        agent_mode = mode or state.get("sample_mode", "direct")
+        if (
+            agent_mode in {"queue-selfhost", "queue-cloud"}
+            and all(harness.get(field) == value for field, value in binding.items())
+            and not agent_configuration_matches(
+                harness, agent_configuration(config, mode=agent_mode)
+            )
+        ):
+            raise RuntimeError(
+                "队列 Agent 的执行配置与当前 YAML 不一致；"
+                "请执行 update-agent，并创建新 Session"
+            )
     if binding:
         if harness.get("Status") != "Active" or any(
             harness.get(field) != value for field, value in binding.items()
@@ -1122,16 +1159,51 @@ def _delete_session(
 ) -> None:
     """归档并异步删除 Session，直到 Get 返回 404。"""
 
+    def archive_busy(error):
+        return (error.status_code == 400 and "Send user.interrupt" in str(error)) or (
+            error.status_code == 409 and "active work" in str(error)
+        )
+
+    def deletion_pending(error):
+        return error.status_code == 409 and "deletion is still in progress" in str(
+            error
+        )
+
     with wait_progress("Session 删除完成", json_output=json_output):
         try:
             data.call("POST", f"/v1/sessions/{session_id}/archive")
         except HarnessInfraError as exc:
-            if not _not_found(exc):
+            if deletion_pending(exc):
+                pass
+            elif archive_busy(exc):
+                # A failed runner can leave queued work even when status is idle.
+                if exc.status_code == 400:
+                    data.call(
+                        "POST",
+                        f"/v1/sessions/{session_id}/events",
+                        body={"events": [{"type": "user.interrupt"}]},
+                    )
+                deadline = time.monotonic() + 60
+                while True:
+                    try:
+                        data.call("POST", f"/v1/sessions/{session_id}/archive")
+                        break
+                    except HarnessInfraError as retry:
+                        if _not_found(retry):
+                            break
+                        if not archive_busy(retry):
+                            raise
+                        if time.monotonic() >= deadline:
+                            # DELETE also accepts active sessions and cancels work
+                            # asynchronously; archive is only a best-effort step.
+                            break
+                        time.sleep(3)
+            elif not _not_found(exc):
                 raise
         try:
             data.call("DELETE", f"/v1/sessions/{session_id}")
         except HarnessInfraError as exc:
-            if not _not_found(exc):
+            if not _not_found(exc) and not deletion_pending(exc):
                 raise
         deadline = time.monotonic() + 10 * 60
         last_status = "unknown"
@@ -1395,6 +1467,12 @@ def cleanup_resources(
             json_output=json_output,
             result="已通过 APIG 删除并确认会话不可再查询",
         )
+    # 自托管后端回收依赖 Environment Key，先删除后端，再撤销 Key。
+    if state.get("sample_mode") == "queue-selfhost":
+        from .dispatcher import cleanup as cleanup_backend
+
+        cleanup_backend(client, state, json_output=json_output)
+        _delete_environment_resource(client, state, json_output=json_output)
     if api_key.get("status") not in {None, "deleted"}:
         try:
             with wait_progress("删除 Environment API Key", json_output=json_output):
@@ -1497,54 +1575,7 @@ def cleanup_resources(
             result="不存在或已删除，跳过",
         )
 
-    resource = resources.get("environment_resource") or {}
-    if resource.get("id") and resource.get("status") != "Deleted":
-
-        def read_cloud_resource() -> dict[str, Any]:
-            """资源已不存在也视为回收完成，以便恢复中断的清理。"""
-            try:
-                return client.call(
-                    "GetEnvironmentResource", {"ResourceId": resource["id"]}
-                )
-            except HarnessInfraError as exc:
-                if not _not_found(exc):
-                    raise
-                return {"Status": "Deleted"}
-
-        try:
-            with wait_progress("清理 Cloud Sandbox", json_output=json_output):
-                client.call(
-                    "DeleteEnvironmentResource",
-                    {
-                        "ResourceId": resource["id"],
-                        "ClientToken": tokens["resource_delete"],
-                    },
-                )
-        except HarnessInfraError as exc:
-            if not _not_found(exc):
-                raise
-        deleted = wait_until(
-            read_cloud_resource,
-            lambda value: value.get("Status") == "Deleted",
-            lambda value: (
-                str(value.get("ErrorCode") or value.get("Status"))
-                if value.get("Status") in {"Failed", "DeleteFailed"}
-                or value.get("ErrorCode")
-                else None
-            ),
-            description="Cloud Sandbox Deleted",
-            json_output=json_output,
-            report_result=False,
-        )
-        update_resource(
-            state,
-            "environment_resource",
-            {
-                **resource,
-                "status": deleted.get("Status"),
-                "revision": deleted.get("Revision"),
-            },
-        )
+    _delete_environment_resource(client, state, json_output=json_output)
 
     emit("step", "删除 Environment", json_output=json_output, step=5)
     environment = resources.get("environment") or {}
@@ -1630,4 +1661,56 @@ def cleanup_resources(
             )
         ],
         status=state["status"],
+    )
+
+
+def _delete_environment_resource(
+    client: TopClient, state: dict[str, Any], *, json_output: bool
+) -> None:
+    """回收 Cloud 或 SelfHosted 后端；失败时保留状态供续跑。"""
+    resource = state["resources"].get("environment_resource") or {}
+    if not resource.get("id") or resource.get("status") == "Deleted":
+        return
+
+    def read_resource() -> dict[str, Any]:
+        try:
+            return client.call("GetEnvironmentResource", {"ResourceId": resource["id"]})
+        except HarnessInfraError as exc:
+            if not _not_found(exc):
+                raise
+            return {"Status": "Deleted"}
+
+    try:
+        with wait_progress("清理 EnvironmentResource", json_output=json_output):
+            client.call(
+                "DeleteEnvironmentResource",
+                {
+                    "ResourceId": resource["id"],
+                    "ClientToken": state["tokens"]["resource_delete"],
+                },
+            )
+    except HarnessInfraError as exc:
+        if not _not_found(exc):
+            raise
+    deleted = wait_until(
+        read_resource,
+        lambda value: value.get("Status") == "Deleted",
+        lambda value: (
+            str(value.get("ErrorCode") or value.get("Status"))
+            if value.get("Status") in {"Failed", "DeleteFailed"}
+            or value.get("ErrorCode")
+            else None
+        ),
+        description="EnvironmentResource Deleted",
+        json_output=json_output,
+        report_result=False,
+    )
+    update_resource(
+        state,
+        "environment_resource",
+        {
+            **resource,
+            "status": deleted["Status"],
+            "revision": deleted.get("Revision"),
+        },
     )

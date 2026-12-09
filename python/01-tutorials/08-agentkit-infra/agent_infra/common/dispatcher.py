@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .clients import DataPlaneClient, TopClient
-from .state import emit, load_state, parser, run as run, wait_until
+from .state import emit, load_state, parser, run as run, save_state, wait_until
 from .config import (
     _mapping,
     _positive_integer,
@@ -160,7 +160,7 @@ def validate_connection(client: TopClient, conn: dict[str, str]) -> None:
     ):
         raise RuntimeError("target Environment must be Active SelfHosted")
     workspace = client.config.workspace_id
-    if workspace and env.get("WorkspaceId") != workspace:
+    if workspace and env.get("WorkspaceId") and env["WorkspaceId"] != workspace:
         raise RuntimeError("SelfHosted Environment belongs to another Workspace")
     data = DataPlaneClient(conn["base_url"], conn["environment_key"])
     remote = data.call(
@@ -441,7 +441,13 @@ def reuse_tool(
     return tool_id
 
 
-def deploy(config, conn: dict[str, str], *, json_output: bool = False) -> None:
+def deploy(
+    config,
+    conn: dict[str, str],
+    *,
+    json_output: bool = False,
+    resource_state: dict[str, Any] | None = None,
+) -> None:
     """使用调用方恢复的配置和环境连接参数部署 Dispatcher。
 
     输入：已校验配置及本轮连接参数，不解析命令行或修改进程环境。
@@ -451,6 +457,16 @@ def deploy(config, conn: dict[str, str], *, json_output: bool = False) -> None:
     client = TopClient(config.control)
     validate_connection(client, conn)
     state = deployment_state(client, options)
+    if state.get("environment_id") not in (None, conn["environment_id"]):
+        raise RuntimeError("backend state belongs to another Environment")
+    state["environment_id"] = conn["environment_id"]
+    write_backend(state)
+    if resource_state is not None:
+        resource_state["selfhost_backend"] = {
+            "state_path": str(backend_path()),
+            "environment_id": conn["environment_id"],
+        }
+        save_state(resource_state)
     if options["existing_tool_id"]:
         tool_id = reuse_tool(client, state, options, json_output=json_output)
     else:
@@ -490,6 +506,61 @@ def deploy(config, conn: dict[str, str], *, json_output: bool = False) -> None:
             runtime_id=runtime_id,
             environment_id=conn["environment_id"],
         )
+
+
+def cleanup(
+    client: TopClient,
+    resource_state: dict[str, Any],
+    *,
+    json_output: bool = False,
+) -> None:
+    """按本轮登记路径回收 OMA 后端，失败时保留状态与 Environment Key。"""
+    from .state import state_path
+    from .workflow import _delete_top_and_wait_not_found
+
+    registration = resource_state.get("selfhost_backend")
+    if not registration:
+        return
+    path = Path(registration["state_path"]).resolve()
+    if path.parent != state_path().parent.resolve():
+        raise RuntimeError("OMA backend state must belong to this sample directory")
+    if not path.is_file():
+        raise RuntimeError("registered OMA backend state is missing")
+    state = json.loads(path.read_text(encoding="utf-8"))
+    environment_id = resource_state["resources"]["environment"]["id"]
+    if (
+        state.get("schema_version") != 1
+        or state.get("scope", {}).get("endpoint") != client.scope
+        or state.get("environment_id") != environment_id
+        or registration.get("environment_id") != environment_id
+    ):
+        raise RuntimeError("OMA backend state scope does not match this sample")
+    for kind in ("runtime", "tool"):
+        saved = state["resources"].get(kind, {})
+        if (
+            not saved.get("id")
+            or saved.get("owned") is not True
+            or saved.get("status") == "deleted"
+        ):
+            continue
+        resource = kind.title()
+        _delete_top_and_wait_not_found(
+            client,
+            delete_action=f"Delete{resource}",
+            delete_body={f"{resource}Id": saved["id"]},
+            get_action=f"Get{resource}",
+            get_body={f"{resource}Id": saved["id"]},
+            description=f"OMA {resource} deleted",
+            json_output=json_output,
+        )
+        saved["status"] = "deleted"
+        temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            temporary.touch(mode=0o600, exist_ok=False)
+            temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def main(*, dispatcher: bool) -> None:

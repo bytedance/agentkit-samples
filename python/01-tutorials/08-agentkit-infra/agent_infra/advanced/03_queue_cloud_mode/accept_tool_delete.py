@@ -79,9 +79,9 @@ def main():
         for step in (
             "create-route",
             "create-environment",
-            "create-harness",
             "create-session-store",
             "create-runtime-template",
+            "create-agent",
             "create-api-key",
             "create-session",
         ):

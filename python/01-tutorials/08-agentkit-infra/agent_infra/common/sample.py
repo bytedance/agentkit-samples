@@ -142,15 +142,18 @@ def resource_steps(environment_type, direct):
                 "检查 Endpoint ready → " + steps["create-environment"]
             )
         steps["create-environment"] += " → 等待 Sandbox Ready"
-    if direct:
-        steps["create-harness"] = (
-            "检查 Runtime Ready / Environment Active → "
-            "CreateAgent（RuntimeId / EnvironmentId）→ 核验绑定 → 保存 AgentID / AgentVersion"
+    steps["create-harness"] = (
+        "检查 Runtime Ready / Environment Active → "
+        + (
+            "CreateAgent（RuntimeId / EnvironmentId / Payload）"
+            if direct
+            else "CreateAgent（RuntimeId / EnvironmentId / Model / Tools / Skills / McpServers）"
         )
+        + "→ 核验绑定 → 保存 AgentID / AgentVersion"
+    )
     if not direct:
         steps.update(
             {
-                "create-harness": "CreateAgent → 保存 AgentID / AgentVersion",
                 "create-api-key": "CreateAPIKey → 保存 Environment Key",
             }
         )
@@ -166,7 +169,7 @@ def require_resource(resources, key, status, step):
 
 
 def create_resource_step(client, config, state, command, *, direct):
-    """执行控制面步骤；Direct 先创建 Runtime，再创建绑定 Runtime 和环境的 Agent。"""
+    """所有模式先准备 Runtime 和环境，再创建绑定两者的 Agent。"""
     resources = state["resources"]
     if command == "create-route":
         _prepare_endpoint(
@@ -188,21 +191,19 @@ def create_resource_step(client, config, state, command, *, direct):
         environment = require_resource(
             resources, "environment", "Active", "create-environment"
         )
+        runtime = require_resource(
+            resources, "runtime", "Ready", "create-runtime-template"
+        )
+        create_harness(
+            client,
+            state,
+            config,
+            runtime_id=runtime["id"],
+            environment_id=environment["id"],
+        )
         if direct:
-            runtime = require_resource(
-                resources, "runtime", "Ready", "create-runtime-template"
-            )
-            create_harness(
-                client,
-                state,
-                config,
-                runtime_id=runtime["id"],
-                environment_id=environment["id"],
-            )
             state["status"] = "control_plane_ready"
             save_state(state)
-        else:
-            create_harness(client, state, config)
     elif command == "create-runtime-template":
         tool_id = ""
         if direct:
@@ -397,7 +398,7 @@ def direct_mcp_test(client, state, config, prompt):
 
 
 def dispatcher(config, state):
-    """在进程内调用包内 Dispatcher，使用本轮环境连接参数。"""
+    """通过 OMA Tool/Runtime 部署 Dispatcher，使用本轮环境连接参数。"""
     deploy(
         config,
         {
@@ -405,6 +406,7 @@ def dispatcher(config, state):
             "environment_id": state["resources"]["environment"]["id"],
             "environment_key": config.environment.env_api_key_value,
         },
+        resource_state=state,
     )
 
 
@@ -438,7 +440,14 @@ def execute(mode):
         ),
     }
     if selfhost:
-        plans["dispatcher"] = "内置 Dispatcher：CreateTool → CreateRuntime → 等待 Ready"
+        plans["cleanup"] = (
+            "删除 APIG Session → 删除 OMA Dispatcher Runtime / Tool → "
+            "回收旧 EnvironmentResource → "
+            "DeleteAPIKey → DeleteRuntime → DeleteSessionStore → DeleteEnvironment → ArchiveAgent；保留 Route / IAM 角色"
+        )
+        plans["dispatcher"] = (
+            "CreateTool → CreateRuntime（OMA 轮询 / x-api-key 鉴权）→ 等待 Ready"
+        )
     if direct:
         plans.update(
             {
@@ -524,6 +533,8 @@ def execute(mode):
         cleanup_resources(
             client, state, environment_api_key=config.environment.env_api_key_value
         )
+        if selfhost and state.get("selfhost_backend"):
+            Path(state["selfhost_backend"]["state_path"]).unlink(missing_ok=True)
         key_path().unlink(missing_ok=True)
         return
     if state.get("cleanup_started"):

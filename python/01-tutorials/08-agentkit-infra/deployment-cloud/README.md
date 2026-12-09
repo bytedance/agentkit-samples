@@ -1,6 +1,6 @@
 # Deployment Cloud 模式
 
-本案例对齐 2026-11-28 AKX `02d528b1`：CreateDeployment 使用 `AgentID` /
+CreateDeployment 使用 `AgentID` /
 `AgentVersion`，直接使用 CreateAgent 返回的 AgentID/AgentVersion；
 Deployment/DeploymentRun 仅创建和列表在签名前固定 ProjectName；
 Get/Update/Archive/Pause/Unpause/Run 按账号和资源 ID 定位，不发送项目或 Workspace。

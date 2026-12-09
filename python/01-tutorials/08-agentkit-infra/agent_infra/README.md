@@ -66,7 +66,7 @@ flowchart LR
 1. `CreateRoute`：复用账号已有的就绪 Endpoint；没有 Endpoint 时创建。Cloud Environment 创建专属沙箱依赖账号 Endpoint，Direct 也须先完成这一步；Direct 后续对话使用 Runtime 自己的 Endpoint。
 2. `CreateEnvironment`：根据模式创建 Cloud 或 SelfHosted。Cloud 等待自动创建的 Sandbox Ready；SelfHosted 只登记环境。
 3. `CreateRuntimeTemplate`：先准备 SessionStore 和执行角色。模板接口返回 `RuntimeId` 后，用 `GetRuntime` 等待 Ready。
-4. `CreateAgent`：保存模型、提示词和工具配置。Direct 在 Runtime Ready 后创建，同时传入 `RuntimeId` 和 `EnvironmentId` 并核验绑定；队列模式按各自教程创建。
+4. `CreateAgent`：三个模式均在 Runtime Ready、Environment Active 后创建，同时传入 `RuntimeId` 和 `EnvironmentId` 并核验绑定；Direct 使用 Payload，两个队列模式使用 akx 独立执行字段。
 5. `CreateSession`：Direct 在 Harness App 创建，通过顶层字段 `agentId`、`environmentId` 和已记录的 `agentVersion` 绑定 Agent 版本和 Environment；队列模式先创建 Environment API Key，再通过 APIG 创建。
 6. `run-sse`：Direct 请求 `/run_sse`；队列模式把用户消息提交到 `/events`，再按回执的序号订阅 `/events/stream`，避免把历史回复误认成本轮输出。
 
@@ -74,7 +74,7 @@ flowchart LR
 
 三个案例均展示连续对话，可用内置沙箱工具完成一个简单检查。工具配置保存在 Harness 中；Direct 的文件和命令工具需按该模式教程开启 `DefaultConfig.Enabled`。
 
-模型、Skill、MCP 等能力在 `config.yaml` 的 `agent` 下按 Payload 格式配置，三个模式均通过 CreateAgent / UpdateAgent 的 `Payload` 保存。`run-sse` 发送会话信息和用户消息，能力从会话绑定的 Agent 版本加载。
+模型、Skill、MCP 等能力在 `config.yaml` 的 `agent` 下配置。Direct 通过 CreateAgent / UpdateAgent 的 `Payload` 保存；两个队列模式通过独立的 `Model`、`System`、`Tools`、`Skills`、`McpServers`、`KnowledgeContexts` 保存，不发送 Payload。`run-sse` 发送会话信息和用户消息，能力从会话绑定的 Agent 版本加载。以下外部 ZIP 示例适用于 Direct；队列应使用已注册的 Skill 引用或空数组。
 
 ```yaml
 agent:
@@ -106,15 +106,15 @@ agent:
   model_project_name: default
 ```
 
-`model` 是对象数组，所有模型条目均保留并传入 `Payload.model`。`modelBaseUrl`、`apiKey`、`apiKeyName` 使用上述大小写；空 Key 字段仍保留为空字符串。队列模式通过第一个模型的 `apiKeyName` 保留方舟命名 Key 关联。`agent_loop` 是创建 Agent 的顶层 `AgentLoop`；`model_project_name` 是本地 Ark SDK 项目配置，两者不放入 Payload。
+`model` 是对象数组。Direct 将所有条目传入 `Payload.model`；队列将第一个模型映射为 `Model.Id / BaseUrl`，在创建 Session 时通过 `apiKeyName` 关联方舟命名 Key，不发送模型明文 apiKey。`agent_loop` 是创建 Agent 的顶层 `AgentLoop`；`model_project_name` 是本地 Ark SDK 项目配置。
 
-`skills` 使用小写字段 `type`、`source`、`url`、`version`。外部包下载地址需无需额外鉴权且使用 HTTPS，可带查询参数和重定向。平台引用可用 `type: custom`、`skillId`、固定 `version`，或 `type: anthropic`、`skillId`。
+Direct 的 `skills` 支持外部包，其下载地址需无需额外鉴权且使用 HTTPS，可带查询参数和重定向。队列只支持已注册引用：`type: custom`、`skillId`、固定 `version`，或 `type: anthropic`、`skillId`。外部包需先注册，直接用于队列会在提交前报错。
 
 `mcpServers` 保留服务 `name`、`url`、`headers`、`protocol`；协议支持 `streamable_http`（缺省）及 `sse`。鉴权头按目标服务填写，例如 `Authorization: "Bearer ${DOCS_MCP_API_KEY}"` 或 `x-auth-key: "${MCP_API_KEY}"`。环境变量引用在创建或更新 Agent 的本地命令中解析。MCP 连接及 Skill 下载由 Runtime 执行，需能访问对应地址。
 
-`version`、`systemPrompt`、`soul`、`knowledge`、`tools`、`webSearch` 均写入 Payload。修改任一能力后执行 `update-agent` 并创建绑定新版本的会话；已有会话仍使用原 Agent 快照。清空 `mcpServers` 或 `skills` 数组通过更新 Agent 保存。
+Direct 将 `version`、`systemPrompt`、`soul`、`knowledge`、`tools`、`webSearch` 写入 Payload。队列将 `systemPrompt / soul` 合并为 `System`，将 `tools` 转为 `Tools`，将符合 akx OpenViking 契约的 `knowledge` 转为 `KnowledgeContexts`；`webSearch` 开启时补齐缺少的搜索工具，版本由服务端管理。修改后执行 `update-agent` 并创建新 Session；已有会话仍使用原 Agent 快照。清空 `mcpServers` 或 `skills` 数组通过更新 Agent 保存。
 
-`agent.model[0].apiKey` 随 Agent 创建或更新写入；`runtime_template.envs.MODEL_API_KEY` 随 Runtime 创建或更新写入，两处独立保存。MCP 和 Skill 不生成 Runtime 环境变量。更新 Agent 不修改 Runtime 镜像、环境变量或资源规格，详见 [更新 Agent](01_direct_mode/README.md#3-更新-agent)。
+Direct 的 `agent.model[0].apiKey` 随 Agent 创建或更新写入；队列使用命名 Key 关联。`runtime_template.envs.MODEL_API_KEY` 随 Runtime 创建或更新写入。MCP 和 Skill 不生成 Runtime 环境变量。更新 Agent 不修改 Runtime 镜像、环境变量或资源规格。
 
 `runtime_template.network` 会转换为 `CreateRuntimeTemplate.NetworkConfiguration`。
 缺省或 `use_private_network: false` 使用公网，不发送 VPC 字段。
@@ -219,9 +219,9 @@ Queue SelfHosted：
 ```bash
 python 02_queue_selfhost_mode/run.py create-route
 python 02_queue_selfhost_mode/run.py create-environment
-python 02_queue_selfhost_mode/run.py create-agent
 python 02_queue_selfhost_mode/run.py create-session-store
 python 02_queue_selfhost_mode/run.py create-runtime-template
+python 02_queue_selfhost_mode/run.py create-agent
 python 02_queue_selfhost_mode/run.py create-api-key
 python 02_queue_selfhost_mode/run.py dispatcher
 python 02_queue_selfhost_mode/run.py create-session
@@ -234,9 +234,9 @@ Queue Cloud（须先开通平台托管队列能力）：
 ```bash
 python advanced/03_queue_cloud_mode/run.py create-route
 python advanced/03_queue_cloud_mode/run.py create-environment
-python advanced/03_queue_cloud_mode/run.py create-agent
 python advanced/03_queue_cloud_mode/run.py create-session-store
 python advanced/03_queue_cloud_mode/run.py create-runtime-template
+python advanced/03_queue_cloud_mode/run.py create-agent
 python advanced/03_queue_cloud_mode/run.py create-api-key
 python advanced/03_queue_cloud_mode/run.py create-session
 python advanced/03_queue_cloud_mode/run.py run-sse --prompt "请只回复 QUEUE_CLOUD_OK"
@@ -295,7 +295,7 @@ export DOCS_MCP_API_KEY
 
 ### 清理与配置重建
 
-按实际使用的模式执行。SelfHosted 须先按[该模式的清理说明](02_queue_selfhost_mode/README.md#清理资源)停止并回收 Dispatcher、工具实例及本轮独占的 Tool 模板，然后再执行其 `cleanup`：
+按实际使用的模式执行。SelfHosted 的 `cleanup` 会回收本轮登记的 OMA Dispatcher 和 Tool，并兼容回收旧 EnvironmentResource；未登记的旧后端按[该模式的清理说明](02_queue_selfhost_mode/README.md#清理资源)先回收：
 
 ```bash
 python 01_direct_mode/run.py cleanup
@@ -343,7 +343,7 @@ flowchart LR
 - `/list-apps` 不包含 `harness_agent`：检查 Direct Runtime 镜像；通常是 Runtime 不兼容或选错了 Endpoint。
 - 会话事件流没有工具结果：SelfHosted 检查自建 Dispatcher 和目标 EnvironmentId；Queue Cloud 检查平台 Dispatcher 是否已为账号开通。
 - 事件流中断：先查看本轮事件及会话状态，再决定是否重发，避免重复执行。
-- 结束后运行对应案例的 `cleanup`。Route 和 IAM 角色可能被其他样例共用，因此保留；SelfHosted Dispatcher 和 Tool 模板须先按案例说明清理。
+- 结束后运行对应案例的 `cleanup`。Route 和 IAM 角色可能被其他样例共用，因此保留；SelfHosted 后端按本轮状态回收。
 
 ## 代码许可
 

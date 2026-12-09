@@ -25,7 +25,7 @@ MANAGED_ENVS = {
 
 
 def _mcp_servers(entries):
-    """校验 MCP，并生成 CreateAgent / UpdateAgent 的 Payload.mcpServers。
+    """校验 MCP，生成共享连接配置供各模式的 Agent 请求转换使用。
 
     输入：远程 URL 配置或平台 MCPServiceId 引用，兼容 API 字段拼写。
     输出：保留服务名称的 Agent 配置，不生成 Runtime 环境变量。
@@ -184,7 +184,7 @@ def _mcp_servers(entries):
 
 
 def _skills(entries):
-    """将技能转换为 CreateAgent / UpdateAgent 的 Payload.skills 对象数组。
+    """将技能转换为共享对象数组供各模式的 Agent 请求转换使用。
 
     输入：custom / anthropic 引用或 external_skill_package 对象。
     输出：统一 API 字段，不把技能选择写入 Runtime。
@@ -286,7 +286,7 @@ def configure_integrations(config, mode, *, require_model_key=False):
     """转换配置，不修改 YAML 或向工具 Worker 注入模型密钥。
 
     输入：已校验的资源配置及模式。
-    输出：模型、Skill 和 MCP 写入 Agent Payload。
+    输出：Direct 写入 Agent Payload，Queue 转为 akx 独立执行字段。
     凭据：显式 MODEL_API_KEY 保留在 Runtime 环境变量，不复制到 Agent。
     冲突：其他能力配置必须写在 agent 下，不能通过 runtime_template.envs 覆盖。
     """
@@ -299,14 +299,12 @@ def configure_integrations(config, mode, *, require_model_key=False):
             + ", ".join(conflicts)
         )
     envs = dict(config.runtime_template.envs)
-    envs.update(
-        {
-            "MODEL_AGENT_NAME": config.model_id,
-            "MODEL_AGENT_PROVIDER": provider,
-        }
-    )
     if direct:
-        envs["MODEL_PROVIDER"] = provider
+        envs.update(
+            MODEL_AGENT_NAME=config.model_id,
+            MODEL_AGENT_PROVIDER=provider,
+            MODEL_PROVIDER=provider,
+        )
     elif require_model_key and not config.model_api_key_name:
         raise RuntimeError("Queue 模式必须填写 agent.model[0].apiKeyName")
     servers = _mcp_servers(config.harness.mcp_servers)
