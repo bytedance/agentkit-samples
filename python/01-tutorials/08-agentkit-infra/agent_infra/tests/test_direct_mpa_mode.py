@@ -129,6 +129,7 @@ class DirectMpaModeTests(unittest.TestCase):
             "create-database",
             "create-environment",
             "create-agent",
+            "update-agent",
             "create-openviking",
             "create-runtime-template",
             "bind-feishu",
@@ -330,14 +331,20 @@ class DirectMpaModeTests(unittest.TestCase):
                     create_agent_call["Description"], "精品咖啡品鉴与冲煮顾问"
                 )
                 self.assertEqual(create_agent_call["EnvironmentId"], "env-1")
-                self.assertTrue(
-                    create_agent_call["Tools"][0]["DefaultConfig"]["Enabled"]
-                )
+                for legacy_field in (
+                    "Model",
+                    "System",
+                    "Tools",
+                    "McpServers",
+                    "Skills",
+                ):
+                    self.assertNotIn(legacy_field, create_agent_call)
+                payload = create_agent_call["Payload"]
+                self.assertEqual(payload["tools"], config.harness.tools)
+                self.assertEqual(payload["model"][0]["model"], "doubao-seed-evolving")
                 self.assertEqual(
-                    create_agent_call["Tools"][0]["DefaultConfig"]["PermissionPolicy"][
-                        "Type"
-                    ],
-                    "always_allow",
+                    payload["model"][0]["apiKey"],
+                    explicit_agent_val if label == "agent.model[0].apiKey" else "",
                 )
                 self.assertEqual(state["resources"]["agent"]["id"], "ag-1")
                 self.assertEqual(state["resources"]["model_key"]["owned"], False)
@@ -1578,11 +1585,9 @@ class DirectMpaModeTests(unittest.TestCase):
                 }
             raise AssertionError(action)
 
-        buf = io.StringIO()
         with (
             patch.object(client, "call", side_effect=fake_call),
             patch.object(client, "call_agentkit", side_effect=fake_agentkit),
-            patch("sys.stdout", buf),
         ):
             mpa.step_create_agent(
                 client,
@@ -1596,7 +1601,6 @@ class DirectMpaModeTests(unittest.TestCase):
                 skip_model_probe=True,
             )
 
-        self.assertIn("保持原 Tools 配置不变", buf.getvalue())
         self.assertEqual(state["resources"]["agent"]["id"], "ag-user-1")
         self.assertFalse(state["resources"]["agent"]["owned"])
         self.assertEqual(state["resources"]["skill_space"]["id"], "ss-user-1")
@@ -1733,7 +1737,7 @@ class DirectMpaModeTests(unittest.TestCase):
                     "Name": "direct-agent",
                     "AgentVersion": 2,
                     "Status": "Active",
-                    "Tools": mpa._mpa_tools(),
+                    "Payload": {"version": "v1", "tools": []},
                 }
             if action == "GetSkillSpace":
                 return {
@@ -1975,6 +1979,331 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertIn("aidap:DeleteWorkspace", actions)
         self.assertNotIn("ArchiveAgent", actions)
         self.assertNotIn("DeleteSkillSpace", actions)
+
+    def test_create_agent_reuses_full_config_yaml_payload(self) -> None:
+        """CreateAgent 完整透传 config.yaml 的 agent Payload（model/skills/mcpServers/tools/soul/webSearch）且凭据不落盘。"""
+        model_val = _rand_val("model")
+        mcp_hdr_val = _rand_val("mcp")
+        model_env_name = "TEST_MPA_MODEL_ENV"
+        mcp_env_name = "TEST_MPA_MCP_ENV"
+        model_env_ref = f"${{{model_env_name}}}"
+        mcp_auth_ref = f"Bearer ${{{mcp_env_name}}}"
+        raw = yaml.safe_load(
+            config_module.EXAMPLE_CONFIG_PATH.read_text(encoding="utf-8")
+        )
+        raw["volcengine"]["access_key"] = _rand_val("ak")
+        raw["volcengine"]["secret_key"] = _rand_val("sk")
+        custom_tools = [
+            {
+                "Type": "agent_toolset_20260401",
+                "DefaultConfig": {
+                    "Enabled": True,
+                    "PermissionPolicy": {"Type": "always_allow"},
+                },
+            }
+        ]
+        raw["agent"].update(
+            {
+                "version": "v1",
+                "systemPrompt": "你是一个咖啡知识专家智能体。请分析用户目标，按步骤完成任务并清晰说明结果。",
+                "soul": "严谨、克制",
+                "model": [
+                    {
+                        "model": "doubao-seed-2-1-turbo-260628",
+                        "modelBaseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+                        "apiKey": model_env_ref,
+                        "apiKeyName": "",
+                    },
+                    {
+                        "model": "doubao-seed-2-0-pro-260215",
+                        "modelBaseUrl": "https://example.org/api/v3",
+                        "apiKey": "",
+                        "apiKeyName": "",
+                    },
+                ],
+                "skills": [
+                    {
+                        "type": "external_skill_package",
+                        "source": "public_url",
+                        "url": "https://api.skillhub.cn/api/v1/download?slug=%40ake%2Fdev-god",
+                        "version": "v1",
+                    }
+                ],
+                "mcpServers": [
+                    {
+                        "name": "deepwiki",
+                        "url": "https://mcp.deepwiki.com/mcp",
+                        "protocol": "streamable_http",
+                    },
+                    {
+                        "name": "thinking",
+                        "url": "https://example.com/mcp",
+                        "headers": {
+                            "Authorization": mcp_auth_ref,
+                            "x-extra": "coffee",
+                        },
+                    },
+                ],
+                "tools": custom_tools,
+                "knowledge": [{"id": "kb-coffee-1"}],
+                "webSearch": True,
+            }
+        )
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    model_env_name: model_val,
+                    mcp_env_name: mcp_hdr_val,
+                },
+            ),
+            patch.object(config_module, "_read_yaml", return_value=raw),
+        ):
+            config = config_module.validated_config(
+                require_model_key_name=False, require_credentials=True
+            )
+            client = mpa_client.VolcServiceClient(config.control)
+            state = self._new_state(client)
+            state["resources"]["environment"] = {"id": "env-1", "status": "Active"}
+
+            captured_create: list[dict] = []
+
+            def fake_call(svc, action, params=None, **_kw):
+                if svc == "sts" and action == "GetCallerIdentity":
+                    return {"AccountId": "210001"}
+                raise AssertionError((svc, action))
+
+            def fake_agentkit(action, body=None, **_kw):
+                if action == "CreateAgent":
+                    captured_create.append(deepcopy(body or {}))
+                    return {
+                        "AgentID": "ag-payload-1",
+                        "Name": "mpa-demo-agent",
+                        "AgentVersion": 1,
+                        "Status": "Active",
+                    }
+                if action == "ListSkillSpaces":
+                    return {
+                        "Items": [{"Id": "ss-1", "Name": body["Filter"]["Name"]}],
+                        "TotalCount": 1,
+                    }
+                raise AssertionError(action)
+
+            with (
+                patch.object(client, "call", side_effect=fake_call),
+                patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            ):
+                mpa.step_create_agent(
+                    client,
+                    state,
+                    config,
+                    {"model": "doubao-seed-override"},
+                    skip_model_probe=True,
+                )
+
+        req = captured_create[0]
+        for legacy_field in ("Model", "System", "Tools", "McpServers", "Skills"):
+            self.assertNotIn(legacy_field, req)
+        payload = req["Payload"]
+        self.assertEqual(payload["version"], "v1")
+        self.assertEqual(
+            payload["systemPrompt"],
+            "你是一个咖啡知识专家智能体。请分析用户目标，按步骤完成任务并清晰说明结果。",
+        )
+        self.assertEqual(payload["soul"], "严谨、克制")
+        self.assertEqual(
+            payload["model"],
+            [
+                {
+                    "model": "doubao-seed-override",
+                    "modelBaseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+                    "apiKey": model_val,
+                    "apiKeyName": "",
+                },
+                {
+                    "model": "doubao-seed-2-0-pro-260215",
+                    "modelBaseUrl": "https://example.org/api/v3",
+                    "apiKey": "",
+                    "apiKeyName": "",
+                },
+            ],
+        )
+        self.assertEqual(payload["skills"], raw["agent"]["skills"])
+        self.assertEqual(
+            payload["mcpServers"],
+            [
+                {
+                    "name": "deepwiki",
+                    "url": "https://mcp.deepwiki.com/mcp",
+                    "protocol": "streamable_http",
+                },
+                {
+                    "name": "thinking",
+                    "url": "https://example.com/mcp",
+                    "protocol": "streamable_http",
+                    "headers": {
+                        "Authorization": f"Bearer {mcp_hdr_val}",
+                        "x-extra": "coffee",
+                    },
+                },
+            ],
+        )
+        self.assertEqual(payload["tools"], custom_tools)
+        self.assertEqual(payload["knowledge"], [{"id": "kb-coffee-1"}])
+        self.assertTrue(payload["webSearch"])
+        # original config dataclass must remain unmutated by model override
+        self.assertEqual(
+            config.harness.models[0]["model"], "doubao-seed-2-1-turbo-260628"
+        )
+        state_text = self.state_file.read_text(encoding="utf-8")
+        self.assertNotIn(model_val, state_text)
+        self.assertNotIn(mcp_hdr_val, state_text)
+
+    def test_update_agent_syncs_payload_and_guards_reused_agent(self) -> None:
+        """update-agent 对比 Payload 按需更新自建 Agent，拒绝 agent_loop 变更与外部复用 Agent。"""
+        model_val = _rand_val("model")
+        config = _fake_config(explicit_model_val=model_val)
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"]["agent"] = {"id": "ag-owned-1", "version": 1, "owned": True}
+        settings = {"model": config.model_id, "agent_id": ""}
+        desired = mpa._mpa_agent_configuration(config, settings)
+
+        # 1. Payload 一致（忽略服务端补充的 effort 字段）时不触发 UpdateAgent
+        server_payload = deepcopy(desired["Payload"])
+        server_payload["model"][0]["effort"] = ""
+        agentkit_calls: list[tuple[str, dict]] = []
+
+        def fake_call(svc, action, *_a, **_k):
+            if svc == "sts" and action == "GetCallerIdentity":
+                return {"AccountId": "210001"}
+            raise AssertionError((svc, action))
+
+        def fake_agentkit_noop(action, body=None, **_kw):
+            agentkit_calls.append((action, deepcopy(body or {})))
+            if action == "GetAgent":
+                return {
+                    "AgentID": "ag-owned-1",
+                    "AgentVersion": 1,
+                    "AgentLoop": "adk",
+                    "Status": "Active",
+                    "Payload": server_payload,
+                }
+            raise AssertionError(action)
+
+        with (
+            patch.object(client, "call", side_effect=fake_call),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit_noop),
+        ):
+            mpa.step_update_agent(client, state, config, settings)
+        self.assertEqual([a for a, _ in agentkit_calls], ["GetAgent"])
+        self.assertEqual(state["resources"]["agent"]["version"], 1)
+
+        # 2. mcpServers / tools / systemPrompt 变化时调用 UpdateAgent 传完整 Payload 并递增版本
+        agentkit_calls.clear()
+        old_payload = deepcopy(desired["Payload"])
+        old_payload["mcpServers"] = []
+        old_payload["systemPrompt"] = "old prompt"
+
+        def fake_agentkit_update(action, body=None, **_kw):
+            agentkit_calls.append((action, deepcopy(body or {})))
+            if action == "GetAgent":
+                return {
+                    "AgentID": "ag-owned-1",
+                    "AgentVersion": 1,
+                    "AgentLoop": "adk",
+                    "Status": "Active",
+                    "Payload": old_payload,
+                }
+            if action == "UpdateAgent":
+                return {
+                    "AgentID": "ag-owned-1",
+                    "AgentVersion": 2,
+                    "Status": "Active",
+                }
+            raise AssertionError(action)
+
+        with (
+            patch.object(client, "call", side_effect=fake_call),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit_update),
+        ):
+            mpa.step_update_agent(client, state, config, settings)
+        update_req = next(b for a, b in agentkit_calls if a == "UpdateAgent")
+        self.assertEqual(update_req["AgentID"], "ag-owned-1")
+        self.assertEqual(update_req["AgentVersion"], 1)
+        self.assertEqual(update_req["Payload"], desired["Payload"])
+        self.assertEqual(state["resources"]["agent"]["version"], 2)
+
+        # 3. agent_loop 不匹配拒绝更新
+        with (
+            patch.object(client, "call", side_effect=fake_call),
+            patch.object(
+                client,
+                "call_agentkit",
+                return_value={
+                    "AgentID": "ag-owned-1",
+                    "AgentVersion": 2,
+                    "AgentLoop": "codex",
+                    "Status": "Active",
+                    "Payload": old_payload,
+                },
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "agent_loop"):
+                mpa.step_update_agent(client, state, config, settings)
+
+        # 4. 外部复用 Agent (owned=False) 拒绝通过 update-agent 修改
+        state_reused = self._new_state(client)
+        state_reused["resources"]["agent"] = {
+            "id": "ag-external-1",
+            "version": 3,
+            "owned": False,
+        }
+        with patch.object(client, "call", side_effect=fake_call):
+            with self.assertRaisesRegex(RuntimeError, "不会修改外部 Agent"):
+                mpa.step_update_agent(
+                    client, state_reused, config, {"model": config.model_id}
+                )
+
+        # 5. step_create_agent 续跑自建 Agent 时发现 Payload 漂移并处理 409 回读确认
+        agentkit_calls.clear()
+        get_count = 0
+
+        def fake_agentkit_resume_409(action, body=None, **_kw):
+            nonlocal get_count
+            agentkit_calls.append((action, deepcopy(body or {})))
+            if action == "GetAgent":
+                get_count += 1
+                return {
+                    "AgentID": "ag-owned-1",
+                    "AgentVersion": 2 if get_count == 1 else 3,
+                    "AgentLoop": "adk",
+                    "Status": "Active",
+                    "Payload": old_payload if get_count == 1 else desired["Payload"],
+                }
+            if action == "UpdateAgent":
+                raise HarnessInfraError(
+                    "UpdateAgent", "Conflict", "version mismatch", status_code=409
+                )
+            if action == "ListSkillSpaces":
+                return {
+                    "Items": [{"Id": "ss-1", "Name": body["Filter"]["Name"]}],
+                    "TotalCount": 1,
+                }
+            raise AssertionError(action)
+
+        with (
+            patch.object(client, "call", side_effect=fake_call),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit_resume_409),
+        ):
+            mpa.step_create_agent(
+                client, state, config, settings, skip_model_probe=True
+            )
+        self.assertEqual(state["resources"]["agent"]["version"], 3)
+        self.assertEqual(
+            [a for a, _ in agentkit_calls],
+            ["GetAgent", "UpdateAgent", "GetAgent", "ListSkillSpaces"],
+        )
 
 
 if __name__ == "__main__":

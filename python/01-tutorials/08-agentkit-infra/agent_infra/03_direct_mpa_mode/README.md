@@ -4,7 +4,7 @@
 
 - **Main Runtime**：通过 `CreateRuntimeTemplate` 部署 `mpa_agent`，并按平台限制自动完成二阶段 `UpdateRuntime(ReleaseEnable=True)` 全量环境变量发布与标签配置。
 - **Cloud Worker Sandbox**：通过 `CreateEnvironment(Type=Cloud)` + `UpdateTool(Port=8000)` + `CreateAPIKey` 为 Main 提供远程执行沙箱。
-- **Agent 与 SkillSpace**：通过 `CreateAgent`（开启 `agent_toolset_20260401` 全工具）和 `CreateSkillSpace` 管理模型、提示词与技能空间；**模型 Key 优先复用 `config.yaml` 显式配置**，留空时自动签发 Ark Key。
+- **Agent 与 SkillSpace**：`CreateAgent` / `UpdateAgent` 完整复用 `config.yaml` 中 `agent:` 配置作为 `Payload`（透传 `version`、`systemPrompt`、`soul`、`model`、`tools`、`mcpServers`、`skills`、`knowledge`、`webSearch`），并支持 `CreateSkillSpace` 管理技能空间及通过 `update-agent` 增量同步；**模型 Key 优先复用 `config.yaml` 显式配置**，留空时自动签发 Ark Key。
 - **OpenViking 记忆/知识库（默认开启，可关闭）**：在 `cn-beijing` 自动调用 `vikingdb:CreateOpenVikingCollection` 建库并轮询至 `READY`，获取数据面 API Key 后注入 Main Runtime（`OPENVIKING_ENABLED=true`）；支持通过 `mpa.openviking.enabled: false` 或 `--disable-openviking` 关闭，且 `cleanup` 时按保留资源策略不自动删除。
 - **独立数据库**：通过 AIDAP Serverless PG 创建专属工作区与 `aidb` 数据库并完成 TLS 探活。
 - **默认不绑定飞书**：`create-mpa` 默认跳过飞书扫码绑定，可通过 `--bind-feishu` 或单独执行 `bind-feishu` 按需开启。
@@ -72,7 +72,8 @@ python run.py create-mpa --bind-feishu
 | 1 | `python run.py create-route` | 选定独享网关并复用/创建 Account Endpoint（`CreateRoute`） |
 | 2 | `python run.py create-database` | 创建 AIDAP Serverless PG (`aidb`) 并执行 TLS 探活 |
 | 3 | `python run.py create-environment` | 锁定 Worker 镜像、创建 Cloud Environment、配置 Tool 8000 并签发 Worker API Key |
-| 4 | `python run.py create-agent` | 复用或创建模型 Key、执行 `CreateAgent`（或 `--agent-id` 只读复用）与 `CreateSkillSpace`（或 `--skill-space-id` 只读复用） |
+| 4 | `python run.py create-agent` | 复用或创建模型 Key、按 `config.yaml` 完整 `agent` Payload 执行 `CreateAgent`（或 `--agent-id` 只读复用）与 `CreateSkillSpace`（或 `--skill-space-id` 只读复用） |
+| 4b | `python run.py update-agent` | （可选）修改 `config.yaml` 中 `agent` 字段后，对比并更新本轮自建 Agent 的完整 `Payload`（拒绝修改 `--agent-id` 复用的外部 Agent） |
 | 5 | `python run.py create-openviking` | （默认开启）调用 `vikingdb:CreateOpenVikingCollection` 建库并获取数据面 API Key（可用 `--disable-openviking` 跳过；若跳过步骤 4 可直接传 `--agent-id`） |
 | 6 | `python run.py create-runtime-template` | 准备共享 MPA IAM Role、调用 `CreateRuntimeTemplate` 并自动完成二阶段 `UpdateRuntime` 发布与 `/health` 检查（若跳过步骤 4 可直接传 `--agent-id` / `--skill-space-id`） |
 | 7 | `python run.py bind-feishu` | （可选）生成本地二维码页面完成飞书扫码绑定与诊断校验 |

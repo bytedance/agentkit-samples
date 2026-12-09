@@ -48,7 +48,6 @@ from mpa_client import (  # noqa: E402
 
 from common.clients import HarnessInfraError  # noqa: E402
 from common.config import _read_yaml, validated_config  # noqa: E402
-from common.configuration import _skills  # noqa: E402
 from common.state import (  # noqa: E402
     emit,
     load_state,
@@ -62,7 +61,11 @@ from common.state import (  # noqa: E402
     wait_progress,
     wait_until,
 )
-from common.workflow import _list_all  # noqa: E402
+from common.workflow import (  # noqa: E402
+    _list_all,
+    agent_configuration,
+    agent_configuration_matches,
+)
 
 MODE = "direct-mpa"
 STATE_DIR = ROOT / ".local" / MODE
@@ -104,7 +107,6 @@ _ENV_REF_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _NAME_RE = re.compile(r"[a-z][a-z0-9-]{3,39}")
 _GATEWAY_ID_RE = re.compile(r"g-[a-zA-Z0-9-]{1,126}")
 _RESOURCE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
-_TOOLSET_TYPE = "agent_toolset_20260401"
 OPENVIKING_DATA_URL = "https://api.vikingdb.cn-beijing.volces.com/openviking"
 OPENVIKING_SUPPORTED_REGION = "cn-beijing"
 _OPENVIKING_RESOURCE_ID_RE = re.compile(r"^ov-[A-Za-z0-9_-]{1,125}$")
@@ -147,9 +149,10 @@ DRY_RUN_PLANS = {
     ),
     "create-agent": (
         "复用 config.yaml 显式模型 Key（缺失时 ark:CreateApiKey）→ 模型探活 → "
-        "CreateAgent(Tools always_allow) / 或 --agent-id 复用 → "
+        "CreateAgent(完整 config.yaml Payload) / 或 --agent-id 复用 → "
         "复用/CreateSkillSpace（或 --skill-space-id 复用）"
     ),
+    "update-agent": "GetAgent 回读当前版本 → 对比 config.yaml 完整 Agent Payload → 按需调用 UpdateAgent",
     "create-openviking": (
         "vikingdb:CreateOpenVikingCollection → GetOpenVikingCollection READY → "
         "AccessOpenVikingApiKey（默认开启，仅支持 cn-beijing，可用 --disable-openviking 关闭）"
@@ -469,33 +472,6 @@ def bootstrap_environment(values: dict[str, str]) -> dict[str, str]:
     if values.get("PGHOST"):
         filtered["DATABASE_POSTGRESQL_HOST"] = values["PGHOST"]
     return filtered
-
-
-def _mpa_tools() -> list[dict[str, Any]]:
-    return [
-        {
-            "Type": _TOOLSET_TYPE,
-            "DefaultConfig": {
-                "Enabled": True,
-                "PermissionPolicy": {"Type": "always_allow"},
-            },
-        }
-    ]
-
-
-def _normalize_tools(tools: Any) -> list[Any]:
-    def walk(value: Any) -> Any:
-        if isinstance(value, dict):
-            return {
-                re.sub(r"(?<!^)(?=[A-Z])", "_", str(k)).lower(): walk(v)
-                for k, v in value.items()
-                if v is not None and v != [] and v != {}
-            }
-        if isinstance(value, list):
-            return [walk(item) for item in value]
-        return value
-
-    return [walk(tool) for tool in (tools or [])]
 
 
 def ensure_account_id(
@@ -1165,27 +1141,25 @@ def _ensure_skill_space(
     return sid
 
 
-def _agent_skills(entries: list[Any]) -> list[dict[str, Any]]:
-    """将 common.configuration._skills 输出转换为 CreateAgent / UpdateAgent 所需的 PascalCase Skills。"""
-    reverse = {
-        "type": "Type",
-        "source": "Source",
-        "url": "Url",
-        "skillId": "SkillId",
-        "version": "Version",
-    }
-    return [
-        {reverse.get(key, key): value for key, value in item.items()}
-        for item in _skills(entries)
-    ]
+def _mpa_agent_configuration(config: Any, settings: dict[str, Any]) -> dict[str, Any]:
+    """复用共享 Agent Payload 构建逻辑，并应用可选的 --model 覆盖。"""
+    desired = copy.deepcopy(agent_configuration(config))
+    model_override = str(settings.get("model") or "").strip()
+    models = desired["Payload"].get("model")
+    if (
+        model_override
+        and isinstance(models, list)
+        and models
+        and isinstance(models[0], dict)
+    ):
+        models[0]["model"] = model_override
+    return desired
 
 
 def _bind_existing_agent(
     client: VolcServiceClient,
     state: dict[str, Any],
     agent_id: str,
-    *,
-    json_output: bool = False,
 ) -> str:
     """只读核验并绑定用户指定的已有 Active Agent，绝不覆盖修改或标记 owned。"""
     if not _RESOURCE_ID_RE.fullmatch(agent_id):
@@ -1201,14 +1175,6 @@ def _bind_existing_agent(
         raise RuntimeError(f"GetAgent 返回的 AgentID 与指定值不一致：{returned_id}")
     if current.get("Status") != "Active":
         raise RuntimeError(f"指定的 Agent {agent_id} 状态异常：{current.get('Status')}")
-    if (
-        _normalize_tools(current.get("Tools")) != _normalize_tools(_mpa_tools())
-        and not json_output
-    ):
-        print(
-            f"提示：复用已有 Agent {agent_id}（跳过 CreateAgent/UpdateAgent），保持原 Tools 配置不变。",
-            flush=True,
-        )
     owned = (
         bool(recorded.get("owned", False)) if recorded.get("id") == agent_id else False
     )
@@ -1266,6 +1232,83 @@ def _bind_existing_skill_space(
     return skill_space_id
 
 
+def _sync_owned_agent_payload(
+    client: VolcServiceClient,
+    state: dict[str, Any],
+    config: Any,
+    settings: dict[str, Any],
+    *,
+    agent_id: str,
+    require_agent_loop_match: bool = False,
+) -> tuple[int, bool]:
+    """回读当前 Active Agent，对比完整 config.yaml Payload，仅在有差异时调用 UpdateAgent。"""
+    current = client.call_agentkit("GetAgent", {"AgentID": agent_id})
+    returned_id = str(current.get("AgentID") or "").strip()
+    if returned_id and returned_id != agent_id:
+        raise RuntimeError(f"GetAgent 返回的 AgentID 与指定值不一致：{returned_id}")
+    if current.get("Status") != "Active":
+        raise RuntimeError(f"Agent {agent_id} 状态异常：{current.get('Status')}")
+    version = current.get("AgentVersion")
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise RuntimeError("GetAgent 缺少有效的 AgentVersion，无法更新 Agent")
+    if (
+        require_agent_loop_match
+        and current.get("AgentLoop")
+        and current.get("AgentLoop") != config.harness.agent_loop
+    ):
+        raise RuntimeError(
+            "agent.agent_loop 仅支持创建时设置，不能通过 update-agent 修改"
+        )
+
+    desired = _mpa_agent_configuration(config, settings)
+    if agent_configuration_matches(current, desired):
+        update_resource(state, "agent", {"version": version, "status": "Active"})
+        return version, False
+
+    try:
+        updated = client.call_agentkit(
+            "UpdateAgent",
+            {
+                "AgentID": agent_id,
+                "AgentVersion": version,
+                "ClientToken": uuid.uuid4().hex,
+                **desired,
+            },
+        )
+    except HarnessInfraError as exc:
+        if exc.status_code != 409:
+            raise
+        recheck = client.call_agentkit("GetAgent", {"AgentID": agent_id})
+        if not agent_configuration_matches(recheck, desired):
+            raise
+        recheck_version = recheck.get("AgentVersion")
+        if (
+            not isinstance(recheck_version, int)
+            or isinstance(recheck_version, bool)
+            or recheck_version < 1
+        ):
+            raise RuntimeError(
+                "GetAgent 缺少有效的 AgentVersion，无法更新 Agent"
+            ) from exc
+        update_resource(
+            state, "agent", {"version": recheck_version, "status": "Active"}
+        )
+        return recheck_version, True
+
+    updated_id = str(updated.get("AgentID") or "").strip()
+    new_version = updated.get("AgentVersion")
+    if (
+        (updated_id and updated_id != agent_id)
+        or updated.get("Status") != "Active"
+        or not isinstance(new_version, int)
+        or isinstance(new_version, bool)
+        or new_version <= version
+    ):
+        raise RuntimeError("UpdateAgent 未返回当前 Active Agent 的新版本")
+    update_resource(state, "agent", {"version": new_version, "status": "Active"})
+    return new_version, True
+
+
 def step_create_agent(
     client: VolcServiceClient,
     state: dict[str, Any],
@@ -1275,7 +1318,7 @@ def step_create_agent(
     skip_model_probe: bool = False,
     json_output: bool = False,
 ) -> None:
-    """步骤 4：准备模型 Key、创建或复用 Agent（CreateAgent / --agent-id）及 SkillSpace。"""
+    """步骤 4：准备模型 Key、创建或复用 Agent（CreateAgent Payload / --agent-id）及 SkillSpace。"""
     emit(
         "step",
         "准备模型 Key、CreateAgent 与 SkillSpace",
@@ -1288,76 +1331,26 @@ def step_create_agent(
 
     _resolve_model_key(client, state, config, settings, skip_probe=skip_model_probe)
 
-    desired_tools = _mpa_tools()
-    model_obj: dict[str, Any] = {
-        "Id": settings["model"],
-        "BaseUrl": config.model_base_url,
-    }
-    if config.model_api_key_name:
-        model_obj["ApiKeyName"] = config.model_api_key_name
-    skills_cfg = _agent_skills(config.harness.skills)
-    system_prompt = config.harness.system_prompt or "MPA runtime configuration"
-
     requested_agent_id = str(settings.get("agent_id") or "").strip()
     requested_skill_space_id = str(settings.get("skill_space_id") or "").strip()
     recorded_agent = state["resources"].get("agent") or {}
     agent_id = recorded_agent.get("id")
     if requested_agent_id:
-        agent_id = _bind_existing_agent(
-            client, state, requested_agent_id, json_output=json_output
-        )
+        agent_id = _bind_existing_agent(client, state, requested_agent_id)
     elif agent_id:
         if recorded_agent.get("owned") is False:
-            agent_id = _bind_existing_agent(
-                client, state, str(agent_id), json_output=json_output
-            )
+            agent_id = _bind_existing_agent(client, state, str(agent_id))
         else:
-            current = client.call_agentkit("GetAgent", {"AgentID": agent_id})
-            if current.get("Status") != "Active":
-                raise RuntimeError(
-                    f"Agent {agent_id} 状态异常：{current.get('Status')}"
-                )
-            if _normalize_tools(current.get("Tools")) != _normalize_tools(
-                desired_tools
-            ):
-                version = current.get("AgentVersion")
-                if (
-                    not isinstance(version, int)
-                    or isinstance(version, bool)
-                    or version < 1
-                ):
-                    raise RuntimeError(
-                        "GetAgent 缺少有效的 AgentVersion，无法更新 Tools"
-                    )
-                try:
-                    updated = client.call_agentkit(
-                        "UpdateAgent",
-                        {
-                            "AgentID": agent_id,
-                            "AgentVersion": version,
-                            "Model": model_obj,
-                            "System": system_prompt,
-                            "Tools": desired_tools,
-                            "McpServers": [],
-                            "Skills": skills_cfg,
-                            "ClientToken": uuid.uuid4().hex,
-                        },
-                    )
-                    version = updated.get("AgentVersion", version)
-                except HarnessInfraError as exc:
-                    if exc.status_code != 409:
-                        raise
-                    recheck = client.call_agentkit("GetAgent", {"AgentID": agent_id})
-                    if _normalize_tools(recheck.get("Tools")) != _normalize_tools(
-                        desired_tools
-                    ):
-                        raise
-                    version = recheck.get("AgentVersion", version)
-                update_resource(
-                    state, "agent", {"version": version, "status": "Active"}
-                )
+            _sync_owned_agent_payload(
+                client,
+                state,
+                config,
+                settings,
+                agent_id=str(agent_id),
+            )
     else:
         env = _require_resource(state, "environment", "create-environment")
+        desired = _mpa_agent_configuration(config, settings)
         agent_name = (
             str(settings.get("agent_name") or "").strip() or f"{deployment_name}-agent"
         )
@@ -1370,12 +1363,8 @@ def step_create_agent(
             {
                 "Name": agent_name,
                 "Description": agent_description,
-                "Model": model_obj,
+                **desired,
                 "AgentLoop": config.harness.agent_loop,
-                "System": system_prompt,
-                "Tools": desired_tools,
-                "McpServers": [],
-                "Skills": skills_cfg,
                 "EnvironmentId": env["id"],
                 "Metadata": {
                     "default_environment_id": env["id"],
@@ -1411,6 +1400,48 @@ def step_create_agent(
         json_output=json_output,
         agent_id=agent_id,
         skill_space_id=skill_space_id,
+    )
+
+
+def step_update_agent(
+    client: VolcServiceClient,
+    state: dict[str, Any],
+    config: Any,
+    settings: dict[str, Any],
+    *,
+    json_output: bool = False,
+) -> None:
+    """按共享 config.yaml 的 agent 配置更新当前自建 Agent Payload，拒绝修改外部复用 Agent。"""
+    emit("step", "更新 Agent Payload", json_output=json_output)
+    ensure_account_id(client, state)
+    recorded = state["resources"].get("agent") or {}
+    agent_id = str(recorded.get("id") or "")
+    if not agent_id:
+        raise RuntimeError("尚未创建 Agent，请先执行 create-agent 或 create-mpa")
+    requested_agent_id = str(settings.get("agent_id") or "").strip()
+    if requested_agent_id and requested_agent_id != agent_id:
+        raise RuntimeError(
+            f"当前部署已绑定 Agent {agent_id}，与指定的 --agent-id ({requested_agent_id}) 不一致"
+        )
+    if recorded.get("owned") is False:
+        raise RuntimeError(
+            f"当前绑定的 Agent {agent_id} 为外部复用资源，update-agent 不会修改外部 Agent"
+        )
+    version, updated = _sync_owned_agent_payload(
+        client,
+        state,
+        config,
+        settings,
+        agent_id=agent_id,
+        require_agent_loop_match=True,
+    )
+    emit(
+        "completed",
+        "Agent Payload 已更新" if updated else "Agent Payload 配置一致，保持不变",
+        json_output=json_output,
+        agent_id=agent_id,
+        version=version,
+        updated=updated,
     )
 
 
@@ -1543,7 +1574,7 @@ def step_create_openviking(
     account_id = ensure_account_id(client, state)
     requested_agent_id = str(settings.get("agent_id") or "").strip()
     if requested_agent_id:
-        _bind_existing_agent(client, state, requested_agent_id, json_output=json_output)
+        _bind_existing_agent(client, state, requested_agent_id)
     _require_resource(state, "agent", "create-agent 或传入 --agent-id")
     _, mpa_agent_id = compute_internal_identity(account_id, state["deployment_name"])
     project = (config.control.project_name or "default").strip() or "default"
@@ -1846,7 +1877,7 @@ def step_create_runtime_template(
     requested_agent_id = str(settings.get("agent_id") or "").strip()
     requested_skill_space_id = str(settings.get("skill_space_id") or "").strip()
     if requested_agent_id:
-        _bind_existing_agent(client, state, requested_agent_id, json_output=json_output)
+        _bind_existing_agent(client, state, requested_agent_id)
     if requested_skill_space_id:
         _bind_existing_skill_space(client, state, requested_skill_space_id)
     gateway = _require_resource(state, "exclusive_gateway", "create-route")
@@ -2864,6 +2895,14 @@ def execute(argv: list[str] | None = None) -> None:
                 config,
                 settings,
                 skip_model_probe=args.skip_model_probe,
+                json_output=args.json_output,
+            )
+        elif args.command == "update-agent":
+            step_update_agent(
+                client,
+                state,
+                config,
+                settings,
                 json_output=args.json_output,
             )
         elif args.command == "create-openviking":
