@@ -1,0 +1,1981 @@
+"""核验 03_direct_mpa_mode 的 dry-run、CreateRuntimeTemplate、CreateAgent、PG/Tag 与清理语义。"""
+
+from __future__ import annotations
+
+import io
+import os
+import stat
+import sys
+import unittest
+import uuid
+from contextlib import ExitStack
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock, patch
+
+import yaml
+
+AGENT_INFRA_DIR = Path(__file__).resolve().parents[1]
+MPA_DIR = AGENT_INFRA_DIR / "03_direct_mpa_mode"
+sys.path.insert(0, str(AGENT_INFRA_DIR))
+sys.path.insert(0, str(MPA_DIR))
+
+import mpa  # noqa: E402
+import mpa_client  # noqa: E402
+
+from common import config as config_module  # noqa: E402
+from common.clients import ControlConfig, HarnessInfraError  # noqa: E402
+
+
+def _rand_val(prefix: str = "sample") -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:12]}"
+
+
+def _fake_config(
+    *, explicit_model_val: str = "", runtime_model_val: str = ""
+) -> config_module.ExampleConfig:
+    raw = yaml.safe_load(config_module.EXAMPLE_CONFIG_PATH.read_text(encoding="utf-8"))
+    raw["volcengine"]["access_key"] = _rand_val("ak")
+    raw["volcengine"]["secret_key"] = _rand_val("sk")
+    if explicit_model_val:
+        raw["agent"]["model"][0]["apiKey"] = explicit_model_val
+    if runtime_model_val:
+        raw["runtime_template"]["envs"]["MODEL_API_KEY"] = runtime_model_val
+    with patch.object(config_module, "_read_yaml", return_value=raw):
+        return config_module.validated_config(
+            require_model_key_name=False, require_credentials=True
+        )
+
+
+def _gateway_row(gateway_id: str = "g-test-1", project: str = "gw-proj") -> dict:
+    return {
+        "GatewayInstanceId": gateway_id,
+        "Type": "Exclusive",
+        "Status": "Running",
+        "Region": "cn-beijing",
+        "GatewayInstanceTypes": ["RuntimeGateway"],
+        "EnablePublicNetwork": True,
+        "EnablePrivateNetwork": True,
+        "VpcId": "vpc-gw-1",
+        "Subnets": [{"SubnetId": "subnet-b"}, {"SubnetId": "subnet-a"}],
+        "ApigGatewayId": "apig-gw-1",
+        "ProjectName": project,
+    }
+
+
+class DirectMpaModeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.tmp_root = Path(self.tmpdir.name)
+        self.state_dir = self.tmp_root / ".local" / "direct-mpa"
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.state_file = self.state_dir / "resources.json"
+        self.config_file = self.tmp_root / "config.yaml"
+        self.raw_yaml = yaml.safe_load(
+            config_module.EXAMPLE_CONFIG_PATH.read_text(encoding="utf-8")
+        )
+        self.raw_yaml["volcengine"]["access_key"] = _rand_val("ak")
+        self.raw_yaml["volcengine"]["secret_key"] = _rand_val("sk")
+        self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
+
+        self.env_patch = patch.dict(
+            os.environ,
+            {
+                "HARNESS_INFRA_STATE": str(self.state_file),
+                "HARNESS_INFRA_CONFIG": str(self.config_file),
+                "HARNESS_INFRA_POLL_INTERVAL_SECONDS": "1",
+            },
+        )
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
+
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.stack.enter_context(patch.object(mpa, "STATE_DIR", self.state_dir))
+        self.stack.enter_context(
+            patch.object(mpa, "configure_paths", return_value=self.config_file)
+        )
+        self.stack.enter_context(patch("common.state.time.sleep"))
+        self.stack.enter_context(patch("mpa_client.time.sleep"))
+        self.stack.enter_context(patch("mpa.time.sleep"))
+
+    def _new_state(self, client: mpa_client.VolcServiceClient) -> dict:
+        self.state_file.unlink(missing_ok=True)
+        mpa.secrets_store().remove()
+        config = _fake_config()
+        return mpa.init_or_load_state(
+            client,
+            config,
+            {
+                "exclusive_gateway_id": "g-test-1",
+                "name": "mpa-demo",
+                "main_image": "registry.example/mpa:v1",
+                "worker_image": "registry.example/worker:v1",
+                "model": "doubao-seed-evolving",
+            },
+            create_if_missing=True,
+        )
+
+    def test_dry_run_all_commands(self) -> None:
+        """所有命令在缺失 config.yaml 且无网络时均可 --dry-run 预览并无副作用。"""
+        missing_cfg = self.tmp_root / "does-not-exist.yaml"
+        commands = [
+            "create-mpa",
+            "preflight",
+            "create-route",
+            "create-database",
+            "create-environment",
+            "create-agent",
+            "create-openviking",
+            "create-runtime-template",
+            "bind-feishu",
+            "verify-worker",
+            "create-session",
+            "run-sse",
+            "status",
+            "cleanup",
+        ]
+        with patch.object(mpa, "configure_paths", return_value=missing_cfg):
+            for cmd in commands:
+                with self.subTest(cmd=cmd):
+                    buf = io.StringIO()
+                    with patch("sys.stdout", buf):
+                        mpa.execute([cmd, "--dry-run"])
+                    self.assertIn(f"direct-mpa ({cmd})", buf.getvalue())
+                    self.assertFalse(missing_cfg.exists())
+
+    def test_exclusive_gateway_auto_discovery_and_ambiguity(self) -> None:
+        """单可用网关自动发现；0 个或多个可用网关明确报错并列出候选。"""
+        client = Mock()
+        client.control = ControlConfig(
+            _rand_val("ak"),
+            _rand_val("sk"),
+            "cn-beijing",
+            "agentkit",
+            "open.volcengineapi.com",
+        )
+
+        # 1 个就绪网关自动发现
+        def side_effect_one(action, body=None, **_kwargs):
+            if action == "ListGatewayInstances":
+                return {
+                    "Total": 1,
+                    "GatewayInstances": [_gateway_row("g-only", "proj-a")],
+                }
+            if action == "GetIMChannelGatewayStatus":
+                return {"Status": "RUNNING", "IMGatewayId": "im-1"}
+            raise AssertionError(action)
+
+        client.call_agentkit.side_effect = side_effect_one
+        gw = mpa.select_exclusive_gateway(client, "")
+        self.assertEqual(gw["id"], "g-only")
+        self.assertEqual(gw["subnet_ids"], ["subnet-a", "subnet-b"])
+        self.assertEqual(gw["gateway_project"], "proj-a")
+
+        # 2 个就绪网关报错并列出 ID
+        def side_effect_two(action, body=None, **_kwargs):
+            if action == "ListGatewayInstances":
+                return {
+                    "Total": 2,
+                    "GatewayInstances": [_gateway_row("g-one"), _gateway_row("g-two")],
+                }
+            if action == "GetIMChannelGatewayStatus":
+                return {"Status": "RUNNING", "IMGatewayId": "im-x"}
+            raise AssertionError(action)
+
+        client.call_agentkit.side_effect = side_effect_two
+        with self.assertRaisesRegex(RuntimeError, "g-one.*g-two"):
+            mpa.select_exclusive_gateway(client, "")
+
+        # 0 个可用网关报错
+        client.call_agentkit.side_effect = lambda action, body=None, **kw: {
+            "Total": 0,
+            "GatewayInstances": [],
+        }
+        with self.assertRaisesRegex(RuntimeError, "未发现就绪的独享"):
+            mpa.select_exclusive_gateway(client, "")
+
+    def test_create_route_reuses_or_creates_with_409_reconcile(self) -> None:
+        """create-route 使用独享网关 ApigGatewayId 调 CreateRoute，并在 409 时回读对账。"""
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+
+        list_calls = 0
+
+        def fake_agentkit(action, body=None, **_kwargs):
+            nonlocal list_calls
+            if action == "ListGatewayInstances":
+                return {"Total": 1, "GatewayInstances": [_gateway_row("g-test-1")]}
+            if action == "GetIMChannelGatewayStatus":
+                return {"Status": "RUNNING", "IMGatewayId": "im-1"}
+            if action == "ListEndpoints":
+                list_calls += 1
+                if list_calls == 1:
+                    return {"Items": []}
+                return {
+                    "Items": [
+                        {
+                            "EndpointId": "ep-409",
+                            "Name": "ep-name",
+                            "Status": "ready",
+                            "BaseUrl": "https://apig.example/",
+                        }
+                    ]
+                }
+            if action == "CreateRoute":
+                self.assertEqual(body, {"ApigGatewayId": "apig-gw-1"})
+                raise HarnessInfraError(
+                    "CreateRoute", "Conflict", "exists", status_code=409
+                )
+            raise AssertionError(action)
+
+        with (
+            patch.object(client, "call", return_value={"AccountId": "123456"}),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch(
+                "mpa._list_all",
+                side_effect=lambda _c, a, b=None: fake_agentkit(a, b)["Items"],
+            ),
+        ):
+            mpa.step_create_route(
+                client,
+                state,
+                config,
+                {"exclusive_gateway_id": "g-test-1", "name": "mpa-demo"},
+            )
+        self.assertEqual(state["resources"]["endpoint"]["id"], "ep-409")
+        self.assertEqual(
+            state["resources"]["endpoint"]["base_url"], "https://apig.example"
+        )
+        self.assertFalse(state["resources"]["endpoint"]["owned"])
+
+    def test_create_agent_reuses_explicit_model_key_and_uses_create_agent_api(
+        self,
+    ) -> None:
+        """显式配置模型 Key 时跳过 ark:CreateApiKey，并使用 CreateAgent 与 SkillSpace。"""
+        explicit_agent_val = _rand_val("agent")
+        explicit_env_val = _rand_val("env")
+        for label, cfg_kwargs, extra_env, expected_val in (
+            (
+                "agent.model[0].apiKey",
+                {"explicit_model_val": explicit_agent_val},
+                {},
+                explicit_agent_val,
+            ),
+            (
+                "runtime_template.envs.MODEL_API_KEY",
+                {"runtime_model_val": "${TEST_MPA_ARK_KEY}"},
+                {"TEST_MPA_ARK_KEY": explicit_env_val},
+                explicit_env_val,
+            ),
+        ):
+            with self.subTest(source=label), patch.dict(os.environ, extra_env):
+                config = _fake_config(**cfg_kwargs)
+                client = mpa_client.VolcServiceClient(config.control)
+                state = self._new_state(client)
+                state["resources"]["environment"] = {"id": "env-1", "status": "Active"}
+
+                calls: list[tuple[str, str, dict]] = []
+
+                def fake_call(svc, action, params=None, *, recorded=calls, **_kw):
+                    recorded.append((svc, action, params or {}))
+                    if svc == "sts" and action == "GetCallerIdentity":
+                        return {"AccountId": "210001"}
+                    raise AssertionError(f"unexpected {svc}:{action}")
+
+                def fake_agentkit(action, body=None, *, recorded=calls, **_kw):
+                    recorded.append(("agentkit", action, body or {}))
+                    if action == "CreateAgent":
+                        return {
+                            "AgentID": "ag-1",
+                            "Name": "mpa-demo-agent",
+                            "AgentVersion": 1,
+                            "Status": "Active",
+                        }
+                    if action == "ListSkillSpaces":
+                        return {"Items": [], "TotalCount": 0}
+                    if action == "CreateSkillSpace":
+                        return {"Id": "ss-1"}
+                    raise AssertionError(action)
+
+                probe_resp = Mock(status_code=200)
+                probe_resp.json.return_value = {
+                    "choices": [{"message": {"content": "OK"}}]
+                }
+                with (
+                    patch.object(client, "call", side_effect=fake_call),
+                    patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+                    patch("mpa.requests.post", return_value=probe_resp) as post_mock,
+                ):
+                    mpa.step_create_agent(
+                        client,
+                        state,
+                        config,
+                        {
+                            "model": "doubao-seed-evolving",
+                            "agent_name": "咖啡品鉴大师",
+                            "agent_description": "精品咖啡品鉴与冲煮顾问",
+                        },
+                    )
+
+                self.assertFalse(any(a == "CreateApiKey" for _, a, _ in calls))
+                self.assertFalse(any(a == "CreateHarness" for _, a, _ in calls))
+                create_agent_call = next(b for _, a, b in calls if a == "CreateAgent")
+                self.assertEqual(create_agent_call["Name"], "咖啡品鉴大师")
+                self.assertEqual(
+                    create_agent_call["Description"], "精品咖啡品鉴与冲煮顾问"
+                )
+                self.assertEqual(create_agent_call["EnvironmentId"], "env-1")
+                self.assertTrue(
+                    create_agent_call["Tools"][0]["DefaultConfig"]["Enabled"]
+                )
+                self.assertEqual(
+                    create_agent_call["Tools"][0]["DefaultConfig"]["PermissionPolicy"][
+                        "Type"
+                    ],
+                    "always_allow",
+                )
+                self.assertEqual(state["resources"]["agent"]["id"], "ag-1")
+                self.assertEqual(state["resources"]["model_key"]["owned"], False)
+                self.assertTrue(post_mock.called)
+                self.assertEqual(
+                    mpa.secrets_store().load()["model_api_key"], expected_val
+                )
+                self.assertNotIn(
+                    expected_val, self.state_file.read_text(encoding="utf-8")
+                )
+
+    def test_create_agent_auto_creates_ark_key_when_omitted(self) -> None:
+        """未显式提供模型 Key 时，自动调用 ark:CreateApiKey + GetRawApiKey 并探活。"""
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"]["environment"] = {"id": "env-1", "status": "Active"}
+        ark_val = _rand_val("ark")
+
+        def fake_call(svc, action, params=None, **_kw):
+            if svc == "sts" and action == "GetCallerIdentity":
+                return {"AccountId": "210001"}
+            if svc == "ark" and action == "CreateApiKey":
+                return {"Id": 9988}
+            if svc == "ark" and action == "GetRawApiKey":
+                self.assertEqual(params["Id"], 9988)
+                return {"ApiKey": ark_val}
+            raise AssertionError((svc, action))
+
+        def fake_agentkit(action, body=None, **_kw):
+            if action == "CreateAgent":
+                return {"AgentID": "ag-2", "AgentVersion": 1, "Status": "Active"}
+            if action == "ListSkillSpaces":
+                return {
+                    "Items": [{"Id": "ss-reused", "Name": body["Filter"]["Name"]}],
+                    "TotalCount": 1,
+                }
+            raise AssertionError(action)
+
+        probe_resp = Mock(status_code=200)
+        probe_resp.json.return_value = {"choices": [{"text": "OK"}]}
+        with (
+            patch.object(client, "call", side_effect=fake_call),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch("mpa.requests.post", return_value=probe_resp),
+        ):
+            mpa.step_create_agent(
+                client, state, config, {"model": "doubao-seed-evolving"}
+            )
+
+        self.assertEqual(state["resources"]["model_key"]["id"], "9988")
+        self.assertTrue(state["resources"]["model_key"]["owned"])
+        self.assertEqual(mpa.secrets_store().load()["model_api_key"], ark_val)
+        self.assertFalse(state["resources"]["skill_space"]["owned"])
+
+    def test_create_runtime_template_payload_and_reserved_env_filtering(self) -> None:
+        """验证 CreateRuntimeTemplate 字段适配、保留 env 过滤、二阶段发布与去除 O11Y 变量。"""
+        model_val = _rand_val("model")
+        pg_val = _rand_val("pg")
+        env_val = _rand_val("env")
+        mcp_val = _rand_val("mcp")
+        rt_val = _rand_val("rt")
+        config = _fake_config(explicit_model_val=model_val)
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"].update(
+            exclusive_gateway={
+                "id": "g-test-1",
+                "vpc_id": "vpc-gw-1",
+                "subnet_ids": ["subnet-a", "subnet-b"],
+                "apig_gateway_id": "apig-gw-1",
+                "gateway_project": "gw-project",
+            },
+            endpoint={
+                "id": "ep-1",
+                "base_url": "https://apig.example",
+                "status": "ready",
+            },
+            postgres={"id": "ws-1", "status": "Ready"},
+            environment={"id": "env-1", "status": "Active"},
+            tool={"id": "tool-1", "status": "Ready"},
+            api_key={"id": "key-1", "status": "active"},
+            model_key={"id": "config", "status": "reused", "owned": False},
+            agent={"id": "ag-1", "version": 1, "status": "Active"},
+            skill_space={"id": "ss-1", "status": "Ready", "owned": True},
+        )
+        mpa.secrets_store().save(
+            {
+                "pg": {
+                    "PGHOST": "pg.example.com",
+                    "PGPORT": "5432",
+                    "PGUSER": "user_admin",
+                    mpa_client.PG_PASS_KEY: pg_val,
+                    "PGDATABASE": "aidb",
+                    "PGSSLMODE": "require",
+                },
+                "environment_key": env_val,
+                "model_api_key": model_val,
+                "mcp_secret": mcp_val,
+            }
+        )
+
+        captured: dict = {}
+        get_count = 0
+
+        def fake_agentkit(action, body=None, *, project_name="", **_kw):
+            nonlocal get_count
+            if action == "CreateRuntimeTemplate":
+                captured["create_project"] = project_name
+                captured["create_body"] = deepcopy(body)
+                return {"RuntimeId": "rt-1", "Status": "Creating"}
+            if action == "GetRuntime":
+                get_count += 1
+                base_rt = {
+                    "RuntimeId": "rt-1",
+                    "Name": "mpa-demo-main",
+                    "Status": "Ready",
+                    "ArtifactUrl": "registry.example/mpa:v1",
+                    "RoleName": mpa.SHARED_MPA_ROLE_NAME,
+                    "GatewayMode": "Exclusive",
+                    "GatewayInstanceId": "g-test-1",
+                    "ApmplusEnable": True,
+                    "MaxConcurrency": 100,
+                    "AuthorizerConfiguration": {
+                        "KeyAuth": {
+                            "ApiKey": rt_val,
+                            "ApiKeyName": "Authorization",
+                            "ApiKeyLocation": "Header",
+                        }
+                    },
+                    "NetworkConfigurations": [
+                        {"NetworkType": "public", "Endpoint": "https://main.example"},
+                        {
+                            "NetworkType": "private",
+                            "VpcConfiguration": {
+                                "VpcId": "vpc-gw-1",
+                                "SubnetIds": ["subnet-a", "subnet-b"],
+                            },
+                        },
+                    ],
+                }
+                if get_count == 1:
+                    base_rt["Envs"] = [
+                        {"Key": k, "Value": v}
+                        for k, v in captured["create_body"]["Envs"].items()
+                    ]
+                else:
+                    base_rt["Envs"] = captured["update_body"]["Envs"]
+                    base_rt["Tags"] = captured["update_body"]["Tags"]
+                return base_rt
+            if action == "UpdateRuntime":
+                captured["update_body"] = deepcopy(body)
+                return {"RuntimeId": "rt-1"}
+            raise AssertionError(action)
+
+        tag_calls: list[dict] = []
+
+        def fake_call(svc, action, params=None, **_kw):
+            if svc == "sts" and action == "GetCallerIdentity":
+                return {"AccountId": "210001"}
+            if svc == "tag" and action == "TagResources":
+                tag_calls.append(params or {})
+                return {}
+            raise AssertionError((svc, action))
+
+        health_resp = Mock(status_code=200, content=b'{"status":"healthy"}')
+        health_resp.json.return_value = {"status": "healthy"}
+
+        with (
+            patch.object(client, "call", side_effect=fake_call),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch.object(
+                mpa,
+                "ensure_mpa_runtime_role",
+                return_value=(mpa.SHARED_MPA_ROLE_NAME, True),
+            ),
+            patch("mpa_client.requests.request", return_value=health_resp),
+        ):
+            mpa.step_create_runtime_template(
+                client,
+                state,
+                config,
+                {
+                    "main_image": "registry.example/mpa:v1",
+                    "worker_image": "registry.example/worker:v1",
+                    "model": "doubao-seed-evolving",
+                },
+            )
+
+        self.assertEqual(captured["create_project"], "gw-project")
+        create_body = captured["create_body"]
+        self.assertEqual(create_body["ImageUrl"], "registry.example/mpa:v1")
+        self.assertNotIn("ArtifactUrl", create_body)
+        self.assertEqual(
+            create_body["Resources"],
+            {"CpuMilli": 2000, "MemoryMiB": 4096, "MinReplicas": 1, "MaxReplicas": 1},
+        )
+        self.assertEqual(create_body["GatewayMode"], "Exclusive")
+        self.assertEqual(create_body["GatewayInstanceId"], "g-test-1")
+        self.assertEqual(create_body["Command"], "bash /app/run-runtime.sh")
+        self.assertEqual(
+            create_body["NetworkConfiguration"]["VpcConfiguration"]["SubnetIds"],
+            ["subnet-a", "subnet-b"],
+        )
+        self.assertIsInstance(create_body["Envs"], dict)
+        self.assertEqual(
+            create_body["Envs"]["DATABASE_POSTGRESQL_HOST"], "pg.example.com"
+        )
+        self.assertEqual(create_body["Envs"]["MPA_HARNESS_ID"], "ag-1")
+        self.assertEqual(create_body["Envs"]["MPA_AKX_DEFAULT_AGENT_ID"], "ag-1")
+        self.assertEqual(create_body["Envs"]["CLAW_SPACE_ID"], "csi-210001")
+        self.assertNotIn("O11YAGENT_ATTR_CLAW_SPACE_ID", create_body["Envs"])
+        for key in create_body["Envs"]:
+            self.assertFalse(key.upper().startswith(mpa.RESERVED_ENV_PREFIXES), key)
+            self.assertNotIn(key.upper(), mpa.RESERVED_ENV_KEYS)
+
+        update_body = captured["update_body"]
+        self.assertTrue(update_body["ReleaseEnable"])
+        self.assertIsInstance(update_body["Envs"], list)
+        update_env_map = {item["Key"]: item["Value"] for item in update_body["Envs"]}
+        self.assertEqual(update_env_map["AGENTKIT_RUNTIME_ID"], "rt-1")
+        self.assertEqual(update_env_map["ANTHROPIC_BASE_URL"], "https://apig.example")
+        self.assertEqual(update_env_map["ANTHROPIC_ENVIRONMENT_KEY"], env_val)
+        self.assertEqual(update_env_map["MA_SANDBOX_ENVIRONMENT_KEY"], env_val)
+        self.assertEqual(
+            update_env_map["CODEX_WORKER_MCP_PUBLIC_URL"], "https://main.example/mcp/"
+        )
+        self.assertEqual(update_env_map["CODEX_MCP_RUNTIME_API_KEY"], rt_val)
+        self.assertEqual(update_env_map["MPA_HARNESS_ID"], "ag-1")
+        self.assertEqual(update_env_map["MPA_AKX_DEFAULT_AGENT_ID"], "ag-1")
+        self.assertEqual(update_env_map["MPA_META_STARTUP_ENABLED"], "true")
+        self.assertNotIn("O11YAGENT_ATTR_CLAW_SPACE_ID", update_env_map)
+        self.assertEqual(len(tag_calls), 1)
+        self.assertEqual(
+            tag_calls[0]["ResourceTrnList"],
+            ["trn:agentkit:cn-beijing:210001:runtime/rt-1"],
+        )
+
+    def test_update_tool_omits_o11y_attr_and_sets_port_8000(self) -> None:
+        """create-environment 容忍云端 DiskSize 扩展字段，且 UpdateTool 不注入 O11YAGENT_ATTR_CLAW_SPACE_ID。"""
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"]["endpoint"] = {
+            "id": "ep-1",
+            "base_url": "https://apig.example",
+            "status": "ready",
+        }
+
+        updated_tool: dict = {}
+        key_id = _rand_val("ak")
+        plain_env_val = _rand_val("env")
+
+        def fake_agentkit(action, body=None, **_kw):
+            if action == "CreateEnvironment":
+                return {"EnvironmentId": "env-1"}
+            if action == "GetEnvironment":
+                return {
+                    "EnvironmentId": "env-1",
+                    "Name": "mpa-demo-worker",
+                    "Status": "Active",
+                    "ToolId": "tool-1",
+                    "Config": {
+                        "Type": "Cloud",
+                        "ImageUrl": "registry.example/worker:v1",
+                        "Resources": {
+                            "CpuMilli": 2000,
+                            "MemoryMb": 4096,
+                            "DiskSize": "10Gi",  # 云端默认补充字段
+                        },
+                    },
+                }
+            if action == "GetTool":
+                return {
+                    "ToolId": "tool-1",
+                    "Status": "Ready",
+                    "Port": updated_tool.get("Port", 8080),
+                    "Envs": updated_tool.get("Envs", []),
+                }
+            if action == "UpdateTool":
+                updated_tool["Port"] = body["Port"]
+                updated_tool["Envs"] = body["Envs"]
+                return {}
+            if action == "CreateAPIKey":
+                return {"ApiKeyId": key_id, "Key": plain_env_val}
+            raise AssertionError(action)
+
+        with (
+            patch.object(client, "call", return_value={"AccountId": "210001"}),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+        ):
+            mpa.step_create_environment(
+                client,
+                state,
+                config,
+                {
+                    "main_image": "registry.example/mpa:v1",
+                    "worker_image": "registry.example/worker:v1",
+                },
+            )
+
+        self.assertEqual(updated_tool["Port"], 8000)
+        tool_env_map = {item["Key"]: item["Value"] for item in updated_tool["Envs"]}
+        self.assertEqual(tool_env_map["CLAW_SPACE_ID"], "csi-210001")
+        self.assertTrue(tool_env_map["MPA_AGENT_ID"].startswith("mi-"))
+        self.assertNotIn("O11YAGENT_ATTR_CLAW_SPACE_ID", tool_env_map)
+
+    def test_create_mpa_default_skips_feishu_and_opt_in_runs_it(self) -> None:
+        """create-mpa 默认开启 OpenViking 且不执行飞书绑定；支持 --disable-openviking 与 --bind-feishu。"""
+        with (
+            patch.object(mpa, "step_create_route"),
+            patch.object(mpa, "step_create_database"),
+            patch.object(mpa, "step_create_environment"),
+            patch.object(mpa, "step_create_agent"),
+            patch.object(mpa, "step_create_openviking") as ov_mock,
+            patch.object(mpa, "step_create_runtime_template"),
+            patch.object(mpa, "step_bind_feishu") as bind_mock,
+            patch.object(mpa, "step_verify_worker") as verify_mock,
+            patch.object(mpa, "init_or_load_state") as state_mock,
+        ):
+            state_mock.return_value = {
+                "deployment_name": "mpa-demo",
+                "resources": {
+                    "runtime": {"id": "rt-1", "endpoint": "https://main.example"},
+                    "exclusive_gateway": {"id": "g-1"},
+                    "agent": {"id": "ag-1"},
+                    "openviking": {"id": "ov-1"},
+                },
+            }
+            mpa.execute(["create-mpa"])
+            ov_mock.assert_called_once()
+            self.assertTrue(ov_mock.call_args.args[3]["openviking_enabled"])
+            bind_mock.assert_not_called()
+            verify_mock.assert_called_once()
+
+            ov_mock.reset_mock()
+            bind_mock.reset_mock()
+            verify_mock.reset_mock()
+            mpa.execute(
+                [
+                    "create-mpa",
+                    "--disable-openviking",
+                    "--bind-feishu",
+                    "--skip-verify",
+                ]
+            )
+            ov_mock.assert_called_once()
+            self.assertFalse(ov_mock.call_args.args[3]["openviking_enabled"])
+            bind_mock.assert_called_once()
+            verify_mock.assert_not_called()
+
+    def test_aidap_postgres_discovery_and_tls_probe(self) -> None:
+        """AIDAP 连接参数解析与 stdlib SSLRequest 探活正确，且凭据仅以 0600 落盘。"""
+        pg_val = _rand_val("pg")
+        client = Mock()
+        client.call.side_effect = [
+            {
+                "Branches": [
+                    {"BranchId": "br-1", "BranchName": "main", "BranchStatus": "Ready"}
+                ]
+            },
+            {
+                "Computes": [
+                    {
+                        "ComputeId": "cp-1",
+                        "ComputeRole": "primary",
+                        "ComputeStatus": "Ready",
+                    }
+                ]
+            },
+            {
+                "Endpoints": [
+                    {"Addresses": [{"AddressId": "addr-1", "AddressType": "public"}]}
+                ]
+            },
+            {"Accounts": [{"AccountName": "user_admin"}]},
+            {"Databases": [{"DatabaseName": "aidb"}]},
+            {
+                "ConnectionExamples": [
+                    {
+                        "ConnectionType": "parameters",
+                        "ConnectionExample": (
+                            "PGHOST=pg-host.volces.com\n"
+                            "PGPORT=5432\n"
+                            "PGUSER=user_admin\n"
+                            f"{mpa_client.PG_PASS_KEY}='{pg_val}'\n"
+                            "PGDATABASE=aidb\n"
+                            "PGSSLMODE=require\n"
+                        ),
+                    }
+                ]
+            },
+        ]
+        conn = mpa_client.AidapClient(client).wait_connection("ws-1")
+        self.assertEqual(conn["PGHOST"], "pg-host.volces.com")
+        self.assertEqual(conn[mpa_client.PG_PASS_KEY], pg_val)
+        self.assertEqual(conn["PGDATABASE"], "aidb")
+
+        # 核验 SSLRequest 报文与 SecretsStore 0600 权限
+        raw_sock = MagicMock()
+        raw_sock.__enter__.return_value = raw_sock
+        raw_sock.recv.return_value = b"S"
+        tls_sock = MagicMock()
+        tls_ctx = MagicMock()
+        tls_ctx.wrap_socket.return_value.__enter__.return_value = tls_sock
+        with (
+            patch("mpa_client.socket.create_connection", return_value=raw_sock),
+            patch("mpa_client.ssl.create_default_context", return_value=tls_ctx),
+        ):
+            mpa_client.probe_postgres_tls(conn)
+        raw_sock.sendall.assert_called_once_with(b"\x00\x00\x00\x08\x04\xd2\x16\x2f")
+        tls_ctx.wrap_socket.assert_called_once_with(
+            raw_sock, server_hostname="pg-host.volces.com"
+        )
+
+        store = mpa_client.SecretsStore(self.state_dir / "secrets.json")
+        store.save({"pg": conn})
+        mode = stat.S_IMODE(store.path.stat().st_mode)
+        self.assertEqual(mode, 0o600)
+
+    def test_tag_resources_form_signing(self) -> None:
+        """tag:TagResources 必须使用 application/x-www-form-urlencoded 签名并发送表单字段。"""
+        cfg = ControlConfig(
+            _rand_val("ak"),
+            _rand_val("sk"),
+            "cn-beijing",
+            "agentkit",
+            "open.volcengineapi.com",
+        )
+        client = mpa_client.VolcServiceClient(cfg)
+        resp = Mock(status_code=200)
+        resp.headers = {}
+        resp.json.return_value = {
+            "ResponseMetadata": {"RequestId": "req-1"},
+            "Result": {},
+        }
+        with patch("mpa_client.requests.post", return_value=resp) as post_mock:
+            client.call(
+                "tag",
+                "TagResources",
+                {
+                    "ResourceTrnList": ["trn:agentkit:cn-beijing:123:runtime/rt-1"],
+                    "Tags": mpa.MPA_RUNTIME_TAGS,
+                },
+            )
+        kwargs = post_mock.call_args.kwargs
+        self.assertEqual(
+            kwargs["headers"]["Content-Type"], "application/x-www-form-urlencoded"
+        )
+        self.assertIn(
+            "SignedHeaders=content-type;host;x-content-sha256;x-date",
+            kwargs["headers"]["Authorization"],
+        )
+        body_text = kwargs["data"].decode("utf-8")
+        self.assertIn("ResourceTrnList.1=", body_text)
+        self.assertIn("Tags.1.Key=veadk%3Aagent-type", body_text)
+
+    def test_cleanup_order_and_preserves_shared_resources(self) -> None:
+        """cleanup 按逆依赖回收自有资源，并保留独享网关、Endpoint、共享 Role 与复用资源。"""
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"].update(
+            exclusive_gateway={
+                "id": "g-1",
+                "status": "Running",
+                "owned": False,
+                "shared": True,
+            },
+            endpoint={
+                "id": "ep-1",
+                "base_url": "https://apig.example",
+                "status": "ready",
+                "owned": True,
+            },
+            runtime_role={
+                "id": mpa.SHARED_MPA_ROLE_NAME,
+                "status": "reused",
+                "owned": False,
+                "shared": True,
+            },
+            runtime={"id": "rt-1", "status": "Ready", "owned": True},
+            environment={"id": "env-1", "status": "Active", "owned": True},
+            tool={"id": "tool-1", "status": "Ready", "owned": True},
+            agent={"id": "ag-1", "status": "Active", "owned": True},
+            skill_space={"id": "ss-reused", "status": "reused", "owned": False},
+            postgres={"id": "ws-1", "status": "Ready", "owned": True},
+        )
+        state["resources"][mpa.WORKER_CRED_RESOURCE] = {
+            "id": "ak-1",
+            "status": "active",
+            "owned": True,
+        }
+        mpa.secrets_store().save({"environment_key": _rand_val("env")})
+
+        actions: list[str] = []
+
+        def fake_agentkit(action, body=None, **_kw):
+            actions.append(action)
+            if action == "GetRuntime":
+                if "DeleteRuntime" in actions:
+                    raise HarnessInfraError(
+                        "GetRuntime",
+                        "InvalidAgentKitRuntime.NotFound",
+                        "gone",
+                        status_code=400,
+                    )
+                return {"RuntimeId": "rt-1", "Status": "Ready"}
+            if action == "ListSessions":
+                return {"Items": [{"SessionId": "ws-sess-1"}]}
+            if action == "GetAgent":
+                return {"AgentID": "ag-1", "Status": "Archived"}
+            if action == "GetEnvironment":
+                raise HarnessInfraError(
+                    "GetEnvironment",
+                    "InvalidEnvironment.NotFound",
+                    "gone",
+                    status_code=404,
+                )
+            if action == "GetTool":
+                raise HarnessInfraError(
+                    "GetTool", "InvalidTool.NotFound", "gone", status_code=404
+                )
+            return {}
+
+        def fake_call(svc, action, params=None, **_kw):
+            actions.append(f"{svc}:{action}")
+            if svc == "aidap" and action == "DescribeWorkspaceDetail":
+                if "aidap:DeleteWorkspace" in actions:
+                    raise HarnessInfraError(
+                        "DescribeWorkspaceDetail",
+                        "ResourceNotFound",
+                        "gone",
+                        status_code=404,
+                    )
+                return {
+                    "Workspace": {
+                        "WorkspaceId": "ws-1",
+                        "WorkspaceStatus": "Running",
+                        "DeletionProtectionStatus": "Enabled",
+                    }
+                }
+            return {}
+
+        with (
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch.object(client, "call", side_effect=fake_call),
+            patch(
+                "mpa._list_all",
+                side_effect=lambda _c, a, b=None: fake_agentkit(a, b).get("Items", []),
+            ),
+        ):
+            mpa.step_cleanup(client, state)
+
+        self.assertTrue(state["cleaned"])
+        self.assertFalse(mpa.secrets_store().path.exists())
+        self.assertNotIn("DeleteSkillSpace", actions)  # 非 owned 跳过
+        self.assertNotIn("DeleteEndpoint", actions)
+        self.assertNotIn("DeleteRole", actions)
+        self.assertIn("DeleteRuntime", actions)
+        self.assertIn("DeleteAPIKey", actions)
+        self.assertIn("DeleteSession", actions)
+        self.assertIn("ArchiveAgent", actions)
+        self.assertIn("DeleteEnvironment", actions)
+        self.assertIn("DeleteTool", actions)
+        self.assertIn("aidap:ModifyWorkspaceDeletionProtectionPolicy", actions)
+        self.assertIn("aidap:DeleteWorkspace", actions)
+        # ArchiveAgent 必须在 DeleteEnvironment 之前
+        self.assertLess(
+            actions.index("ArchiveAgent"), actions.index("DeleteEnvironment")
+        )
+
+    def test_resume_reconciliation_on_unknown_intent(self) -> None:
+        """CreateRuntimeTemplate intent 未知时通过 ListRuntimes 对账复用，CreateSkillSpace intent 阻断盲目重试。"""
+        model_val = _rand_val("model")
+        pg_val = _rand_val("pg")
+        env_val = _rand_val("env")
+        mcp_val = _rand_val("mcp")
+        rt_val = _rand_val("rt")
+        config = _fake_config(explicit_model_val=model_val)
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"].update(
+            exclusive_gateway={
+                "id": "g-test-1",
+                "vpc_id": "vpc-gw-1",
+                "subnet_ids": ["subnet-a", "subnet-b"],
+                "apig_gateway_id": "apig-gw-1",
+                "gateway_project": "gw-project",
+            },
+            endpoint={
+                "id": "ep-1",
+                "base_url": "https://apig.example",
+                "status": "ready",
+            },
+            postgres={"id": "ws-1", "status": "Ready"},
+            environment={"id": "env-1", "status": "Active"},
+            tool={"id": "tool-1", "status": "Ready"},
+            api_key={"id": "key-1", "status": "active"},
+            model_key={"id": "config", "status": "reused", "owned": False},
+            agent={"id": "ag-1", "version": 1, "status": "Active"},
+            skill_space={"id": "ss-1", "status": "Ready", "owned": True},
+            runtime={"name": "mpa-demo-main", "intent": True},
+        )
+        mpa.secrets_store().save(
+            {
+                "pg": {
+                    "PGHOST": "pg.example.com",
+                    "PGPORT": "5432",
+                    "PGUSER": "user_admin",
+                    mpa_client.PG_PASS_KEY: pg_val,
+                    "PGDATABASE": "aidb",
+                    "PGSSLMODE": "require",
+                },
+                "environment_key": env_val,
+                "model_api_key": model_val,
+                "mcp_secret": mcp_val,
+            }
+        )
+
+        rt_body = {
+            "RuntimeId": "rt-reconciled",
+            "Name": "mpa-demo-main",
+            "Status": "Ready",
+            "ArtifactUrl": "registry.example/mpa:v1",
+            "RoleName": mpa.SHARED_MPA_ROLE_NAME,
+            "GatewayMode": "Exclusive",
+            "GatewayInstanceId": "g-test-1",
+            "ApmplusEnable": True,
+            "MaxConcurrency": 100,
+            "AuthorizerConfiguration": {
+                "KeyAuth": {
+                    "ApiKey": rt_val,
+                    "ApiKeyName": "Authorization",
+                    "ApiKeyLocation": "Header",
+                }
+            },
+            "NetworkConfigurations": [
+                {"NetworkType": "public", "Endpoint": "https://main.example"},
+                {
+                    "NetworkType": "private",
+                    "VpcConfiguration": {
+                        "VpcId": "vpc-gw-1",
+                        "SubnetIds": ["subnet-a", "subnet-b"],
+                    },
+                },
+            ],
+            "Envs": mpa_client.env_list(
+                {
+                    "MCP_TOKEN_SECRET": mcp_val,
+                    "MPA_FEISHU_EXCLUSIVE_GATEWAY_ID": "g-test-1",
+                    "MPA_FEISHU_EXCLUSIVE_PUBLIC_IM_ENDPOINT": "true",
+                    "IM_GATEWAY_STARTUP_ENABLED": "false",
+                }
+            ),
+        }
+        updated_envs: list[dict] = []
+
+        def fake_agentkit(action, body=None, **_kw):
+            if action == "CreateRuntimeTemplate":
+                raise AssertionError("intent 存在时不应盲目再次 CreateRuntimeTemplate")
+            if action == "ListRuntimes":
+                return {
+                    "AgentKitRuntimes": [
+                        {"RuntimeId": "rt-reconciled", "Name": "mpa-demo-main"}
+                    ],
+                    "NextToken": None,
+                }
+            if action == "GetRuntime":
+                return {**rt_body, **({"Envs": updated_envs} if updated_envs else {})}
+            if action == "UpdateRuntime":
+                updated_envs.extend(body["Envs"])
+                return {"RuntimeId": "rt-reconciled"}
+            raise AssertionError(action)
+
+        health_resp = Mock(status_code=200, content=b'{"status":"healthy"}')
+        health_resp.json.return_value = {"status": "healthy"}
+        with (
+            patch.object(
+                client,
+                "call",
+                side_effect=lambda s, a, p=None, **kw: {"AccountId": "210001"}
+                if s == "sts"
+                else {},
+            ),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch.object(
+                mpa,
+                "ensure_mpa_runtime_role",
+                return_value=(mpa.SHARED_MPA_ROLE_NAME, True),
+            ),
+            patch("mpa_client.requests.request", return_value=health_resp),
+        ):
+            mpa.step_create_runtime_template(
+                client,
+                state,
+                config,
+                {
+                    "main_image": "registry.example/mpa:v1",
+                    "worker_image": "registry.example/worker:v1",
+                    "model": "doubao-seed-evolving",
+                },
+            )
+        self.assertEqual(state["resources"]["runtime"]["id"], "rt-reconciled")
+
+        # CreateSkillSpace 存在未知 intent 且无同名资源时阻断盲目重发
+        state["resources"]["skill_space"] = {"name": "ss-x", "intent": True}
+        with (
+            patch.object(
+                client,
+                "call_agentkit",
+                return_value={"Items": [], "TotalCount": 0},
+            ) as ak_mock,
+            self.assertRaisesRegex(RuntimeError, "CreateSkillSpace 上次结果未知"),
+        ):
+            mpa._ensure_skill_space(client, state, "210001", "mi-123")
+        ak_mock.assert_called_once()
+
+    def test_verify_worker_accepts_exec_command_and_legacy_command_execution(
+        self,
+    ) -> None:
+        """verify-worker 同时兼容线上 exec_command (toolType=commandExecution) 与旧版回执，并拒绝非零退出码。"""
+        model_val = _rand_val("model")
+        rt_val = _rand_val("rt")
+        config = _fake_config(explicit_model_val=model_val)
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"]["runtime"] = {"id": "rt-1", "status": "Ready"}
+        runtime_payload = {
+            "RuntimeId": "rt-1",
+            "Status": "Ready",
+            "AuthorizerConfiguration": {"KeyAuth": {"ApiKey": rt_val}},
+            "NetworkConfigurations": [
+                {"NetworkType": "public", "Endpoint": "https://main.example"}
+            ],
+        }
+
+        for label, resp_name, exit_code, should_pass in (
+            ("exec_command_ok", "exec_command", 0, True),
+            ("legacy_commandExecution_ok", "commandExecution", 0, True),
+            ("exec_command_nonzero", "exec_command", 1, False),
+        ):
+            with self.subTest(case=label):
+                fake_http = MagicMock()
+                fake_http.create_session.return_value = {"sessionId": "sess-v1"}
+                fake_http.run_turn.return_value = {"invocationId": "inv-v1"}
+                fake_http.get_events.return_value = [
+                    {
+                        "invocationId": "inv-v1",
+                        "content": {
+                            "parts": [
+                                {
+                                    "functionResponse": {
+                                        "id": "call-1",
+                                        "name": resp_name,
+                                        "response": {
+                                            "commandId": "call-1",
+                                            "toolType": "commandExecution",
+                                            "status": "completed",
+                                            "exitCode": exit_code,
+                                        },
+                                    }
+                                }
+                            ]
+                        },
+                    },
+                    {
+                        "invocationId": "inv-v1",
+                        "turnComplete": True,
+                        "content": {"parts": [{"text": "317*29=9193, uname -s=Linux"}]},
+                    },
+                ]
+                with (
+                    patch.object(client, "call_agentkit", return_value=runtime_payload),
+                    patch("mpa.MpaRuntimeClient", return_value=fake_http),
+                ):
+                    if should_pass:
+                        res = mpa.step_verify_worker(client, state)
+                        self.assertTrue(res["contains9193"])
+                        self.assertTrue(res["containsLinux"])
+                        self.assertEqual(res["commands"][0]["exitCode"], 0)
+                        fake_http.request.assert_called_once_with(
+                            "DELETE", "/api/v1/sessions/sess-v1", allowed=(404,)
+                        )
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "commandExecution"):
+                            mpa.step_verify_worker(client, state)
+
+    def test_load_mpa_settings_openviking_toggle(self) -> None:
+        """OpenViking 开关默认开启，支持 YAML 与 CLI 覆盖并拒绝冲突参数。"""
+        config = _fake_config()
+        args = SimpleNamespace(
+            exclusive_gateway_id=None,
+            name=None,
+            main_image=None,
+            worker_image=None,
+            model=None,
+            enable_openviking=False,
+            disable_openviking=False,
+        )
+        settings = mpa.load_mpa_settings(args, config)
+        self.assertTrue(settings["openviking_enabled"])
+
+        raw_disabled = deepcopy(self.raw_yaml)
+        raw_disabled["mpa"]["openviking"] = {"enabled": False}
+        self.config_file.write_text(yaml.safe_dump(raw_disabled), encoding="utf-8")
+        self.assertFalse(mpa.load_mpa_settings(args, config)["openviking_enabled"])
+
+        args.enable_openviking = True
+        self.assertTrue(mpa.load_mpa_settings(args, config)["openviking_enabled"])
+
+        args.enable_openviking = False
+        args.disable_openviking = True
+        raw_enabled = deepcopy(self.raw_yaml)
+        raw_enabled["mpa"]["openviking"] = {"enabled": True}
+        self.config_file.write_text(yaml.safe_dump(raw_enabled), encoding="utf-8")
+        self.assertFalse(mpa.load_mpa_settings(args, config)["openviking_enabled"])
+
+        args.enable_openviking = True
+        with self.assertRaisesRegex(RuntimeError, "不能同时指定"):
+            mpa.load_mpa_settings(args, config)
+
+    def test_create_openviking_lifecycle_and_secret_isolation(self) -> None:
+        """OpenViking 建库仅在传输体注入模型 Key，轮询 READY 并仅将 API Key 存入 secrets.json。"""
+        model_val = _rand_val("model")
+        ov_val = _rand_val("ov")
+        config = _fake_config(explicit_model_val=model_val)
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"]["agent"] = {"id": "ag-1", "status": "Active"}
+        mpa.secrets_store().save({"model_api_key": model_val})
+
+        calls: list[tuple[str, str, dict]] = []
+        get_count = 0
+
+        def fake_call(svc, action, params=None, **_kw):
+            nonlocal get_count
+            body = deepcopy(params or {})
+            calls.append((svc, action, body))
+            if svc == "sts" and action == "GetCallerIdentity":
+                return {"AccountId": "210001"}
+            if svc == "vikingdb" and action == "CreateOpenVikingCollection":
+                return {"Success": True, "ResourceID": "ov-test-1"}
+            if svc == "vikingdb" and action == "GetOpenVikingCollection":
+                get_count += 1
+                _, mpa_agent_id = mpa.compute_internal_identity(
+                    "210001", state["deployment_name"]
+                )
+                expected = mpa._openviking_request_body(
+                    "210001", "cn-beijing", mpa_agent_id, "default"
+                )
+                row = deepcopy(expected)
+                row["VLM"]["ModelName"] = "doubao-seed-2-0-lite"
+                row["ResourceID"] = "ov-test-1"
+                row["Status"] = "INIT" if get_count == 1 else "READY"
+                return row
+            if svc == "vikingdb" and action == "AccessOpenVikingApiKey":
+                return {
+                    "ResourceID": "ov-test-1",
+                    "UserID": "default",
+                    "ApiKey": ov_val,
+                }
+            raise AssertionError((svc, action))
+
+        with patch.object(client, "call", side_effect=fake_call):
+            mpa.step_create_openviking(
+                client, state, config, {"openviking_enabled": True}
+            )
+
+        create_req = [
+            body
+            for svc, act, body in calls
+            if svc == "vikingdb" and act == "CreateOpenVikingCollection"
+        ][0]
+        self.assertEqual(create_req["VLM"]["Credentials"][0]["ApiKey"], model_val)
+        self.assertEqual(create_req["Embedding"]["Credentials"][0]["ApiKey"], model_val)
+        self.assertEqual(get_count, 2)
+        saved_ov = state["resources"]["openviking"]
+        self.assertEqual(saved_ov["id"], "ov-test-1")
+        self.assertEqual(saved_ov["status"], "READY")
+        self.assertEqual(saved_ov["url"], mpa.OPENVIKING_DATA_URL)
+        self.assertNotIn(model_val, self.state_file.read_text(encoding="utf-8"))
+        self.assertNotIn(ov_val, self.state_file.read_text(encoding="utf-8"))
+        self.assertEqual(mpa.secrets_store().load()["openviking_api_key"], ov_val)
+
+    def test_create_openviking_rejection_resets_intent_and_unknown_blocks_retry(
+        self,
+    ) -> None:
+        """明确拒绝重置 intent 可重试；未知异常保留 intent 阻断重复建库，非 cn-beijing 明确拒绝。"""
+        model_val = _rand_val("model")
+        config = _fake_config(explicit_model_val=model_val)
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"]["agent"] = {"id": "ag-1", "status": "Active"}
+        mpa.secrets_store().save({"model_api_key": model_val})
+
+        with patch.object(
+            client,
+            "call",
+            side_effect=[
+                {"AccountId": "210001"},
+                HarnessInfraError(
+                    "vikingdb:CreateOpenVikingCollection",
+                    "QuotaExceeded",
+                    "quota exceeded",
+                    status_code=400,
+                ),
+            ],
+        ):
+            with self.assertRaises(HarnessInfraError):
+                mpa.step_create_openviking(
+                    client, state, config, {"openviking_enabled": True}
+                )
+        self.assertFalse(state["resources"]["openviking"]["intent"])
+
+        with patch.object(
+            client,
+            "call",
+            side_effect=[
+                {"AccountId": "210001"},
+                HarnessInfraError(
+                    "vikingdb:CreateOpenVikingCollection",
+                    "InternalError",
+                    "gateway timeout",
+                    status_code=504,
+                ),
+            ],
+        ):
+            with self.assertRaisesRegex(RuntimeError, "结果未知"):
+                mpa.step_create_openviking(
+                    client, state, config, {"openviking_enabled": True}
+                )
+        self.assertTrue(state["resources"]["openviking"]["intent"])
+
+        with patch.object(client, "call", return_value={"AccountId": "210001"}):
+            with self.assertRaisesRegex(RuntimeError, "上次结果未知"):
+                mpa.step_create_openviking(
+                    client, state, config, {"openviking_enabled": True}
+                )
+
+        shanghai_cfg = ControlConfig(
+            _rand_val("ak"),
+            _rand_val("sk"),
+            "cn-shanghai",
+            "agentkit",
+            "open.volcengineapi.com",
+        )
+        shanghai_client = mpa_client.VolcServiceClient(shanghai_cfg)
+        with self.assertRaisesRegex(RuntimeError, "cn-beijing"):
+            mpa.step_create_openviking(
+                shanghai_client, state, config, {"openviking_enabled": True}
+            )
+
+    def test_create_openviking_disabled_skips_cloud_calls(self) -> None:
+        """关闭 OpenViking 时不发起任何云端请求。"""
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        with patch.object(client, "call") as call_mock:
+            mpa.step_create_openviking(
+                client, state, config, {"openviking_enabled": False}
+            )
+        call_mock.assert_not_called()
+        self.assertNotIn("openviking", state["resources"])
+
+    def test_runtime_template_injects_openviking_envs_when_enabled_and_omits_when_disabled(
+        self,
+    ) -> None:
+        """开启 OpenViking 时向 Main 注入 5 项环境变量；关闭时仅保留 OPENVIKING_ENABLED=false。"""
+        pg_val = _rand_val("pg")
+        env_val = _rand_val("env")
+        model_val = _rand_val("model")
+        mcp_val = _rand_val("mcp")
+        rt_val = _rand_val("rt")
+        ov_val = _rand_val("ov")
+        config = _fake_config(explicit_model_val=model_val)
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"].update(
+            exclusive_gateway={
+                "id": "g-test-1",
+                "vpc_id": "vpc-gw-1",
+                "subnet_ids": ["subnet-a", "subnet-b"],
+                "gateway_project": "gw-project",
+            },
+            endpoint={
+                "id": "ep-1",
+                "base_url": "https://apig.example",
+                "status": "ready",
+            },
+            postgres={"id": "ws-1", "status": "Ready"},
+            environment={"id": "env-1", "status": "Active"},
+            tool={"id": "tool-1", "status": "Ready"},
+            agent={"id": "ag-1", "status": "Active"},
+            skill_space={"id": "ss-1", "status": "Ready"},
+            openviking={
+                "id": "ov-test-1",
+                "url": mpa.OPENVIKING_DATA_URL,
+                "status": "READY",
+            },
+        )
+        state["resources"][mpa.WORKER_CRED_RESOURCE] = {
+            "id": "ak-1",
+            "status": "active",
+        }
+        mpa.secrets_store().save(
+            {
+                "pg": {
+                    "PGHOST": "pg.example.com",
+                    "PGPORT": "5432",
+                    "PGUSER": "user_admin",
+                    mpa_client.PG_PASS_KEY: pg_val,
+                    "PGDATABASE": "aidb",
+                    "PGSSLMODE": "require",
+                },
+                "environment_key": env_val,
+                "model_api_key": model_val,
+                "mcp_secret": mcp_val,
+                "openviking_api_key": ov_val,
+            }
+        )
+
+        captured: dict = {}
+
+        def fake_agentkit(action, body=None, project_name=""):
+            if action == "CreateRuntimeTemplate":
+                captured["create_envs"] = body["Envs"]
+                return {"RuntimeId": "rt-1"}
+            if action == "GetRuntime":
+                current_envs = captured.get("update_envs")
+                return {
+                    "RuntimeId": "rt-1",
+                    "Name": f"{state['deployment_name']}-main",
+                    "Status": "Ready" if current_envs else "UnReleased",
+                    "ArtifactUrl": "registry.example/mpa:v1",
+                    "RoleName": mpa.SHARED_MPA_ROLE_NAME,
+                    "GatewayMode": "Exclusive",
+                    "GatewayInstanceId": "g-test-1",
+                    "ApmplusEnable": True,
+                    "MaxConcurrency": 100,
+                    "Tags": mpa.MPA_RUNTIME_TAGS,
+                    "AuthorizerConfiguration": {
+                        "KeyAuth": {
+                            "ApiKey": rt_val,
+                            "ApiKeyName": "Authorization",
+                            "ApiKeyLocation": "Header",
+                        }
+                    },
+                    "NetworkConfigurations": [
+                        {"NetworkType": "public", "Endpoint": "https://main.example"},
+                        {
+                            "NetworkType": "private",
+                            "VpcConfiguration": {
+                                "VpcId": "vpc-gw-1",
+                                "SubnetIds": ["subnet-a", "subnet-b"],
+                            },
+                        },
+                    ],
+                    "Envs": current_envs
+                    or mpa_client.env_list(
+                        {**captured["create_envs"], "MCP_TOKEN_SECRET": mcp_val}
+                    ),
+                }
+            if action == "UpdateRuntime":
+                captured["update_envs"] = body["Envs"]
+                return {"RuntimeId": "rt-1"}
+            raise AssertionError(action)
+
+        health_resp = Mock(status_code=200, content=b'{"status":"healthy"}')
+        health_resp.json.return_value = {"status": "healthy"}
+
+        with (
+            patch.object(
+                client,
+                "call",
+                side_effect=lambda svc, act, *_a, **_k: {"AccountId": "210001"}
+                if svc == "sts"
+                else {},
+            ),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch.object(
+                mpa,
+                "ensure_mpa_runtime_role",
+                return_value=(mpa.SHARED_MPA_ROLE_NAME, True),
+            ),
+            patch("mpa_client.requests.request", return_value=health_resp),
+        ):
+            mpa.step_create_runtime_template(
+                client,
+                state,
+                config,
+                {
+                    "main_image": "registry.example/mpa:v1",
+                    "worker_image": "registry.example/worker:v1",
+                    "model": "doubao-seed-evolving",
+                    "openviking_enabled": True,
+                },
+            )
+
+        self.assertEqual(captured["create_envs"]["OPENVIKING_ENABLED"], "true")
+        self.assertEqual(captured["create_envs"]["OPENVIKING_RESOURCE_ID"], "ov-test-1")
+        update_map = {item["Key"]: item["Value"] for item in captured["update_envs"]}
+        self.assertEqual(update_map["OPENVIKING_ENABLED"], "true")
+        self.assertEqual(update_map["OPENVIKING_URL"], mpa.OPENVIKING_DATA_URL)
+        self.assertEqual(update_map["OPENVIKING_RESOURCE_ID"], "ov-test-1")
+        self.assertEqual(update_map["OPENVIKING_API_KEY"], ov_val)
+        self.assertEqual(update_map["OPENVIKING_USER"], "default")
+
+        disabled_envs = mpa._build_mpa_runtime_envs(
+            account_id="210001",
+            region="cn-beijing",
+            deployment_name="mpa-demo",
+            gateway_id="g-test-1",
+            tool_id="tool-1",
+            agent_id="ag-1",
+            skill_space_id="ss-1",
+            model_id="doubao-seed-evolving",
+            model_base_url="https://ark.cn-beijing.volces.com/api/v3",
+            pg={"PGHOST": "pg.example.com"},
+            model_api_key=model_val,
+            mcp_secret=mcp_val,
+        )
+        self.assertEqual(disabled_envs["OPENVIKING_ENABLED"], "false")
+        self.assertNotIn("OPENVIKING_RESOURCE_ID", disabled_envs)
+        self.assertNotIn("OPENVIKING_API_KEY", disabled_envs)
+
+    def test_cleanup_preserves_openviking_resource(self) -> None:
+        """cleanup 保留 OpenViking 知识库，不调用任何 vikingdb 删除接口。"""
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"].update(
+            openviking={
+                "id": "ov-keep-1",
+                "url": mpa.OPENVIKING_DATA_URL,
+                "status": "READY",
+                "owned": True,
+            }
+        )
+        called_services: list[str] = []
+
+        with patch.object(
+            client,
+            "call",
+            side_effect=lambda svc, *_a, **_k: called_services.append(svc) or {},
+        ):
+            mpa.step_cleanup(client, state)
+
+        self.assertTrue(state["cleaned"])
+        self.assertEqual(called_services, [])
+
+    def test_load_mpa_settings_agent_and_skill_space_id(self) -> None:
+        """agent_id / skill_space_id 支持 YAML 环境变量展开、CLI 覆盖及格式校验。"""
+        config = _fake_config()
+        args = SimpleNamespace(
+            exclusive_gateway_id=None,
+            name=None,
+            main_image=None,
+            worker_image=None,
+            model=None,
+            agent_id=None,
+            skill_space_id=None,
+            enable_openviking=False,
+            disable_openviking=False,
+        )
+        defaults = mpa.load_mpa_settings(args, config)
+        self.assertEqual(defaults["agent_id"], "")
+        self.assertEqual(defaults["skill_space_id"], "")
+
+        raw_with_ids = deepcopy(self.raw_yaml)
+        raw_with_ids["mpa"]["agent_id"] = "${TEST_MPA_AGENT_ID}"
+        raw_with_ids["mpa"]["skill_space_id"] = "${TEST_MPA_SKILL_SPACE_ID}"
+        self.config_file.write_text(yaml.safe_dump(raw_with_ids), encoding="utf-8")
+        with patch.dict(
+            os.environ,
+            {
+                "TEST_MPA_AGENT_ID": "a-yaml-123",
+                "TEST_MPA_SKILL_SPACE_ID": "s-yaml-456",
+            },
+        ):
+            from_yaml = mpa.load_mpa_settings(args, config)
+        self.assertEqual(from_yaml["agent_id"], "a-yaml-123")
+        self.assertEqual(from_yaml["skill_space_id"], "s-yaml-456")
+
+        args.agent_id = "a-cli-789"
+        args.skill_space_id = "s-cli-012"
+        with patch.dict(
+            os.environ,
+            {
+                "TEST_MPA_AGENT_ID": "a-yaml-123",
+                "TEST_MPA_SKILL_SPACE_ID": "s-yaml-456",
+            },
+        ):
+            from_cli = mpa.load_mpa_settings(args, config)
+        self.assertEqual(from_cli["agent_id"], "a-cli-789")
+        self.assertEqual(from_cli["skill_space_id"], "s-cli-012")
+
+        args.agent_id = "bad/agent"
+        with self.assertRaisesRegex(RuntimeError, "AgentID 格式无效"):
+            mpa.load_mpa_settings(args, config)
+        args.agent_id = None
+        args.skill_space_id = "bad space"
+        with self.assertRaisesRegex(RuntimeError, "SkillSpace ID 格式无效"):
+            mpa.load_mpa_settings(args, config)
+
+    def test_create_agent_reuses_existing_agent_and_skill_space_without_mutating(
+        self,
+    ) -> None:
+        """传入 agent_id / skill_space_id 时只读校验并复用，不创建、不修改，续跑亦不覆盖。"""
+        model_val = _rand_val("model")
+        config = _fake_config(explicit_model_val=model_val)
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+
+        calls: list[tuple[str, str, dict]] = []
+
+        def fake_call(svc, action, params=None, **_kw):
+            calls.append((svc, action, dict(params or {})))
+            if svc == "sts" and action == "GetCallerIdentity":
+                return {"AccountId": "210001"}
+            raise AssertionError((svc, action))
+
+        def fake_agentkit(action, body=None, **_kw):
+            calls.append(("agentkit", action, dict(body or {})))
+            if action == "GetAgent":
+                return {
+                    "AgentID": "ag-user-1",
+                    "Name": "user-coffee-agent",
+                    "AgentVersion": 3,
+                    "Status": "Active",
+                    "Tools": [],
+                }
+            if action == "GetSkillSpace":
+                return {
+                    "Id": "ss-user-1",
+                    "Name": "user-skills",
+                    "Status": "Ready",
+                }
+            raise AssertionError(action)
+
+        buf = io.StringIO()
+        with (
+            patch.object(client, "call", side_effect=fake_call),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch("sys.stdout", buf),
+        ):
+            mpa.step_create_agent(
+                client,
+                state,
+                config,
+                {
+                    "model": "doubao-seed-evolving",
+                    "agent_id": "ag-user-1",
+                    "skill_space_id": "ss-user-1",
+                },
+                skip_model_probe=True,
+            )
+
+        self.assertIn("保持原 Tools 配置不变", buf.getvalue())
+        self.assertEqual(state["resources"]["agent"]["id"], "ag-user-1")
+        self.assertFalse(state["resources"]["agent"]["owned"])
+        self.assertEqual(state["resources"]["skill_space"]["id"], "ss-user-1")
+        self.assertFalse(state["resources"]["skill_space"]["owned"])
+        actions = [act for _, act, _ in calls]
+        self.assertNotIn("CreateAgent", actions)
+        self.assertNotIn("UpdateAgent", actions)
+        self.assertNotIn("ListSkillSpaces", actions)
+        self.assertNotIn("CreateSkillSpace", actions)
+
+        # 不再显式传参续跑 create-agent 时，也保持 owned=False 且不触发 UpdateAgent
+        calls.clear()
+        with (
+            patch.object(client, "call", side_effect=fake_call),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch("sys.stdout", io.StringIO()),
+        ):
+            mpa.step_create_agent(
+                client,
+                state,
+                config,
+                {"model": "doubao-seed-evolving"},
+                skip_model_probe=True,
+            )
+        resume_actions = [act for _, act, _ in calls]
+        self.assertNotIn("CreateAgent", resume_actions)
+        self.assertNotIn("UpdateAgent", resume_actions)
+        self.assertNotIn("CreateSkillSpace", resume_actions)
+
+        # 替换成不同 ID 必须拒绝
+        with self.assertRaisesRegex(RuntimeError, "不一致"):
+            mpa._bind_existing_agent(client, state, "ag-other")
+        with self.assertRaisesRegex(RuntimeError, "不一致"):
+            mpa._bind_existing_skill_space(client, state, "ss-other")
+
+        # 状态异常必须拒绝
+        fresh_state = self._new_state(client)
+        with patch.object(
+            client,
+            "call_agentkit",
+            return_value={"AgentID": "ag-dead", "Status": "Archived"},
+        ):
+            with self.assertRaisesRegex(RuntimeError, "状态异常"):
+                mpa._bind_existing_agent(client, fresh_state, "ag-dead")
+        with patch.object(
+            client,
+            "call_agentkit",
+            return_value={"Id": "ss-dead", "Status": "Deleted"},
+        ):
+            with self.assertRaisesRegex(RuntimeError, "状态异常"):
+                mpa._bind_existing_skill_space(client, fresh_state, "ss-dead")
+
+    def test_skip_create_agent_with_direct_ids_in_openviking_and_runtime_template(
+        self,
+    ) -> None:
+        """跳过 create-agent 直接传 --agent-id / --skill-space-id 给后续步骤，自动补齐 model_api_key 并注入 Runtime。"""
+        pg_val = _rand_val("pg")
+        env_val = _rand_val("env")
+        model_val = _rand_val("model")
+        mcp_val = _rand_val("mcp")
+        rt_val = _rand_val("rt")
+        ov_val = _rand_val("ov")
+        config = _fake_config(explicit_model_val=model_val)
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"].update(
+            exclusive_gateway={
+                "id": "g-test-1",
+                "vpc_id": "vpc-gw-1",
+                "subnet_ids": ["subnet-a", "subnet-b"],
+                "gateway_project": "gw-project",
+            },
+            endpoint={
+                "id": "ep-1",
+                "base_url": "https://apig.example",
+                "status": "ready",
+            },
+            postgres={"id": "ws-1", "status": "Ready"},
+            environment={"id": "env-1", "status": "Active"},
+            tool={"id": "tool-1", "status": "Ready"},
+        )
+        state["resources"][mpa.WORKER_CRED_RESOURCE] = {
+            "id": "ak-1",
+            "status": "active",
+        }
+        mpa.secrets_store().save(
+            {
+                "pg": {
+                    "PGHOST": "pg.example.com",
+                    "PGPORT": "5432",
+                    "PGUSER": "user_admin",
+                    mpa_client.PG_PASS_KEY: pg_val,
+                    "PGDATABASE": "aidb",
+                    "PGSSLMODE": "require",
+                },
+                "environment_key": env_val,
+                "mcp_secret": mcp_val,
+            }
+        )
+
+        captured: dict = {}
+
+        def fake_call(svc, action, params=None, **_kw):
+            if svc == "sts" and action == "GetCallerIdentity":
+                return {"AccountId": "210001"}
+            if svc == "tag" and action == "TagResources":
+                return {}
+            if svc == "vikingdb" and action == "CreateOpenVikingCollection":
+                return {"Success": True, "ResourceID": "ov-direct-1"}
+            if svc == "vikingdb" and action == "GetOpenVikingCollection":
+                _, mpa_agent_id = mpa.compute_internal_identity(
+                    "210001", state["deployment_name"]
+                )
+                row = deepcopy(
+                    mpa._openviking_request_body(
+                        "210001", "cn-beijing", mpa_agent_id, "default"
+                    )
+                )
+                row["ResourceID"] = "ov-direct-1"
+                row["Status"] = "READY"
+                return row
+            if svc == "vikingdb" and action == "AccessOpenVikingApiKey":
+                return {
+                    "ResourceID": "ov-direct-1",
+                    "UserID": "default",
+                    "ApiKey": ov_val,
+                }
+            raise AssertionError((svc, action))
+
+        def fake_agentkit(action, body=None, project_name="", **_kw):
+            if action == "GetAgent":
+                return {
+                    "AgentID": "ag-direct-1",
+                    "Name": "direct-agent",
+                    "AgentVersion": 2,
+                    "Status": "Active",
+                    "Tools": mpa._mpa_tools(),
+                }
+            if action == "GetSkillSpace":
+                return {
+                    "Id": "ss-direct-1",
+                    "Name": "direct-skills",
+                    "Status": "Ready",
+                }
+            if action == "CreateRuntimeTemplate":
+                captured["create_envs"] = body["Envs"]
+                return {"RuntimeId": "rt-direct-1"}
+            if action == "GetRuntime":
+                current_envs = captured.get("update_envs")
+                return {
+                    "RuntimeId": "rt-direct-1",
+                    "Name": f"{state['deployment_name']}-main",
+                    "Status": "Ready" if current_envs else "UnReleased",
+                    "ArtifactUrl": "registry.example/mpa:v1",
+                    "RoleName": mpa.SHARED_MPA_ROLE_NAME,
+                    "GatewayMode": "Exclusive",
+                    "GatewayInstanceId": "g-test-1",
+                    "ApmplusEnable": True,
+                    "MaxConcurrency": 100,
+                    "Tags": mpa.MPA_RUNTIME_TAGS,
+                    "AuthorizerConfiguration": {
+                        "KeyAuth": {
+                            "ApiKey": rt_val,
+                            "ApiKeyName": "Authorization",
+                            "ApiKeyLocation": "Header",
+                        }
+                    },
+                    "NetworkConfigurations": [
+                        {"NetworkType": "public", "Endpoint": "https://main.example"},
+                        {
+                            "NetworkType": "private",
+                            "VpcConfiguration": {
+                                "VpcId": "vpc-gw-1",
+                                "SubnetIds": ["subnet-a", "subnet-b"],
+                            },
+                        },
+                    ],
+                    "Envs": current_envs
+                    or mpa_client.env_list(
+                        {**captured["create_envs"], "MCP_TOKEN_SECRET": mcp_val}
+                    ),
+                }
+            if action == "UpdateRuntime":
+                captured["update_envs"] = body["Envs"]
+                return {"RuntimeId": "rt-direct-1"}
+            raise AssertionError(action)
+
+        health_resp = Mock(status_code=200, content=b'{"status":"healthy"}')
+        health_resp.json.return_value = {"status": "healthy"}
+
+        with (
+            patch.object(client, "call", side_effect=fake_call),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch.object(
+                mpa,
+                "ensure_mpa_runtime_role",
+                return_value=(mpa.SHARED_MPA_ROLE_NAME, True),
+            ),
+            patch("mpa_client.requests.request", return_value=health_resp),
+        ):
+            mpa.step_create_openviking(
+                client,
+                state,
+                config,
+                {
+                    "model": "doubao-seed-evolving",
+                    "agent_id": "ag-direct-1",
+                    "openviking_enabled": True,
+                },
+                skip_model_probe=True,
+            )
+            self.assertEqual(mpa.secrets_store().load()["model_api_key"], model_val)
+
+            mpa.step_create_runtime_template(
+                client,
+                state,
+                config,
+                {
+                    "main_image": "registry.example/mpa:v1",
+                    "worker_image": "registry.example/worker:v1",
+                    "model": "doubao-seed-evolving",
+                    "agent_id": "ag-direct-1",
+                    "skill_space_id": "ss-direct-1",
+                    "openviking_enabled": True,
+                },
+                skip_model_probe=True,
+            )
+
+        update_map = {item["Key"]: item["Value"] for item in captured["update_envs"]}
+        self.assertEqual(update_map["MPA_HARNESS_ID"], "ag-direct-1")
+        self.assertEqual(update_map["MPA_AKX_DEFAULT_AGENT_ID"], "ag-direct-1")
+        self.assertEqual(update_map["SKILL_SPACE_ID"], "ss-direct-1")
+        self.assertFalse(state["resources"]["agent"]["owned"])
+        self.assertFalse(state["resources"]["skill_space"]["owned"])
+
+        # 同时验证跳过 create-agent 与 create-openviking 直接进入 create-runtime-template 时也能自动补齐 model_api_key
+        state_no_ov = self._new_state(client)
+        state_no_ov["resources"].update(
+            exclusive_gateway={
+                "id": "g-test-1",
+                "vpc_id": "vpc-gw-1",
+                "subnet_ids": ["subnet-a", "subnet-b"],
+                "gateway_project": "gw-project",
+            },
+            endpoint={
+                "id": "ep-1",
+                "base_url": "https://apig.example",
+                "status": "ready",
+            },
+            postgres={"id": "ws-1", "status": "Ready"},
+            environment={"id": "env-1", "status": "Active"},
+            tool={"id": "tool-1", "status": "Ready"},
+        )
+        state_no_ov["resources"][mpa.WORKER_CRED_RESOURCE] = {
+            "id": "ak-1",
+            "status": "active",
+        }
+        mpa.secrets_store().save(
+            {
+                "pg": {
+                    "PGHOST": "pg.example.com",
+                    "PGPORT": "5432",
+                    "PGUSER": "user_admin",
+                    mpa_client.PG_PASS_KEY: pg_val,
+                    "PGDATABASE": "aidb",
+                    "PGSSLMODE": "require",
+                },
+                "environment_key": env_val,
+                "mcp_secret": mcp_val,
+            }
+        )
+        captured.clear()
+        with (
+            patch.object(client, "call", side_effect=fake_call),
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch.object(
+                mpa,
+                "ensure_mpa_runtime_role",
+                return_value=(mpa.SHARED_MPA_ROLE_NAME, True),
+            ),
+            patch("mpa_client.requests.request", return_value=health_resp),
+        ):
+            mpa.step_create_runtime_template(
+                client,
+                state_no_ov,
+                config,
+                {
+                    "main_image": "registry.example/mpa:v1",
+                    "worker_image": "registry.example/worker:v1",
+                    "model": "doubao-seed-evolving",
+                    "agent_id": "ag-direct-1",
+                    "skill_space_id": "ss-direct-1",
+                    "openviking_enabled": False,
+                },
+                skip_model_probe=True,
+            )
+        update_no_ov = {item["Key"]: item["Value"] for item in captured["update_envs"]}
+        self.assertEqual(update_no_ov["MPA_HARNESS_ID"], "ag-direct-1")
+        self.assertEqual(update_no_ov["SKILL_SPACE_ID"], "ss-direct-1")
+        self.assertEqual(mpa.secrets_store().load()["model_api_key"], model_val)
+
+    def test_cleanup_preserves_reused_agent_and_skill_space(self) -> None:
+        """cleanup 保留外部复用的 Agent 与 SkillSpace，不调用 ArchiveAgent 或 DeleteSkillSpace。"""
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"].update(
+            runtime={"id": "rt-1", "status": "Ready", "owned": True},
+            environment={"id": "env-1", "status": "Active", "owned": True},
+            tool={"id": "tool-1", "status": "Ready", "owned": True},
+            agent={"id": "ag-user-1", "status": "Active", "owned": False},
+            skill_space={"id": "ss-user-1", "status": "reused", "owned": False},
+            postgres={"id": "ws-1", "status": "Ready", "owned": True},
+        )
+        actions: list[str] = []
+
+        def fake_agentkit(action, body=None, **_kw):
+            actions.append(action)
+            if action == "GetRuntime":
+                if "DeleteRuntime" in actions:
+                    raise HarnessInfraError(
+                        "GetRuntime",
+                        "InvalidAgentKitRuntime.NotFound",
+                        "gone",
+                        status_code=400,
+                    )
+                return {"RuntimeId": "rt-1", "Status": "Ready"}
+            if action == "ListSessions":
+                return {"Items": []}
+            if action == "GetEnvironment":
+                raise HarnessInfraError(
+                    "GetEnvironment",
+                    "InvalidEnvironment.NotFound",
+                    "gone",
+                    status_code=404,
+                )
+            if action == "GetTool":
+                raise HarnessInfraError(
+                    "GetTool", "InvalidTool.NotFound", "gone", status_code=404
+                )
+            return {}
+
+        def fake_call(svc, action, params=None, **_kw):
+            actions.append(f"{svc}:{action}")
+            if svc == "aidap" and action == "DescribeWorkspaceDetail":
+                if "aidap:DeleteWorkspace" in actions:
+                    raise HarnessInfraError(
+                        "DescribeWorkspaceDetail",
+                        "ResourceNotFound",
+                        "gone",
+                        status_code=404,
+                    )
+                return {
+                    "Workspace": {
+                        "WorkspaceId": "ws-1",
+                        "WorkspaceStatus": "Running",
+                        "DeletionProtectionStatus": "Disabled",
+                    }
+                }
+            return {}
+
+        with (
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch.object(client, "call", side_effect=fake_call),
+            patch(
+                "mpa._list_all",
+                side_effect=lambda _c, a, b=None: fake_agentkit(a, b).get("Items", []),
+            ),
+        ):
+            mpa.step_cleanup(client, state)
+
+        self.assertTrue(state["cleaned"])
+        self.assertIn("DeleteRuntime", actions)
+        self.assertIn("DeleteEnvironment", actions)
+        self.assertIn("DeleteTool", actions)
+        self.assertIn("aidap:DeleteWorkspace", actions)
+        self.assertNotIn("ArchiveAgent", actions)
+        self.assertNotIn("DeleteSkillSpace", actions)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -10,6 +10,7 @@
 | --- | --- | --- | --- |
 | [01 Direct](01_direct_mode/README.md) | `Cloud` | Runtime Endpoint + Runtime Key；Session 绑定 Harness / Environment，执行 `/run_sse` | Harness App 按 ToolId 直接创建或复用云沙箱 |
 | [02 Queue SelfHosted](02_queue_selfhost_mode/README.md) | `SelfHosted` | APIG BaseUrl + Environment API Key；创建 Session、提交消息并订阅事件 | 自托管 Dispatcher 消费 Work，启动或复用工具实例 |
+| [03 Direct MPA](03_direct_mpa_mode/README.md) | `Cloud` | 独享 RuntimeGateway + Main Runtime Endpoint；支持 `create-mpa` 一键与 7 个子步骤（含 OpenViking） | Main Runtime 通过 ToolId / APIG 调度云端 Codex Worker |
 | [03 Queue Cloud（进阶）](advanced/03_queue_cloud_mode/README.md) | `Cloud` | APIG BaseUrl + Environment API Key；创建 Session、提交消息并订阅事件 | 平台托管 Dispatcher 消费 Work，调度云沙箱 |
 
 ### 01 Direct
@@ -151,6 +152,7 @@ SelfHosted 的网络由自托管部署配置。这组配置只在新建 Environm
 agent_infra/
 ├── 01_direct_mode/
 ├── 02_queue_selfhost_mode/
+├── 03_direct_mpa_mode/
 ├── advanced/
 │   └── 03_queue_cloud_mode/
 └── common/                   # 共享编排和两类 SSE 客户端
@@ -188,11 +190,12 @@ test -f config.yaml ||
 
 以下命令均在 `agent_infra/` 目录下、已激活的虚拟环境中逐条执行；每步成功后再执行下一步。先填好共享 YAML，再选择所需模式。已有本轮资源时，可继续执行尚未完成的步骤。Direct 的更新方式见[更新 Agent](01_direct_mode/README.md#3-更新-agent)；需切换镜像或重建部署默认值时，先清理再按下面的顺序重建。
 
-预览三个模式的资源创建入口：
+预览各模式的资源创建入口：
 
 ```bash
 python 01_direct_mode/run.py create-environment --dry-run
 python 02_queue_selfhost_mode/run.py create-environment --dry-run
+python 03_direct_mpa_mode/run.py create-mpa --dry-run
 python advanced/03_queue_cloud_mode/run.py create-environment --dry-run
 ```
 
@@ -240,6 +243,23 @@ python advanced/03_queue_cloud_mode/run.py run-sse --prompt "请只回复 QUEUE_
 python advanced/03_queue_cloud_mode/run.py run-sse --prompt "上一轮我要求你回复什么？只输出标记。"
 ```
 
+Direct MPA（独享 Runtime 网关 + Main Runtime + Worker + OpenViking + AIDAP PG，详见 [Direct MPA 教程](03_direct_mpa_mode/README.md)）：
+
+```bash
+# 方式 A：一键部署与验收（默认开启 OpenViking、不绑定飞书，支持中断续跑；可加 --disable-openviking 关闭）
+python 03_direct_mpa_mode/run.py create-mpa
+
+# 方式 B：按子步骤逐步创建
+python 03_direct_mpa_mode/run.py create-route
+python 03_direct_mpa_mode/run.py create-database
+python 03_direct_mpa_mode/run.py create-environment
+python 03_direct_mpa_mode/run.py create-agent
+python 03_direct_mpa_mode/run.py create-openviking
+python 03_direct_mpa_mode/run.py create-runtime-template
+python 03_direct_mpa_mode/run.py verify-worker
+python 03_direct_mpa_mode/run.py run-sse --prompt "帮我在沙箱执行 uname -s"
+```
+
 ### MCP 与 Skill 验证命令
 
 Direct 提供单独的 Agent MCP 测试，资源就绪后可使用临时绑定会话，无需先创建正式会话：
@@ -280,6 +300,7 @@ export DOCS_MCP_API_KEY
 ```bash
 python 01_direct_mode/run.py cleanup
 python 02_queue_selfhost_mode/run.py cleanup
+python 03_direct_mpa_mode/run.py cleanup
 python advanced/03_queue_cloud_mode/run.py cleanup
 ```
 

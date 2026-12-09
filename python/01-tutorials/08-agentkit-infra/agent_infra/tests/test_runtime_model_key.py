@@ -32,7 +32,12 @@ class RuntimeModelKeyTests(unittest.TestCase):
             ):
                 configured = configuration.configure_integrations(config, mode)
             self.assertEqual(configured.runtime_template.envs["MODEL_API_KEY"], value)
-            self.assertEqual(workflow.agent_configuration(configured)["Payload"]["model"][0]["apiKey"], "")
+            self.assertEqual(
+                workflow.agent_configuration(configured)["Payload"]["model"][0][
+                    "apiKey"
+                ],
+                "",
+            )
 
     def test_agent_and_runtime_keys_remain_independent(self):
         """保留 Agent 显式 Key，两个配置位置各自传递，不互相覆盖。"""
@@ -51,7 +56,9 @@ class RuntimeModelKeyTests(unittest.TestCase):
             ):
                 configured = configuration.configure_integrations(config, mode)
             self.assertEqual(
-                workflow.agent_configuration(configured)["Payload"]["model"][0]["apiKey"],
+                workflow.agent_configuration(configured)["Payload"]["model"][0][
+                    "apiKey"
+                ],
                 agent_value,
             )
             self.assertEqual(

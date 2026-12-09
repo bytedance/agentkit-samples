@@ -150,3 +150,13 @@ self_host:
     sandbox_memory_mb: 4096
     ttl_seconds: 3600
     idle_timeout_seconds: 180
+
+mpa:
+  exclusive_gateway_id: "" # 可选：留空时若账号下仅 1 个就绪的独享 IM 网关则自动选用，多个时必填 g-...
+  name: "" # 可选：[a-z][a-z0-9-]{3,39}；留空自动生成 mpa-YYYYMMDD-HHMMSS
+  agent_id: "" # 可选：复用已有 Active AgentID（跳过 CreateAgent，cleanup 时不归档）
+  skill_space_id: "" # 可选：复用已有 SkillSpace ID（跳过 CreateSkillSpace，cleanup 时不删除）
+  main_image: "agentkit-platform-2112682748-cn-beijing.cr.volces.com/mpa/mpa_agent:latest"
+  worker_image: "agentkit-platform-2112682748-cn-beijing.cr.volces.com/mpa/mpa_codex_worker:latest"
+  openviking:
+    enabled: true # 默认开启 OpenViking 自动建库（仅支持 cn-beijing）；设为 false 或传 --disable-openviking 可关闭

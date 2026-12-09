@@ -13,7 +13,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from common import request_log, response_log, stream
+from common import request_log, response_log, stream  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
     "standalone_response_log", ROOT / "01_direct_mode/run-sse/response_log.py"

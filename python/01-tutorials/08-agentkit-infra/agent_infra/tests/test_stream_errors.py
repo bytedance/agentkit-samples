@@ -67,7 +67,9 @@ class StreamErrorTests(unittest.TestCase):
         """网络失败保留请求，记录失败则不调用网络。"""
         with (
             patch.object(
-                stream.requests, "request", side_effect=stream.requests.ConnectionError()
+                stream.requests,
+                "request",
+                side_effect=stream.requests.ConnectionError(),
             ),
             self.assertRaises(RuntimeError),
         ):
