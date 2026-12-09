@@ -106,6 +106,8 @@ python run.py run-sse --prompt "请帮我在沙箱执行 uname -s 并返回结�
 1. **阶段一（`CreateRuntimeTemplate`）**：使用 `ImageUrl`、`Resources`（`CpuMilli`/`MemoryMiB`/`MinReplicas`/`MaxReplicas`）、字典格式 `Envs`（自动过滤保留字段并补充 `DATABASE_POSTGRESQL_HOST`、`MPA_HARNESS_ID`、`MPA_AKX_DEFAULT_AGENT_ID`），对齐独享网关所属项目与全部子网创建 Main Runtime。
 2. **阶段二（`UpdateRuntime` + `ReleaseEnable=True`）**：读取平台分配的公网地址与 `KeyAuth.ApiKey`，补齐 `AGENTKIT_RUNTIME_ID`、`ANTHROPIC_*`、`CODEX_WORKER_MCP_PUBLIC_URL`、`A2A_PUBLIC_URL` 并开启 `MPA_META_STARTUP_ENABLED=true`，打上 Studio 发现标签并验证 `/health` 就绪。
 
+创建 Main Runtime 时通过 `EnableSharedInternetAccess: true` 开启平台共享公网出口，用于连接 AIDAP PostgreSQL 的公网地址。
+
 续跑或按名称恢复本轮 Main Runtime 时，使用云端已有镜像，通过 Runtime ID、IAM 角色、部署身份标记和专享网关核对资源归属。
 
 ## 清理资源

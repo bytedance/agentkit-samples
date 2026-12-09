@@ -2042,6 +2042,7 @@ def step_create_runtime_template(
                     "VpcConfiguration": {
                         "VpcId": gateway["vpc_id"],
                         "SubnetIds": list(gateway["subnet_ids"]),
+                        "EnableSharedInternetAccess": True,
                     },
                 },
                 "Tags": MPA_RUNTIME_TAGS,

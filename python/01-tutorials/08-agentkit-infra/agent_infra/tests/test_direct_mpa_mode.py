@@ -971,10 +971,9 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertEqual(create_body["GatewayMode"], "Exclusive")
         self.assertEqual(create_body["GatewayInstanceId"], "g-test-1")
         self.assertEqual(create_body["Command"], "bash /app/run-runtime.sh")
-        self.assertEqual(
-            create_body["NetworkConfiguration"]["VpcConfiguration"]["SubnetIds"],
-            ["subnet-a", "subnet-b"],
-        )
+        vpc = create_body["NetworkConfiguration"]["VpcConfiguration"]
+        self.assertEqual(vpc["SubnetIds"], ["subnet-a", "subnet-b"])
+        self.assertIs(vpc["EnableSharedInternetAccess"], True)
         self.assertIsInstance(create_body["Envs"], dict)
         self.assertEqual(
             create_body["Envs"]["DATABASE_POSTGRESQL_HOST"], "pg.example.com"
