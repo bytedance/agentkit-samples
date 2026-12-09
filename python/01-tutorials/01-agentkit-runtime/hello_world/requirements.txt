@@ -1,6 +1,6 @@
-veadk-python==1.0.10
-agentkit-sdk-python==0.8.1
-google-adk==2.2.0
+veadk-python==1.2.1
+agentkit-sdk-python==0.9.5
+google-adk==2.7.0
 urllib3<2.0.0
-volcengine-python-sdk>=4.0.33
-litellm
+volcengine-python-sdk==5.0.36
+litellm==1.83.14
