@@ -6,13 +6,13 @@
 - **Cloud Worker Sandbox**：通过 `CreateEnvironment(Type=Cloud)` + `UpdateTool(Port=8000)` + `CreateAPIKey` 为 Main 提供远程执行沙箱。
 - **Agent 与 SkillSpace**：`CreateAgent` / `UpdateAgent` 完整复用 `config.yaml` 中 `agent:` 配置作为 `Payload`（透传 `version`、`systemPrompt`、`soul`、`model`、`tools`、`mcpServers`、`skills`、`knowledge`、`webSearch`），并支持 `CreateSkillSpace` 管理技能空间及通过 `update-agent` 增量同步；**模型 Key 优先复用 `config.yaml` 显式配置**，留空时自动签发 Ark Key。
 - **OpenViking 记忆/知识库（默认开启，可关闭）**：在 `cn-beijing` 自动调用 `vikingdb:CreateOpenVikingCollection` 建库并轮询至 `READY`，获取数据面 API Key 后注入 Main Runtime（`OPENVIKING_ENABLED=true`）；支持通过 `mpa.openviking.enabled: false` 或 `--disable-openviking` 关闭，且 `cleanup` 时按保留资源策略不自动删除。
-- **独立数据库**：通过 AIDAP Serverless PG 创建专属工作区与 `aidb` 数据库并完成 TLS 探活。
+- **独立数据库**：创建专属 AgentKit Session Store，Main Runtime 使用平台注入的 PostgreSQL 配置连接。
 - **默认不绑定飞书**：`create-mpa` 默认跳过飞书扫码绑定，可通过 `--bind-feishu` 或单独执行 `bind-feishu` 按需开启。
 
 ```mermaid
 flowchart LR
     U["用户 / CLI / 飞书(可选)"] <-->|"Main Endpoint / Key"| M["MPA Main Runtime<br/>(CreateRuntimeTemplate)"]
-    M <-->|"PG TLS (aidb)"| PG["AIDAP Serverless PG"]
+    M <-->|"PostgreSQL TLS"| PG["AgentKit Session Store"]
     M <-->|"OpenViking API (可选)"| OV["OpenViking 知识库<br/>(vikingdb)"]
     M <-->|"APIG BaseUrl + Worker Key"| W["Cloud Worker Sandbox<br/>(CreateEnvironment + Tool 8000)"]
     G["独享 RuntimeGateway (已就绪)"] -.->|"VPC / 子网"| M
@@ -71,13 +71,15 @@ python run.py create-mpa --bind-feishu
 |---|---|---|
 | 预检 | `python run.py preflight` | 只读检查账号身份、独享网关、公私网及 VPC/子网，探测 Endpoint 读取权限 |
 | 1 | `python run.py create-route` | 选定独享网关并复用/创建 Account Endpoint（`CreateRoute`） |
-| 2 | `python run.py create-database` | 创建 AIDAP Serverless PG (`aidb`) 并执行 TLS 探活 |
-| 3 | `python run.py create-environment` | 锁定 Worker 镜像、创建 Cloud Environment、配置 Tool 8000 并签发 Worker API Key |
+| 2 | `python run.py create-database` | 创建本轮专属 AgentKit `SERVERLESS_PG` Session Store 并等待 Ready |
+| 3 | `python run.py create-environment` | 锁定 Worker 镜像，创建同时开启公私网的 Cloud Environment，配置 Tool 8000 并签发 Worker API Key |
 | 4 | `python run.py create-agent` | 准备模型 Key，按 `config.yaml` 创建 Agent 与 SkillSpace。模型未显式配置 `apiKey` 或 `apiKeyName` 时，将本轮自动签发的 Ark Key 写入自建 Agent Payload 的首个模型。可用 `--agent-id` 与 `--skill-space-id` 只读复用已有资源 |
 | 4b | `python run.py update-agent` | （可选）对比并更新本轮自建 Agent 的完整 Payload，沿用本轮自动签发的 Ark Key，显式配置优先 |
 | 5 | `python run.py create-openviking` | （默认开启）调用 `vikingdb:CreateOpenVikingCollection` 建库并获取数据面 API Key（可用 `--disable-openviking` 跳过；若跳过步骤 4 可直接传 `--agent-id`） |
 | 6 | `python run.py create-runtime-template` | 准备共享角色或校验指定角色，调用 `CreateRuntimeTemplate` 并完成二阶段 `UpdateRuntime` 发布与 `/health` 检查（若跳过步骤 4 可直接传 `--agent-id` / `--skill-space-id`） |
 | 7 | `python run.py bind-feishu` | （可选）确认网关 IM 通道 `RUNNING` 后生成二维码。部署身份未读到原生绑定记录时，同一 App 的 Main 路由诊断通过即可完成回验 |
+
+新建 Worker 时复用步骤 1 读取的专享网关 VPC 和子网，并开启共享公网出口。已有 Cloud Environment 的网络在创建时确定。需要将公网 Worker 接入 VPC 时，从新部署创建 Worker Environment。
 
 也可以完全跳过步骤 4（`create-agent`），直接把已有 `--agent-id` / `--skill-space-id` 注入步骤 5 和步骤 6（或配置到 `config.yaml` 的 `mpa.agent_id` / `mpa.skill_space_id`）：
 
@@ -106,7 +108,7 @@ python run.py run-sse --prompt "请帮我在沙箱执行 uname -s 并返回结�
 1. **阶段一（`CreateRuntimeTemplate`）**：使用 `ImageUrl`、`Resources`（`CpuMilli`/`MemoryMiB`/`MinReplicas`/`MaxReplicas`）、字典格式 `Envs`（自动过滤保留字段并补充 `DATABASE_POSTGRESQL_HOST`、`MPA_HARNESS_ID`、`MPA_AKX_DEFAULT_AGENT_ID`），对齐独享网关所属项目与全部子网创建 Main Runtime。
 2. **阶段二（`UpdateRuntime` + `ReleaseEnable=True`）**：读取平台分配的公网地址与 `KeyAuth.ApiKey`，补齐 `AGENTKIT_RUNTIME_ID`、`ANTHROPIC_*`、`CODEX_WORKER_MCP_PUBLIC_URL`、`A2A_PUBLIC_URL` 并开启 `MPA_META_STARTUP_ENABLED=true`，打上 Studio 发现标签并验证 `/health` 就绪。
 
-创建 Main Runtime 时通过 `EnableSharedInternetAccess: true` 开启平台共享公网出口，用于连接 AIDAP PostgreSQL 的公网地址。
+创建 Main Runtime 时通过 `EnableSharedInternetAccess: true` 开启平台共享公网出口，用于连接 Session Store 的 PostgreSQL 地址。Main Runtime 创建时绑定 `SessionStoreId`，平台注入 `DATABASE_POSTGRESQL_*`。新部署需选择支持这组变量的 MPA 镜像，可通过 `--main-image` 或 `mpa.main_image` 指定。
 
 续跑或按名称恢复本轮 Main Runtime 时，使用云端已有镜像，通过 Runtime ID、IAM 角色、部署身份标记和专享网关核对资源归属。
 
@@ -117,4 +119,6 @@ python run.py cleanup --dry-run
 python run.py cleanup
 ```
 
-`cleanup` 按逆依赖顺序安全回收本轮新建的：可选飞书绑定、Main Runtime、Worker API Key、Worker Sessions/Environment、本轮自建的 Agent（`ArchiveAgent`）、自建 SkillSpace 和 AIDAP PG Workspace；**显式保留**独享网关、Account Endpoint、共享 IAM 角色 `IDRoleForArkClawShareAgent`、OpenViking 知识库以及通过 `--agent-id` / `--skill-space-id` 或 `config.yaml` 复用的外部资源（不归档、不删除）。
+`cleanup` 按逆依赖顺序安全回收本轮新建的：可选飞书绑定、Main Runtime、Worker API Key、Worker Sessions/Environment、本轮自建的 Agent（`ArchiveAgent`）、自建 SkillSpace 和 Session Store（已有 AIDAP 部署按原记录回收工作区）；**显式保留**独享网关、Account Endpoint、共享 IAM 角色 `IDRoleForArkClawShareAgent`、OpenViking 知识库以及通过 `--agent-id` / `--skill-space-id` 或 `config.yaml` 复用的外部资源（不归档、不删除）。
+
+单个清理步骤失败或超时，脚本会提示操作和错误，并继续尝试其他资源。若 Worker 会话列表读取失败，或有会话删除失败，保留 Worker Environment 和 Tool 供重试。Main Runtime 尚未确认删除时，保留 Session Store 供重试。存在未完成的资源时，保留本地部署记录，由下一次 `cleanup` 跳过已清理的资源并重试。飞书解绑失败时，会提示在飞书侧确认并继续删除 Runtime。

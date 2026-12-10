@@ -809,7 +809,6 @@ class DirectMpaModeTests(unittest.TestCase):
         """验证 CreateRuntimeTemplate 字段适配、保留 env 过滤、二阶段发布与去除 O11Y 变量。"""
         role_name = "DirectMpaMainRuntime"
         model_val = _rand_val("model")
-        pg_val = _rand_val("pg")
         env_val = _rand_val("env")
         mcp_val = _rand_val("mcp")
         rt_val = _rand_val("rt")
@@ -829,7 +828,11 @@ class DirectMpaModeTests(unittest.TestCase):
                 "base_url": "https://apig.example",
                 "status": "ready",
             },
-            postgres={"id": "ws-1", "status": "Ready"},
+            session_store={
+                "id": "ss-pg",
+                "status": "Ready",
+                "project_name": "gw-project",
+            },
             environment={"id": "env-1", "status": "Active"},
             tool={"id": "tool-1", "status": "Ready"},
             api_key={"id": "key-1", "status": "active"},
@@ -839,14 +842,6 @@ class DirectMpaModeTests(unittest.TestCase):
         )
         mpa.secrets_store().save(
             {
-                "pg": {
-                    "PGHOST": "pg.example.com",
-                    "PGPORT": "5432",
-                    "PGUSER": "user_admin",
-                    mpa_client.PG_PASS_KEY: pg_val,
-                    "PGDATABASE": "aidb",
-                    "PGSSLMODE": "require",
-                },
                 "environment_key": env_val,
                 "model_api_key": model_val,
                 "mcp_secret": mcp_val,
@@ -867,6 +862,7 @@ class DirectMpaModeTests(unittest.TestCase):
                 get_count += 1
                 base_rt = {
                     "RuntimeId": "rt-1",
+                    "SessionStoreId": "ss-pg",
                     "Name": "mpa-demo-main",
                     "Status": "Ready",
                     "ArtifactUrl": runtime_image,
@@ -901,6 +897,13 @@ class DirectMpaModeTests(unittest.TestCase):
                 else:
                     base_rt["Envs"] = captured["update_body"]["Envs"]
                     base_rt["Tags"] = captured["update_body"]["Tags"]
+                base_rt["Envs"] = [
+                    *base_rt["Envs"],
+                    {
+                        "Key": "DATABASE_POSTGRESQL_HOST",
+                        "Value": "injected.example.com",
+                    },
+                ]
                 return base_rt
             if action == "UpdateRuntime":
                 captured["update_body"] = deepcopy(body)
@@ -975,9 +978,9 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertEqual(vpc["SubnetIds"], ["subnet-a", "subnet-b"])
         self.assertIs(vpc["EnableSharedInternetAccess"], True)
         self.assertIsInstance(create_body["Envs"], dict)
-        self.assertEqual(
-            create_body["Envs"]["DATABASE_POSTGRESQL_HOST"], "pg.example.com"
-        )
+        self.assertEqual(create_body["SessionStoreId"], "ss-pg")
+        self.assertTrue(set(create_body["Envs"]).isdisjoint(mpa_client.PG_ALL_KEYS))
+        self.assertNotIn("DATABASE_POSTGRESQL_HOST", create_body["Envs"])
         self.assertEqual(create_body["Envs"]["MPA_HARNESS_ID"], "ag-1")
         self.assertEqual(create_body["Envs"]["MPA_AKX_DEFAULT_AGENT_ID"], "ag-1")
         self.assertEqual(create_body["Envs"]["CLAW_SPACE_ID"], "csi-210001")
@@ -988,8 +991,13 @@ class DirectMpaModeTests(unittest.TestCase):
 
         update_body = captured["update_body"]
         self.assertTrue(update_body["ReleaseEnable"])
+        self.assertEqual(update_body["SessionStoreId"], "ss-pg")
         self.assertIsInstance(update_body["Envs"], list)
         update_env_map = {item["Key"]: item["Value"] for item in update_body["Envs"]}
+        self.assertTrue(set(update_env_map).isdisjoint(mpa_client.PG_ALL_KEYS))
+        self.assertFalse(
+            any(k.startswith("DATABASE_POSTGRESQL_") for k in update_env_map)
+        )
         self.assertEqual(update_env_map["AGENTKIT_RUNTIME_ID"], "rt-1")
         self.assertEqual(update_env_map["ANTHROPIC_BASE_URL"], "https://apig.example")
         self.assertEqual(update_env_map["ANTHROPIC_ENVIRONMENT_KEY"], env_val)
@@ -1094,7 +1102,7 @@ class DirectMpaModeTests(unittest.TestCase):
             patch.object(mpa, "ensure_mpa_runtime_role") as shared,
         ):
             with self.assertRaisesRegex(RuntimeError, "iam read failed"):
-                mpa.step_create_runtime_template(client, state, None, {})
+                mpa.step_create_runtime_template(client, state, _fake_config(), {})
             verify.assert_called_once_with(client, "210001", role_name)
             shared.assert_not_called()
             with self.assertRaisesRegex(RuntimeError, "与本轮已记录角色不一致"):
@@ -1165,8 +1173,8 @@ class DirectMpaModeTests(unittest.TestCase):
                 with self.assertRaisesRegex(error, pattern):
                     mpa_client.verify_existing_mpa_runtime_role(client, "210001", name)
 
-    def test_update_tool_omits_o11y_attr_and_sets_port_8000(self) -> None:
-        """create-environment 容忍云端 DiskSize 扩展字段，且 UpdateTool 不注入 O11YAGENT_ATTR_CLAW_SPACE_ID。"""
+    def test_create_worker_in_gateway_vpc_and_update_tool(self) -> None:
+        """创建请求复用专享网关的公私网，回读容忍额外字段，Tool 仍使用端口 8000。"""
         config = _fake_config()
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
@@ -1175,13 +1183,28 @@ class DirectMpaModeTests(unittest.TestCase):
             "base_url": "https://apig.example",
             "status": "ready",
         }
-
+        state["resources"]["exclusive_gateway"] = mpa._validate_gateway_row(
+            client, _gateway_row()
+        )
+        expected_agentkit = {
+            "Networking": {
+                "EnablePublicNetwork": True,
+                "EnablePrivateNetwork": True,
+                "VpcConfiguration": {
+                    "VpcId": "vpc-gw-1",
+                    "SubnetIds": ["subnet-a", "subnet-b"],
+                    "EnableSharedInternetAccess": True,
+                },
+            },
+        }
+        created_cfg: dict = {}
         updated_tool: dict = {}
         key_id = _rand_val("ak")
         plain_env_val = _rand_val("env")
 
         def fake_agentkit(action, body=None, **_kw):
             if action == "CreateEnvironment":
+                created_cfg.update(body["Config"])
                 return {"EnvironmentId": "env-1"}
             if action == "GetEnvironment":
                 return {
@@ -1192,6 +1215,7 @@ class DirectMpaModeTests(unittest.TestCase):
                     "Config": {
                         "Type": "Cloud",
                         "ImageUrl": "registry.example/worker:v1",
+                        "AgentKit": {**expected_agentkit, "Tool": {"Port": 8000}},
                         "Resources": {
                             "CpuMilli": 2000,
                             "MemoryMb": 4096,
@@ -1228,11 +1252,53 @@ class DirectMpaModeTests(unittest.TestCase):
                 },
             )
 
+        self.assertEqual(created_cfg["AgentKit"], expected_agentkit)
         self.assertEqual(updated_tool["Port"], 8000)
         tool_env_map = {item["Key"]: item["Value"] for item in updated_tool["Envs"]}
         self.assertEqual(tool_env_map["CLAW_SPACE_ID"], "csi-210001")
         self.assertTrue(tool_env_map["MPA_AGENT_ID"].startswith("mi-"))
         self.assertNotIn("O11YAGENT_ATTR_CLAW_SPACE_ID", tool_env_map)
+
+    def test_resume_rejects_existing_worker_without_private_network(self) -> None:
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"].update(
+            endpoint={"id": "ep-1"},
+            exclusive_gateway=mpa._validate_gateway_row(client, _gateway_row()),
+            environment={"id": "env-1", "status": "Active"},
+        )
+        public_worker = {
+            "EnvironmentId": "env-1",
+            "Name": "mpa-demo-worker",
+            "Status": "Active",
+            "ToolId": "tool-1",
+            "Config": {
+                "Type": "Cloud",
+                "ImageUrl": "registry.example/worker:v1",
+                "Resources": {"CpuMilli": 2000, "MemoryMb": 4096},
+                "AgentKit": {"Networking": {"EnablePublicNetwork": True}},
+            },
+        }
+        with (
+            patch.object(client, "call", return_value={"AccountId": "210001"}),
+            patch.object(
+                client, "call_agentkit", return_value=public_worker
+            ) as agentkit,
+            self.assertRaisesRegex(
+                RuntimeError, "Worker Environment 网络与专享网关配置不一致"
+            ),
+        ):
+            mpa.step_create_environment(
+                client,
+                state,
+                config,
+                {
+                    "main_image": "registry.example/mpa:v1",
+                    "worker_image": "registry.example/worker:v1",
+                },
+            )
+        agentkit.assert_called_once_with("GetEnvironment", {"EnvironmentId": "env-1"})
 
     def test_create_mpa_default_skips_feishu_and_opt_in_runs_it(self) -> None:
         """create-mpa 默认开启 OpenViking 且不执行飞书绑定；支持 --disable-openviking 与 --bind-feishu。"""
@@ -1284,6 +1350,239 @@ class DirectMpaModeTests(unittest.TestCase):
             bind_mock.assert_called_once_with(
                 ANY, state_mock.return_value, json_output=False
             )
+
+    def test_session_store_create_and_resume_without_connection_secrets(self):
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"]["exclusive_gateway"] = {"gateway_project": "gw-project"}
+        calls = []
+
+        def cloud(action, body, *, project_name=""):
+            calls.append(action)
+            if action == "CreateSessionStore":
+                self.assertEqual(project_name, "gw-project")
+                self.assertEqual(body["ProviderType"], "SERVERLESS_PG")
+                self.assertTrue(state["resources"]["session_store"]["intent"])
+                return {"SessionStoreId": "ss-pg"}
+            self.assertEqual(body, {"SessionStoreId": "ss-pg"})
+            return {
+                "SessionStoreId": "ss-pg",
+                "Name": state["resources"]["session_store"]["name"],
+                "ProviderType": "SERVERLESS_PG",
+                "ProjectName": "gw-project",
+                "Managed": True,
+                "Status": "Ready",
+            }
+
+        before = mpa.secrets_store().load()
+        with (
+            patch.object(client, "call", return_value={"AccountId": "210001"}),
+            patch.object(client, "call_agentkit", side_effect=cloud),
+        ):
+            mpa.step_create_database(client, state)
+            mpa.step_create_database(client, state)
+        self.assertEqual(
+            calls, ["CreateSessionStore", "GetSessionStore", "GetSessionStore"]
+        )
+        self.assertEqual(state["resources"]["session_store"]["status"], "Ready")
+        self.assertNotIn("postgres", state["resources"])
+        self.assertEqual(mpa.secrets_store().load(), before)
+
+    def test_session_store_recovers_paginated_create_without_reissuing_it(self):
+        client = Mock()
+        client.call_agentkit.side_effect = [
+            {"SessionStores": [], "TotalCount": 101},
+            {
+                "SessionStores": [{"Name": "wanted", "SessionStoreId": "ss-pg"}],
+                "TotalCount": 101,
+            },
+        ]
+        self.assertEqual(mpa._recover_session_store_id(client, "wanted", "gw"), "ss-pg")
+        self.assertEqual(
+            client.call_agentkit.call_args_list,
+            [
+                call(
+                    "ListSessionStores",
+                    {"PageNumber": 1, "PageSize": 100},
+                    project_name="gw",
+                ),
+                call(
+                    "ListSessionStores",
+                    {"PageNumber": 2, "PageSize": 100},
+                    project_name="gw",
+                ),
+            ],
+        )
+        client.call_agentkit.side_effect = None
+        client.call_agentkit.return_value = {"SessionStores": [], "TotalCount": 0}
+        with self.assertRaisesRegex(RuntimeError, "结果未知"):
+            mpa._recover_session_store_id(client, "wanted", "gw")
+        client.call_agentkit.return_value = {"SessionStores": [], "TotalCount": 10001}
+        with self.assertRaisesRegex(RuntimeError, "分页超出"):
+            mpa._recover_session_store_id(client, "wanted", "gw")
+
+    def test_session_store_validates_creation_identity_and_resumes_pending(self):
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"]["exclusive_gateway"] = {"gateway_project": "gw"}
+        with (
+            patch.object(client, "call", return_value={"AccountId": "210001"}),
+            patch.object(client, "call_agentkit", return_value={}) as cloud,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "缺少 SessionStoreId"):
+                mpa.step_create_database(client, state)
+            recorded = state["resources"]["session_store"]
+            self.assertTrue(recorded["intent"])
+            recorded["project_name"] = "other"
+            with self.assertRaisesRegex(RuntimeError, "项目与本轮"):
+                mpa.step_create_database(client, state)
+            recorded["project_name"] = "gw"
+            cloud.side_effect = [
+                {
+                    "SessionStores": [
+                        {"Name": recorded["name"], "SessionStoreId": "ss-pg"}
+                    ],
+                    "TotalCount": 1,
+                },
+                {"SessionStoreId": "ss-pg", "ProjectName": "wrong", "Status": "Ready"},
+            ]
+            with self.assertRaisesRegex(RuntimeError, "身份或存储类型"):
+                mpa.step_create_database(client, state)
+            self.assertEqual(
+                sum(x.args[0] == "CreateSessionStore" for x in cloud.call_args_list), 1
+            )
+
+    def test_runtime_rejects_unready_or_cross_project_session_store(self):
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"].update(
+            exclusive_gateway={"id": "g-test", "gateway_project": "gw"},
+            endpoint={"id": "ep-test"},
+            session_store={
+                "id": "ss-pg",
+                "project_name": "other",
+                "status": "Creating",
+            },
+        )
+        with patch.object(client, "call", return_value={"AccountId": "210001"}):
+            with self.assertRaisesRegex(RuntimeError, "尚未就绪"):
+                mpa.step_create_runtime_template(client, state, config, {})
+            state["resources"]["session_store"]["status"] = "Ready"
+            with self.assertRaisesRegex(RuntimeError, "同一项目"):
+                mpa.step_create_runtime_template(client, state, config, {})
+
+    def test_existing_aidap_state_keeps_its_database(self):
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"]["postgres"] = {"id": "legacy", "status": "Ready"}
+        with (
+            patch.object(client, "call", return_value={"AccountId": "210001"}),
+            patch.object(mpa, "_resume_legacy_postgres") as legacy,
+            patch.object(client, "call_agentkit") as cloud,
+        ):
+            mpa.step_create_database(client, state)
+            legacy.assert_called_once_with(client, state, json_output=False)
+            cloud.assert_not_called()
+
+    def test_session_store_rejects_wrong_binding_or_explicit_pg(self):
+        self.assertFalse(
+            mpa.runtime_storage_matches({"SessionStoreId": "other"}, "ss-pg")
+        )
+        self.assertFalse(
+            mpa.runtime_storage_matches(
+                {"SessionStoreId": "ss-pg", "Envs": {"pghost": "explicit"}}, "ss-pg"
+            )
+        )
+
+    def test_cleanup_deletes_owned_session_store(self):
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        state["resources"]["session_store"] = {
+            "name": "wanted",
+            "project_name": "gw",
+            "intent": True,
+        }
+        body = {"SessionStoreId": "ss-pg"}
+        listed = {
+            "SessionStores": [{"Name": "wanted", "SessionStoreId": "ss-pg"}],
+            "TotalCount": 1,
+        }
+        with patch.object(
+            client, "call_agentkit", side_effect=[listed, {}, {"Status": "Deleted"}]
+        ) as cloud:
+            mpa.step_cleanup(client, state)
+        self.assertEqual(
+            cloud.call_args_list,
+            [
+                call(
+                    "ListSessionStores",
+                    {"PageNumber": 1, "PageSize": 100},
+                    project_name="gw",
+                ),
+                call("DeleteSessionStore", body),
+                call("GetSessionStore", body),
+            ],
+        )
+        self.assertTrue(state["cleaned"])
+
+    def test_cleanup_retries_session_store_after_runtime_and_store_failures(self):
+        client = mpa_client.VolcServiceClient(_fake_config().control)
+        state = self._new_state(client)
+        state["resources"].update(
+            runtime={"id": "rt-1", "status": "Ready"},
+            session_store={"id": "ss-pg", "status": "Ready", "owned": True},
+            skill_space={"id": "skill-1", "status": "Ready", "owned": True},
+        )
+        with patch.object(
+            client,
+            "call_agentkit",
+            side_effect=[
+                TimeoutError("Runtime still deleting"),
+                {},
+                {"Status": "Deleted"},
+            ],
+        ) as cloud:
+            mpa.step_cleanup(client, state)
+        self.assertEqual(
+            [x.args[0] for x in cloud.call_args_list],
+            ["DeleteRuntime", "DeleteSkillSpace", "GetSkillSpace"],
+        )
+        self.assertEqual(state["status"], "cleanup_incomplete")
+        self.assertEqual(state["resources"]["session_store"]["status"], "Ready")
+
+        with patch.object(
+            client,
+            "call_agentkit",
+            side_effect=[
+                {},
+                {"Status": "Deleted"},
+                TimeoutError("Session Store still deleting"),
+            ],
+        ) as cloud:
+            mpa.step_cleanup(client, state)
+        self.assertEqual(
+            [x.args[0] for x in cloud.call_args_list],
+            ["DeleteRuntime", "GetRuntime", "DeleteSessionStore"],
+        )
+        self.assertEqual(state["status"], "cleanup_incomplete")
+        self.assertEqual(state["resources"]["runtime"]["status"], "deleted")
+
+        with patch.object(
+            client,
+            "call_agentkit",
+            side_effect=[{}, {"Status": "Deleted"}],
+        ) as cloud:
+            mpa.step_cleanup(client, state)
+        self.assertEqual(
+            [x.args[0] for x in cloud.call_args_list],
+            ["DeleteSessionStore", "GetSessionStore"],
+        )
+        self.assertTrue(state["cleaned"])
 
     def test_aidap_postgres_discovery_and_tls_probe(self) -> None:
         """AIDAP 连接参数解析与 stdlib SSLRequest 探活正确，且凭据仅以 0600 落盘。"""
@@ -1582,10 +1881,14 @@ class DirectMpaModeTests(unittest.TestCase):
             actions.index("ArchiveAgent"), actions.index("DeleteEnvironment")
         )
 
-    def test_cleanup_stops_if_worker_session_list_is_incomplete(self) -> None:
+    def test_cleanup_preserves_worker_if_session_list_is_incomplete(self) -> None:
         client = mpa_client.VolcServiceClient(_fake_config().control)
         state = self._new_state(client)
-        state["resources"]["tool"] = {"id": "tool-1", "status": "Ready", "owned": True}
+        state["resources"].update(
+            tool={"id": "tool-1", "status": "Ready", "owned": True},
+            environment={"id": "env-1", "status": "Active", "owned": True},
+            postgres={"id": "ws-1", "status": "Ready", "owned": True},
+        )
         next_page = _rand_val("sessions-page")
         with (
             patch.object(
@@ -1600,15 +1903,167 @@ class DirectMpaModeTests(unittest.TestCase):
                 ],
             ),
             patch.object(client, "call_agentkit") as mutations,
-            self.assertRaisesRegex(
-                RuntimeError, r"ListSessions response is missing SessionInfos\[\]"
-            ),
+            patch.object(mpa.AidapClient, "delete_workspace") as delete_pg,
+            patch.object(mpa, "emit") as events,
         ):
-            mpa.step_cleanup(client, state)
+            mpa.step_cleanup(client, state, json_output=True)
 
         mutations.assert_not_called()
-        self.assertTrue(state["cleanup_started"])
-        self.assertFalse(state.get("cleaned", False))
+        delete_pg.assert_called_once_with("ws-1")
+        events.assert_any_call(
+            "warning",
+            "警告：ListSessions 失败：ListSessions response is missing SessionInfos[]",
+            json_output=True,
+            operation="ListSessions",
+        )
+        saved = mpa.load_state()
+        self.assertTrue(saved["cleanup_started"])
+        self.assertFalse(saved["cleaned"])
+        self.assertEqual(saved["status"], "cleanup_incomplete")
+        self.assertEqual(saved["resources"]["environment"]["status"], "Active")
+        self.assertEqual(saved["resources"]["tool"]["status"], "Ready")
+        self.assertEqual(saved["resources"]["postgres"]["status"], "deleted")
+
+    def test_cleanup_reports_failures_and_retries_only_remaining_resources(
+        self,
+    ) -> None:
+        client = mpa_client.VolcServiceClient(_fake_config().control)
+        state = self._new_state(client)
+        state["resources"].update(
+            runtime={"id": "rt-1", "status": "Ready", "owned": True},
+            tool={"id": "tool-1", "status": "Ready", "owned": True},
+            environment={"id": "env-1", "status": "Active", "owned": True},
+            agent={"id": "ag-1", "status": "Active", "owned": True},
+            skill_space={"id": "ss-1", "status": "Ready", "owned": True},
+            postgres={"id": "ws-1", "status": "Ready", "owned": True},
+        )
+        state["resources"][mpa.WORKER_CRED_RESOURCE] = {
+            "id": "ak-1",
+            "status": "active",
+            "owned": True,
+        }
+        mpa.secrets_store().save({"environment_key": _rand_val("env")})
+        first_session = _rand_val("worker")
+        second_session = _rand_val("worker")
+        retrying = False
+        actions: list[tuple[str, str | None]] = []
+
+        def fake_agentkit(action, body=None):
+            session_id = (body or {}).get("SessionId")
+            actions.append((action, session_id))
+            if action in {"GetRuntime", "GetSkillSpace", "GetEnvironment", "GetTool"}:
+                raise HarnessInfraError(
+                    action, "ResourceNotFound", "gone", status_code=404
+                )
+            if action == "GetAgent":
+                return {"Status": "Archived"}
+            if not retrying:
+                if action == "DeleteRuntime":
+                    raise TimeoutError("等待 Main Runtime 删除超时")
+                if action == "DeleteAPIKey" or session_id == first_session:
+                    raise HarnessInfraError(
+                        action, "ResourceInUse", "busy", status_code=409
+                    )
+                if session_id == second_session:
+                    raise HarnessInfraError(
+                        action, "ResourceNotFound", "gone", status_code=404
+                    )
+            return {}
+
+        with (
+            patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch.object(client.agentkit, "call") as list_sessions,
+            patch.object(mpa.AidapClient, "delete_workspace") as delete_pg,
+            patch.object(mpa, "emit") as events,
+        ):
+            list_sessions.return_value = {
+                "SessionInfos": [
+                    {"SessionId": first_session},
+                    {"SessionId": second_session},
+                ],
+            }
+            mpa.step_cleanup(client, state, json_output=True)
+
+            failures = [
+                "DeleteRuntime",
+                "DeleteAPIKey",
+                f"DeleteSession({first_session})",
+            ]
+            self.assertEqual(
+                [
+                    event.kwargs["operation"]
+                    for event in events.call_args_list
+                    if "operation" in event.kwargs
+                ],
+                failures,
+            )
+            self.assertEqual(events.call_args.kwargs["failed_steps"], failures)
+            self.assertIn(("DeleteSession", second_session), actions)
+            self.assertIn(("ArchiveAgent", None), actions)
+            self.assertIn(("DeleteSkillSpace", None), actions)
+            delete_pg.assert_called_once_with("ws-1")
+            self.assertNotIn(("DeleteEnvironment", None), actions)
+            self.assertNotIn(("DeleteTool", None), actions)
+            self.assertTrue(mpa.secrets_store().path.exists())
+            saved = mpa.load_state()
+            self.assertFalse(saved["cleaned"])
+            self.assertEqual(saved["resources"]["runtime"]["status"], "Ready")
+            self.assertEqual(
+                saved["resources"][mpa.WORKER_CRED_RESOURCE]["status"], "active"
+            )
+
+            retrying = True
+            actions.clear()
+            list_sessions.return_value = {
+                "SessionInfos": [{"SessionId": first_session}]
+            }
+            mpa.step_cleanup(client, saved, json_output=True)
+
+        self.assertIn(("DeleteRuntime", None), actions)
+        self.assertIn(("DeleteAPIKey", None), actions)
+        self.assertIn(("DeleteSession", first_session), actions)
+        self.assertIn(("DeleteEnvironment", None), actions)
+        self.assertIn(("DeleteTool", None), actions)
+        self.assertNotIn(("ArchiveAgent", None), actions)
+        self.assertNotIn(("DeleteSkillSpace", None), actions)
+        delete_pg.assert_called_once_with("ws-1")
+        self.assertTrue(mpa.load_state()["cleaned"])
+        self.assertFalse(mpa.secrets_store().path.exists())
+
+    def test_cleanup_continues_after_feishu_unbind_warning(self) -> None:
+        for error in (None, RuntimeError("解绑请求超时")):
+            with self.subTest(error=error):
+                client = mpa_client.VolcServiceClient(_fake_config().control)
+                state = self._new_state(client)
+                state["resources"].update(
+                    runtime={"id": "rt-1", "status": "Ready", "owned": True},
+                    feishu_binding={"app_id": "app-1", "status": "BOUND"},
+                )
+                with (
+                    patch.object(
+                        client, "call_agentkit", return_value={"Status": "Deleted"}
+                    ) as control,
+                    patch.object(mpa, "MpaRuntimeClient") as runtime_client,
+                    patch.object(mpa, "emit") as events,
+                ):
+                    runtime_client.return_value.request.side_effect = error
+                    mpa.step_cleanup(client, state, json_output=True)
+                self.assertTrue(state["cleaned"])
+                self.assertIn(
+                    "DeleteRuntime", [item.args[0] for item in control.call_args_list]
+                )
+                runtime_client.return_value.request.assert_called_once()
+                if error:
+                    self.assertTrue(
+                        any(
+                            "解绑请求超时" in event.args[1]
+                            for event in events.call_args_list
+                        )
+                    )
+                else:
+                    self.assertEqual(
+                        state["resources"]["feishu_binding"]["status"], "deleted"
+                    )
 
     def test_resume_reconciliation_on_unknown_intent(self) -> None:
         """CreateRuntimeTemplate intent 未知时通过 ListRuntimes 对账复用，CreateSkillSpace intent 阻断盲目重试。"""

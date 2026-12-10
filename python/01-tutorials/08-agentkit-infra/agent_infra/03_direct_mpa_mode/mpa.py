@@ -14,6 +14,7 @@ import sys
 import time
 import uuid
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode, urlsplit
@@ -28,6 +29,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from mpa_client import (  # noqa: E402
+    PG_ALL_KEYS,
     PG_REQUIRED_KEYS,
     SHARED_MPA_ROLE_NAME,
     AidapClient,
@@ -143,9 +145,9 @@ _OPENVIKING_EXPLICIT_REJECTION_CODES = frozenset(
 DRY_RUN_PLANS = {
     "preflight": "GetCallerIdentity → ListGatewayInstances + ListEndpoints → 只读检查",
     "create-route": "选择/自动发现独享 Runtime 网关 → ListEndpoints → 按需 CreateRoute（含 409 回读）",
-    "create-database": "aidap:CreateWorkspace(PostgreSQL_17) → 轮询 aidb 连接参数 → TLS 探活",
+    "create-database": "AgentKit CreateSessionStore(SERVERLESS_PG) → GetSessionStore Ready",
     "create-environment": (
-        "锁定 Worker 镜像 → CreateEnvironment(Cloud) → GetTool Ready → "
+        "锁定 Worker 镜像 → CreateEnvironment(Cloud, 公私网) → GetTool Ready → "
         "UpdateTool(Port=8000, MPA_AGENT_ID, CLAW_SPACE_ID) → CreateAPIKey"
     ),
     "create-agent": (
@@ -177,7 +179,8 @@ DRY_RUN_PLANS = {
     "status": "只读展示当前 .local/direct-mpa 状态与下一步建议",
     "cleanup": (
         "逆依赖回收本轮自建资源：解绑飞书 → DeleteRuntime → DeleteAPIKey → "
-        "清理 Worker 会话/Environment → ArchiveAgent → DeleteSkillSpace → DeleteWorkspace；"
+        "清理 Worker 会话/Environment → ArchiveAgent → DeleteSkillSpace → DeleteSessionStore；"
+        "失败时提示具体步骤并继续清理其他资源，保留未完成的部署记录；"
         "保留独享网关、Account Endpoint、共享 IAM Role、OpenViking 知识库与外部复用资源"
     ),
 }
@@ -698,15 +701,112 @@ def step_create_route(
     report_resource(state, "endpoint", json_output=json_output)
 
 
+def _recover_session_store_id(
+    client: VolcServiceClient, name: str, project: str
+) -> str:
+    matches = []
+    for page in range(1, 101):
+        response = client.call_agentkit(
+            "ListSessionStores",
+            {"PageNumber": page, "PageSize": 100},
+            project_name=project,
+        )
+        rows = response["SessionStores"]
+        matches.extend(row for row in rows if row.get("Name") == name)
+        if page * 100 >= response["TotalCount"]:
+            break
+    else:
+        raise RuntimeError("ListSessionStores 分页超出限制")
+    if len(matches) != 1:
+        raise RuntimeError("CreateSessionStore 结果未知，请在控制台核对本轮资源")
+    return matches[0]["SessionStoreId"]
+
+
 def step_create_database(
     client: VolcServiceClient,
     state: dict[str, Any],
     *,
     json_output: bool = False,
 ) -> None:
-    """步骤 2：创建独立 AIDAP Serverless PG 工作区（aidb）并完成零依赖 TLS 探活。"""
-    emit("step", "创建 AIDAP Serverless PG", json_output=json_output, step=2)
+    """步骤 2：创建并等待本轮专属的 AgentKit Session Store。"""
+    emit("step", "准备 PostgreSQL 会话资源", json_output=json_output, step=2)
     ensure_account_id(client, state)
+    if state["resources"].get("postgres"):
+        _resume_legacy_postgres(client, state, json_output=json_output)
+        return
+
+    project = (
+        (state["resources"].get("exclusive_gateway") or {}).get("gateway_project")
+        or client.control.project_name
+        or "default"
+    )
+    recorded = state["resources"].get("session_store") or {}
+    name = recorded.get("name") or (
+        "mpa-" + hashlib.sha256(state["run_id"].encode()).hexdigest()[:16] + "-session"
+    )
+    if recorded and recorded.get("project_name") != project:
+        raise RuntimeError("Session Store 项目与本轮部署项目不一致")
+    store_id = recorded.get("id")
+    if not store_id:
+        if recorded.get("intent"):
+            store_id = _recover_session_store_id(client, name, project)
+        else:
+            update_resource(
+                state,
+                "session_store",
+                {"name": name, "project_name": project, "intent": True},
+            )
+            created = client.call_agentkit(
+                "CreateSessionStore",
+                {
+                    "Name": name,
+                    "ProviderType": "SERVERLESS_PG",
+                    "Description": state["deployment_name"],
+                },
+                project_name=project,
+            )
+            store_id = created.get("SessionStoreId")
+        if not store_id:
+            raise RuntimeError("Session Store 响应缺少 SessionStoreId")
+        update_resource(
+            state,
+            "session_store",
+            {"id": store_id, "status": "Creating", "owned": True, "intent": False},
+        )
+
+    def fetch_store() -> dict[str, Any]:
+        resource = client.call_agentkit("GetSessionStore", {"SessionStoreId": store_id})
+        if not matches_fields(
+            resource,
+            {
+                "SessionStoreId": store_id,
+                "Name": name,
+                "ProjectName": project,
+                "ProviderType": "SERVERLESS_PG",
+                "Managed": True,
+            },
+        ):
+            raise RuntimeError("Session Store 身份或存储类型核验失败")
+        return resource
+
+    wait_until(
+        fetch_store,
+        lambda r: r.get("Status") == "Ready",
+        lambda r: r["Status"]
+        if r.get("Status") in {"Error", "Failed", "Deleting", "Deleted"}
+        else None,
+        description="Session Store Ready",
+        json_output=json_output,
+        report_result=False,
+    )
+    update_resource(state, "session_store", {"status": "Ready"})
+    report_resource(state, "session_store", json_output=json_output)
+
+
+def _resume_legacy_postgres(
+    client: VolcServiceClient, state: dict[str, Any], *, json_output: bool
+) -> None:
+    """Resume deployments that already recorded an AIDAP workspace."""
     deployment_name = state["deployment_name"]
     aidap = AidapClient(client)
     store = secrets_store()
@@ -778,6 +878,7 @@ def step_create_environment(
     emit("step", "创建 Worker Environment 与 Tool", json_output=json_output, step=3)
     account_id = ensure_account_id(client, state)
     endpoint = _require_resource(state, "endpoint", "create-route")
+    gateway = _require_resource(state, "exclusive_gateway", "create-route")
     deployment_name = state["deployment_name"]
     claw_space_id, mpa_agent_id = compute_internal_identity(account_id, deployment_name)
 
@@ -794,6 +895,17 @@ def step_create_environment(
         "Resources": {
             "CpuMilli": config.environment.resources.get("CpuMilli", 2000),
             "MemoryMb": config.environment.resources.get("MemoryMb", 4096),
+        },
+    }
+    expected_agentkit = {
+        "Networking": {
+            "EnablePublicNetwork": True,
+            "EnablePrivateNetwork": True,
+            "VpcConfiguration": {
+                "VpcId": gateway["vpc_id"],
+                "SubnetIds": list(gateway["subnet_ids"]),
+                "EnableSharedInternetAccess": True,
+            },
         },
     }
     recorded_env = state["resources"].get("environment") or {}
@@ -824,7 +936,7 @@ def step_create_environment(
                     {
                         "Name": env_name,
                         "ClientToken": state["tokens"]["environment_create"],
-                        "Config": expected_cfg,
+                        "Config": {**expected_cfg, "AgentKit": expected_agentkit},
                         "Metadata": {"deployment": deployment_name},
                     },
                 )
@@ -847,8 +959,14 @@ def step_create_environment(
         env = client.call_agentkit("GetEnvironment", {"EnvironmentId": eid})
         if env.get("EnvironmentId") != eid or env.get("Name") != env_name:
             raise RuntimeError("GetEnvironment 返回的身份与本轮记录不一致")
-        if not matches_fields(env.get("Config") or {}, expected_cfg):
+        current_cfg = env.get("Config") or {}
+        if not matches_fields(current_cfg, expected_cfg):
             raise RuntimeError("Worker Environment 配置与当前预期不一致")
+        if not matches_fields(current_cfg.get("AgentKit"), expected_agentkit):
+            raise RuntimeError(
+                "Worker Environment 网络与专享网关配置不一致，"
+                "请新建使用该 VPC 和子网的 Worker Environment"
+            )
         return env
 
     env = wait_until(
@@ -1815,6 +1933,15 @@ def _build_mpa_runtime_envs(
     return envs
 
 
+def runtime_storage_matches(runtime: dict[str, Any], session_store_id: str) -> bool:
+    if not session_store_id:
+        return True
+    env = {key.upper(): value for key, value in env_map(runtime).items()}
+    return runtime.get("SessionStoreId") == session_store_id and not any(
+        env.get(key) for key in PG_ALL_KEYS
+    )
+
+
 def _reconcile_runtime_by_name(
     client: VolcServiceClient,
     *,
@@ -1825,6 +1952,7 @@ def _reconcile_runtime_by_name(
     gateway_id: str,
     vpc_id: str,
     subnet_ids: list[str],
+    session_store_id: str = "",
 ) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     seen_tokens: set[str] = set()
@@ -1858,6 +1986,7 @@ def _reconcile_runtime_by_name(
         runtime.get("RuntimeId") != rid
         or runtime.get("RoleName") != role_name
         or env_map(runtime).get("MCP_TOKEN_SECRET") != mcp_secret
+        or not runtime_storage_matches(runtime, session_store_id)
     ):
         raise RuntimeError("云端同名 Runtime 与本轮部署身份或配置不一致")
     verify_runtime_gateway(
@@ -1903,7 +2032,21 @@ def step_create_runtime_template(
         _bind_existing_skill_space(client, state, requested_skill_space_id)
     gateway = _require_resource(state, "exclusive_gateway", "create-route")
     endpoint = _require_resource(state, "endpoint", "create-route")
-    _require_resource(state, "postgres", "create-database")
+    session_store = state["resources"].get("session_store")
+    session_store_id = ""
+    if session_store:
+        if session_store.get("status") != "Ready":
+            raise RuntimeError("Session Store 尚未就绪，请先执行 create-database")
+        session_store_id = _require_resource(state, "session_store", "create-database")[
+            "id"
+        ]
+    else:
+        _require_resource(state, "postgres", "create-database")
+    runtime_project = (
+        gateway.get("gateway_project") or config.control.project_name or "default"
+    )
+    if session_store and session_store["project_name"] != runtime_project:
+        raise RuntimeError("Session Store 与 Main Runtime 必须位于同一项目")
     _require_resource(state, "environment", "create-environment")
     tool = _require_resource(state, "tool", "create-environment")
     _require_resource(state, WORKER_CRED_RESOURCE, "create-environment")
@@ -1918,11 +2061,16 @@ def step_create_runtime_template(
     ):
         _resolve_model_key(client, state, config, settings, skip_probe=skip_model_probe)
         secrets = secrets_store().load()
-    pg = secrets.get("pg") or {}
+    pg = {} if session_store_id else secrets.get("pg") or {}
     env_key = str(secrets.get("environment_key") or "")
     model_api_key = str(secrets.get("model_api_key") or "")
     mcp_secret = str(secrets.get("mcp_secret") or "")
-    if not pg or not env_key or not model_api_key or not mcp_secret:
+    if (
+        (not session_store_id and not pg)
+        or not env_key
+        or not model_api_key
+        or not mcp_secret
+    ):
         raise RuntimeError(
             "私有 secrets.json 缺少 PG、Worker Key、Model Key 或 MCP Secret"
         )
@@ -1964,9 +2112,6 @@ def step_create_runtime_template(
 
     deployment_name = state["deployment_name"]
     runtime_name = f"{deployment_name}-main"
-    runtime_project = (
-        gateway.get("gateway_project") or config.control.project_name or "default"
-    )
     base_values = _build_mpa_runtime_envs(
         account_id=account_id,
         region=client.control.region,
@@ -1999,6 +2144,7 @@ def step_create_runtime_template(
                 gateway_id=gateway["id"],
                 vpc_id=gateway["vpc_id"],
                 subnet_ids=gateway["subnet_ids"],
+                session_store_id=session_store_id,
             )
             rid = str(reconciled["RuntimeId"])
         else:
@@ -2020,6 +2166,7 @@ def step_create_runtime_template(
                 "GatewayMode": "Exclusive",
                 "GatewayInstanceId": gateway["id"],
                 "ImageUrl": main_image,
+                **({"SessionStoreId": session_store_id} if session_store_id else {}),
                 "RoleName": role_name,
                 "Command": DEFAULT_RUNTIME_COMMAND,
                 "Resources": {
@@ -2093,6 +2240,7 @@ def step_create_runtime_template(
         runtime.get("RuntimeId") != rid
         or runtime.get("RoleName") != role_name
         or env_map(runtime).get("MCP_TOKEN_SECRET") != mcp_secret
+        or not runtime_storage_matches(runtime, session_store_id)
     ):
         raise RuntimeError("Runtime 所有权或配置核验失败")
 
@@ -2145,6 +2293,13 @@ def step_create_runtime_template(
     )
     if needs_update:
         merged_envs = {**current_envs, **final_values}
+        if session_store_id:
+            # The platform re-injects credentials from the binding on release.
+            merged_envs = {
+                k: v
+                for k, v in merged_envs.items()
+                if not k.upper().startswith("DATABASE_POSTGRESQL_")
+            }
         if ov_toggle is False:
             for stale_ov_key in (
                 "OPENVIKING_URL",
@@ -2159,6 +2314,9 @@ def step_create_runtime_template(
                 {
                     "RuntimeId": rid,
                     "ReleaseEnable": True,
+                    **(
+                        {"SessionStoreId": session_store_id} if session_store_id else {}
+                    ),
                     "ApmplusEnable": True,
                     "MaxConcurrency": 100,
                     "Envs": env_list(merged_envs),
@@ -2171,6 +2329,7 @@ def step_create_runtime_template(
     runtime = wait_until(
         lambda: client.call_agentkit("GetRuntime", {"RuntimeId": rid}),
         lambda r: r.get("Status") == "Ready"
+        and runtime_storage_matches(r, session_store_id)
         and r.get("ApmplusEnable") is True
         and r.get("MaxConcurrency") == 100
         and all(env_map(r).get(k) == v for k, v in final_values.items()),
@@ -2534,6 +2693,7 @@ def step_status(state: dict[str, Any] | None, *, json_output: bool = False) -> N
         "exclusive_gateway",
         "endpoint",
         "postgres",
+        "session_store",
         "environment",
         "tool",
         "api_key",
@@ -2608,48 +2768,91 @@ def step_cleanup(
     *,
     json_output: bool = False,
 ) -> None:
-    """按逆依赖顺序安全回收本轮新建资源，明确保留共享资源。"""
+    """回收本轮自有资源，逐步报告失败并保留未完成的清理状态。"""
     state["cleanup_started"] = True
     save_state(state)
     resources = state.get("resources") or {}
+    failures: list[str] = []
+
+    def attempt(
+        operation: str,
+        action: Callable[[], Any],
+        *,
+        missing_ok: bool = False,
+        retryable: bool = True,
+    ) -> bool:
+        try:
+            action()
+        except (RuntimeError, ValueError, OSError) as exc:
+            if missing_ok and isinstance(exc, HarnessInfraError) and is_not_found(exc):
+                return True
+            emit(
+                "warning",
+                f"警告：{operation} 失败：{exc}",
+                json_output=json_output,
+                operation=operation,
+            )
+            if retryable:
+                failures.append(operation)
+            return False
+        return True
+
+    def delete_resource(
+        name: str,
+        delete_action: str,
+        get_action: str,
+        body: dict[str, Any],
+        description: str,
+        *,
+        token_name: str | None = None,
+    ) -> None:
+        delete_body = dict(body)
+        if token_name:
+            delete_body["ClientToken"] = state["tokens"][token_name]
+        if attempt(
+            delete_action,
+            lambda: _delete_and_wait_absent(
+                client,
+                delete_action=delete_action,
+                delete_body=delete_body,
+                get_action=get_action,
+                get_body=body,
+                description=description,
+                json_output=json_output,
+            ),
+        ):
+            update_resource(state, name, {"status": "deleted"})
 
     emit("step", "清理 Runtime 与可选飞书绑定", json_output=json_output, step=1)
     rt = resources.get("runtime") or {}
     binding = resources.get("feishu_binding") or {}
     if rt.get("id") and rt.get("status") != "deleted":
-        try:
-            live_rt = client.call_agentkit("GetRuntime", {"RuntimeId": rt["id"]})
-        except HarnessInfraError as exc:
-            if not is_not_found(exc):
-                raise
-            live_rt = None
-        if live_rt and binding.get("app_id") and binding.get("status") == "BOUND":
-            try:
+        if binding.get("app_id") and binding.get("status") == "BOUND":
+
+            def unbind_feishu() -> None:
+                live_rt = client.call_agentkit("GetRuntime", {"RuntimeId": rt["id"]})
                 MpaRuntimeClient(live_rt).request(
                     "DELETE",
                     "/api/v1/channels?"
                     + urlencode({"channel": "feishu", "appId": binding["app_id"]}),
                     allowed=(404,),
                 )
+
+            if attempt(
+                "解绑飞书（失败后请在飞书侧确认）",
+                unbind_feishu,
+                missing_ok=True,
+                retryable=False,
+            ):
                 update_resource(state, "feishu_binding", {"status": "deleted"})
-            except RuntimeError:
-                print(
-                    "警告：飞书渠道解绑失败，将继续删除 Runtime；请稍后在飞书侧确认",
-                    flush=True,
-                )
-        _delete_and_wait_absent(
-            client,
-            delete_action="DeleteRuntime",
-            delete_body={
-                "RuntimeId": rt["id"],
-                "ClientToken": state["tokens"]["runtime_delete"],
-            },
-            get_action="GetRuntime",
-            get_body={"RuntimeId": rt["id"]},
-            description="Main Runtime",
-            json_output=json_output,
+        delete_resource(
+            "runtime",
+            "DeleteRuntime",
+            "GetRuntime",
+            {"RuntimeId": rt["id"]},
+            "Main Runtime",
+            token_name="runtime_delete",
         )
-        update_resource(state, "runtime", {"status": "deleted"})
 
     emit("step", "清理 Worker API Key 与归档 Agent", json_output=json_output, step=2)
     api_key = resources.get("api_key") or {}
@@ -2658,42 +2861,48 @@ def step_cleanup(
         and api_key.get("status") != "deleted"
         and api_key.get("owned", True)
     ):
-        try:
-            client.call_agentkit(
+        if attempt(
+            "DeleteAPIKey",
+            lambda: client.call_agentkit(
                 "DeleteAPIKey",
                 {
                     "ApiKeyId": api_key["id"],
                     "ClientToken": state["tokens"]["api_key_delete"],
                 },
-            )
-        except HarnessInfraError as exc:
-            if not is_not_found(exc):
-                raise
-        update_resource(state, "api_key", {"status": "deleted"})
+            ),
+            missing_ok=True,
+        ):
+            update_resource(state, "api_key", {"status": "deleted"})
 
     tool = resources.get("tool") or {}
+    sessions_cleaned = True
     if tool.get("id") and tool.get("status") != "deleted":
-        try:
-            sessions = _list_all(
-                client.agentkit,
-                "ListSessions",
-                {"ToolId": tool["id"]},
-                items_key="SessionInfos",
+        sessions: list[dict[str, Any]] = []
+
+        def list_worker_sessions() -> None:
+            sessions.extend(
+                _list_all(
+                    client.agentkit,
+                    "ListSessions",
+                    {"ToolId": tool["id"]},
+                    items_key="SessionInfos",
+                )
             )
-        except HarnessInfraError as exc:
-            if not is_not_found(exc):
-                raise
-            sessions = []
+
+        sessions_cleaned = attempt(
+            "ListSessions", list_worker_sessions, missing_ok=True
+        )
         for sess in sessions:
             sid = sess.get("SessionId")
             if sid:
-                try:
-                    client.call_agentkit(
+                deleted = attempt(
+                    f"DeleteSession({sid})",
+                    lambda sid=sid: client.call_agentkit(
                         "DeleteSession", {"ToolId": tool["id"], "SessionId": sid}
-                    )
-                except HarnessInfraError as exc:
-                    if not is_not_found(exc):
-                        raise
+                    ),
+                    missing_ok=True,
+                )
+                sessions_cleaned = sessions_cleaned and deleted
 
     agent = resources.get("agent") or {}
     if (
@@ -2701,7 +2910,8 @@ def step_cleanup(
         and agent.get("status") not in {"Archived", "not_found"}
         and agent.get("owned", True)
     ):
-        try:
+
+        def archive_agent() -> None:
             client.call_agentkit(
                 "ArchiveAgent",
                 {
@@ -2709,10 +2919,6 @@ def step_cleanup(
                     "ClientToken": state["tokens"]["harness_archive"],
                 },
             )
-        except HarnessInfraError as exc:
-            if not is_not_found(exc):
-                raise
-        else:
 
             def _read_agent() -> dict[str, Any]:
                 try:
@@ -2730,7 +2936,9 @@ def step_cleanup(
                 json_output=json_output,
                 report_result=False,
             )
-        update_resource(state, "agent", {"status": "Archived"})
+
+        if attempt("ArchiveAgent", archive_agent, missing_ok=True):
+            update_resource(state, "agent", {"status": "Archived"})
 
     emit(
         "step",
@@ -2739,32 +2947,34 @@ def step_cleanup(
         step=3,
     )
     env = resources.get("environment") or {}
-    if env.get("id") and env.get("status") != "deleted" and env.get("owned", True):
-        _delete_and_wait_absent(
-            client,
-            delete_action="DeleteEnvironment",
-            delete_body={
-                "EnvironmentId": env["id"],
-                "ClientToken": state["tokens"]["environment_delete"],
-            },
-            get_action="GetEnvironment",
-            get_body={"EnvironmentId": env["id"]},
-            description="Worker Environment",
-            json_output=json_output,
+    if (
+        sessions_cleaned
+        and env.get("id")
+        and env.get("status") != "deleted"
+        and env.get("owned", True)
+    ):
+        delete_resource(
+            "environment",
+            "DeleteEnvironment",
+            "GetEnvironment",
+            {"EnvironmentId": env["id"]},
+            "Worker Environment",
+            token_name="environment_delete",
         )
-        update_resource(state, "environment", {"status": "deleted"})
 
-    if tool.get("id") and tool.get("status") != "deleted" and tool.get("owned", True):
-        _delete_and_wait_absent(
-            client,
-            delete_action="DeleteTool",
-            delete_body={"ToolId": tool["id"]},
-            get_action="GetTool",
-            get_body={"ToolId": tool["id"]},
-            description="Worker Tool",
-            json_output=json_output,
+    if (
+        sessions_cleaned
+        and tool.get("id")
+        and tool.get("status") != "deleted"
+        and tool.get("owned", True)
+    ):
+        delete_resource(
+            "tool",
+            "DeleteTool",
+            "GetTool",
+            {"ToolId": tool["id"]},
+            "Worker Tool",
         )
-        update_resource(state, "tool", {"status": "deleted"})
 
     skill_space = resources.get("skill_space") or {}
     if (
@@ -2772,16 +2982,46 @@ def step_cleanup(
         and skill_space.get("owned") is True
         and skill_space.get("status") != "deleted"
     ):
-        _delete_and_wait_absent(
-            client,
-            delete_action="DeleteSkillSpace",
-            delete_body={"Id": skill_space["id"]},
-            get_action="GetSkillSpace",
-            get_body={"Id": skill_space["id"]},
-            description="SkillSpace",
-            json_output=json_output,
+        delete_resource(
+            "skill_space",
+            "DeleteSkillSpace",
+            "GetSkillSpace",
+            {"Id": skill_space["id"]},
+            "SkillSpace",
         )
-        update_resource(state, "skill_space", {"status": "deleted"})
+
+    def cleanup_session_store() -> None:
+        session_store = resources["session_store"]
+        runtime = resources.get("runtime") or {}
+        if runtime.get("intent") or (
+            runtime.get("id") and runtime.get("status") != "deleted"
+        ):
+            raise RuntimeError("Main Runtime 尚未确认删除，保留 Session Store 供重试")
+        if session_store.get("intent"):
+            store_id = _recover_session_store_id(
+                client, session_store["name"], session_store["project_name"]
+            )
+            update_resource(
+                state,
+                "session_store",
+                {"id": store_id, "owned": True, "intent": False},
+            )
+            session_store = resources["session_store"]
+        delete_resource(
+            "session_store",
+            "DeleteSessionStore",
+            "GetSessionStore",
+            {"SessionStoreId": session_store["id"]},
+            "Session Store",
+        )
+
+    session_store = resources.get("session_store") or {}
+    if session_store.get("intent") or (
+        session_store.get("id")
+        and session_store.get("owned") is True
+        and session_store.get("status") != "deleted"
+    ):
+        attempt("清理 Session Store", cleanup_session_store)
 
     pg_ws = resources.get("postgres") or {}
     if (
@@ -2789,8 +3029,22 @@ def step_cleanup(
         and pg_ws.get("owned") is True
         and pg_ws.get("status") != "deleted"
     ):
-        AidapClient(client).delete_workspace(str(pg_ws["id"]))
-        update_resource(state, "postgres", {"status": "deleted"})
+        if attempt(
+            "DeleteWorkspace",
+            lambda: AidapClient(client).delete_workspace(str(pg_ws["id"])),
+        ):
+            update_resource(state, "postgres", {"status": "deleted"})
+
+    if failures:
+        state["status"] = "cleanup_incomplete"
+        save_state(state)
+        emit(
+            "warning",
+            "Direct MPA 部分资源清理失败，可再次执行 cleanup 重试",
+            json_output=json_output,
+            failed_steps=failures,
+        )
+        return
 
     secrets_store().remove()
     state["status"] = "cleaned"

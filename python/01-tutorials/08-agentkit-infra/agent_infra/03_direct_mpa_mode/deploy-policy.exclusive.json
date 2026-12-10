@@ -65,14 +65,10 @@
     {
       "Effect": "Allow",
       "Action": [
-        "aidap:CreateWorkspace",
-        "aidap:DescribeWorkspaces",
-        "aidap:DescribeBranches",
-        "aidap:DescribeComputes",
-        "aidap:DescribeWorkspaceEndpoint",
-        "aidap:DescribeDBAccounts",
-        "aidap:DescribeDatabases",
-        "aidap:DescribeDBAccountConnection"
+        "agentkit:CreateSessionStore",
+        "agentkit:ListSessionStores",
+        "agentkit:GetSessionStore",
+        "agentkit:DeleteSessionStore"
       ],
       "Resource": ["*"]
     },

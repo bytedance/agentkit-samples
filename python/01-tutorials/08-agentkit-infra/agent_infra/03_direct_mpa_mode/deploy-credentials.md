@@ -14,7 +14,7 @@
 | VPC 和子网准备 | `vpc:DescribeVpcs` 和 `vpc:DescribeSubnets` 用于选择网络和轮询资源状态。未指定 VPC 且无合适的现有 VPC 时调用 `vpc:CreateVpc`。可用区缺少子网时调用 `vpc:CreateSubnet`。 |
 | AgentKit 部署 | 创建并配置 Worker Environment、Tool、Worker API Key、Agent 和 Main Runtime。按网关和 Runtime 的部署项目授权。保留用于续跑的 `ListEnvironments`、`ListRuntimes`、`ReleaseRuntime` 以及同步配置的 `UpdateAgent`。 |
 | SkillSpace | 自动创建时，`CreateSkillSpace` 固定传 `ProjectName=default`，`ListSkillSpaces` 按名称查询。要在独立项目里使用 SkillSpace，预先建好并填写 `mpa.skill_space_id`，然后将整组替换为 `agentkit:GetSkillSpace`，授权到该 SkillSpace 所在项目。 |
-| AIDAP PostgreSQL | `CreateWorkspace` 固定传 `ProjectName=default`。保留工作区续跑查询和连接发现所需权限。授权主体可通过 `DescribeDBAccountConnection` 读取数据库账号口令，因此应将这一组单独授权并验证项目边界。[AIDAP 连接信息 API](https://docs.volcengine.com/docs/aidap/DescribeDBAccountConnection?lang=zh) |
+| AgentKit Session Store | 在与 Main Runtime 相同的项目创建 `SERVERLESS_PG`，使用 `ListSessionStores` 对账、`GetSessionStore` 轮询与 `DeleteSessionStore` 回收。历史部署的 AIDAP 续跑和回收使用原授权。 |
 | IAM 角色查询 | 脚本通过 `iam:GetRole` 检查所选 Main Runtime 执行角色的账号和信任关系。该权限可作用于授权范围内的所有角色。[IAM 资源格式](https://docs.volcengine.com/docs/IAM/Resources?lang=zh) |
 | Runtime 标签 | 脚本通过 Tag 服务给新 Runtime 打标签。部署审计中可见 `tag:TagResources` 和 `agentkit:TagResources`。两项可作用于各 API 在授权范围内支持的所有资源。需用部署身份确认两层授权。[资源标签 API](https://docs.volcengine.com/docs/resource_management/TagResources-Tagresources?lang=zh) |
 | OpenViking 建库 | 在北京区用 `vikingdb:CreateOpenVikingCollection` 创建库，`vikingdb:GetOpenVikingCollection` 轮询至 `READY`，`vikingdb:AccessOpenVikingApiKey` 取得默认用户数据面 Key。脚本将库建到 `project_name` 指定的项目。用这组动作在该项目授权并验收生效范围。[OpenViking 建库 API](https://docs.volcengine.com/docs/vector_database_vikingdb/CreateOpenVikingCollection-CreateLibraries?lang=zh) |
@@ -46,7 +46,7 @@ Direct MPA 样例从已就绪的专享网关开始。新建网关时，先准备
 | 由脚本准备默认共享角色 `IDRoleForArkClawShareAgent` | `iam:CreateRole`、`iam:GetPolicy`、`iam:CreatePolicy`、`iam:ListAttachedRolePolicies`、`iam:AttachRolePolicy`。该路径创建并校验 `VeADKMPARuntimeExclusiveAccessV1`；复用已有角色和策略时走查询路径。 |
 | 账号还没有 Account Endpoint | AgentKit `CreateRoute`。仍复用已建好的专享网关。 |
 | 脚本自动签发 Ark Key | `ark:CreateApiKey`、`ark:GetRawApiKey`。 |
-| 回收本轮资源 | AgentKit `DeleteRuntime`、`DeleteAPIKey`、`ListSessions`、`DeleteSession`、`ArchiveAgent`、`DeleteEnvironment`、`DeleteTool`、`DeleteSkillSpace`、`GetSkillSpace`。AIDAP `DescribeWorkspaceDetail`、`DeleteWorkspace`，以及存在删除保护时的 `ModifyWorkspaceDeletionProtectionPolicy`。可临时将这组授予回收用身份。 |
+| 回收本轮资源 | AgentKit `DeleteRuntime`、`DeleteAPIKey`、`ListSessions`、`DeleteSession`、`ArchiveAgent`、`DeleteEnvironment`、`DeleteTool`、`DeleteSkillSpace`、`GetSkillSpace`、`DeleteSessionStore` 和 `GetSessionStore`。历史 AIDAP 部署使用 AIDAP `DescribeWorkspaceDetail`、`DeleteWorkspace`，以及存在删除保护时的 `ModifyWorkspaceDeletionProtectionPolicy`。可临时将这组授予回收用身份。 |
 
 ## 证据与验证边界
 
