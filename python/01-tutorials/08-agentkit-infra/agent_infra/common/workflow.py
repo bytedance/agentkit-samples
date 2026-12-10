@@ -216,20 +216,22 @@ def _list_all(
     client: TopClient,
     action: str,
     body: dict[str, Any] | None = None,
+    *,
+    items_key: str = "Items",
 ) -> list[dict[str, Any]]:
-    """完整遍历控制面 Items/NextToken 分页。"""
+    """按接口指定的列表字段和 NextToken 完整遍历控制面分页。"""
 
     request = {**(body or {}), "MaxResults": 100}
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
     while True:
         result = client.call(action, request)
-        page = result.get("Items")
+        page = result.get(items_key)
         token = result.get("NextToken")
         if not isinstance(page, list) or not all(
             isinstance(item, dict) for item in page
         ):
-            raise RuntimeError(f"{action} response is missing Items[]")
+            raise RuntimeError(f"{action} response is missing {items_key}[]")
         if token is not None and not isinstance(token, str):
             raise RuntimeError(f"{action} returned an invalid NextToken")
         items.extend(page)

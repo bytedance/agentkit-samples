@@ -1482,6 +1482,9 @@ class DirectMpaModeTests(unittest.TestCase):
         mpa.secrets_store().save({"environment_key": _rand_val("env")})
 
         actions: list[str] = []
+        session_list_requests: list[dict] = []
+        session_delete_requests: list[dict] = []
+        next_page = _rand_val("sessions-page")
 
         def fake_agentkit(action, body=None, **_kw):
             actions.append(action)
@@ -1495,7 +1498,15 @@ class DirectMpaModeTests(unittest.TestCase):
                     )
                 return {"RuntimeId": "rt-1", "Status": "Ready"}
             if action == "ListSessions":
-                return {"Items": [{"SessionId": "ws-sess-1"}]}
+                session_list_requests.append(dict(body))
+                if body.get("NextToken") == next_page:
+                    return {"SessionInfos": [{"SessionId": "ws-sess-2"}]}
+                return {
+                    "SessionInfos": [{"SessionId": "ws-sess-1"}],
+                    "NextToken": next_page,
+                }
+            if action == "DeleteSession":
+                session_delete_requests.append(dict(body))
             if action == "GetAgent":
                 return {"AgentID": "ag-1", "Status": "Archived"}
             if action == "GetEnvironment":
@@ -1533,10 +1544,7 @@ class DirectMpaModeTests(unittest.TestCase):
         with (
             patch.object(client, "call_agentkit", side_effect=fake_agentkit),
             patch.object(client, "call", side_effect=fake_call),
-            patch(
-                "mpa._list_all",
-                side_effect=lambda _c, a, b=None: fake_agentkit(a, b).get("Items", []),
-            ),
+            patch.object(client.agentkit, "call", side_effect=fake_agentkit),
         ):
             mpa.step_cleanup(client, state)
 
@@ -1547,16 +1555,60 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertNotIn("DeleteRole", actions)
         self.assertIn("DeleteRuntime", actions)
         self.assertIn("DeleteAPIKey", actions)
-        self.assertIn("DeleteSession", actions)
+        self.assertEqual(
+            session_list_requests,
+            [
+                {"ToolId": "tool-1", "MaxResults": 100},
+                {"ToolId": "tool-1", "MaxResults": 100, "NextToken": next_page},
+            ],
+        )
+        self.assertEqual(
+            session_delete_requests,
+            [
+                {"ToolId": "tool-1", "SessionId": "ws-sess-1"},
+                {"ToolId": "tool-1", "SessionId": "ws-sess-2"},
+            ],
+        )
         self.assertIn("ArchiveAgent", actions)
         self.assertIn("DeleteEnvironment", actions)
         self.assertIn("DeleteTool", actions)
         self.assertIn("aidap:ModifyWorkspaceDeletionProtectionPolicy", actions)
         self.assertIn("aidap:DeleteWorkspace", actions)
-        # ArchiveAgent 必须在 DeleteEnvironment 之前
+        self.assertLess(
+            actions.index("DeleteSession", actions.index("DeleteSession") + 1),
+            actions.index("ArchiveAgent"),
+        )
         self.assertLess(
             actions.index("ArchiveAgent"), actions.index("DeleteEnvironment")
         )
+
+    def test_cleanup_stops_if_worker_session_list_is_incomplete(self) -> None:
+        client = mpa_client.VolcServiceClient(_fake_config().control)
+        state = self._new_state(client)
+        state["resources"]["tool"] = {"id": "tool-1", "status": "Ready", "owned": True}
+        next_page = _rand_val("sessions-page")
+        with (
+            patch.object(
+                client.agentkit,
+                "call",
+                side_effect=[
+                    {
+                        "SessionInfos": [{"SessionId": "ws-sess-1"}],
+                        "NextToken": next_page,
+                    },
+                    {},
+                ],
+            ),
+            patch.object(client, "call_agentkit") as mutations,
+            self.assertRaisesRegex(
+                RuntimeError, r"ListSessions response is missing SessionInfos\[\]"
+            ),
+        ):
+            mpa.step_cleanup(client, state)
+
+        mutations.assert_not_called()
+        self.assertTrue(state["cleanup_started"])
+        self.assertFalse(state.get("cleaned", False))
 
     def test_resume_reconciliation_on_unknown_intent(self) -> None:
         """CreateRuntimeTemplate intent 未知时通过 ListRuntimes 对账复用，CreateSkillSpace intent 阻断盲目重试。"""
@@ -2570,7 +2622,7 @@ class DirectMpaModeTests(unittest.TestCase):
                     )
                 return {"RuntimeId": "rt-1", "Status": "Ready"}
             if action == "ListSessions":
-                return {"Items": []}
+                return {"SessionInfos": []}
             if action == "GetEnvironment":
                 raise HarnessInfraError(
                     "GetEnvironment",
@@ -2606,10 +2658,7 @@ class DirectMpaModeTests(unittest.TestCase):
         with (
             patch.object(client, "call_agentkit", side_effect=fake_agentkit),
             patch.object(client, "call", side_effect=fake_call),
-            patch(
-                "mpa._list_all",
-                side_effect=lambda _c, a, b=None: fake_agentkit(a, b).get("Items", []),
-            ),
+            patch.object(client.agentkit, "call", side_effect=fake_agentkit),
         ):
             mpa.step_cleanup(client, state)
 

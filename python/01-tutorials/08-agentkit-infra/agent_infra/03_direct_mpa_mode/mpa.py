@@ -2675,7 +2675,10 @@ def step_cleanup(
     if tool.get("id") and tool.get("status") != "deleted":
         try:
             sessions = _list_all(
-                client.agentkit, "ListSessions", {"ToolId": tool["id"]}
+                client.agentkit,
+                "ListSessions",
+                {"ToolId": tool["id"]},
+                items_key="SessionInfos",
             )
         except HarnessInfraError as exc:
             if not is_not_found(exc):
