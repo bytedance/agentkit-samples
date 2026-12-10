@@ -708,8 +708,7 @@ def _recover_session_store_id(
     for page in range(1, 101):
         response = client.call_agentkit(
             "ListSessionStores",
-            {"PageNumber": page, "PageSize": 100},
-            project_name=project,
+            {"PageNumber": page, "PageSize": 100, "ProjectName": project},
         )
         rows = response["SessionStores"]
         matches.extend(row for row in rows if row.get("Name") == name)
@@ -762,8 +761,8 @@ def step_create_database(
                     "Name": name,
                     "ProviderType": "SERVERLESS_PG",
                     "Description": state["deployment_name"],
+                    "ProjectName": project,
                 },
-                project_name=project,
             )
             store_id = created.get("SessionStoreId")
         if not store_id:
@@ -776,17 +775,29 @@ def step_create_database(
 
     def fetch_store() -> dict[str, Any]:
         resource = client.call_agentkit("GetSessionStore", {"SessionStoreId": store_id})
-        if not matches_fields(
-            resource,
-            {
-                "SessionStoreId": store_id,
-                "Name": name,
-                "ProjectName": project,
-                "ProviderType": "SERVERLESS_PG",
-                "Managed": True,
-            },
-        ):
-            raise RuntimeError("Session Store 身份或存储类型核验失败")
+        expected = {
+            "SessionStoreId": store_id,
+            "Name": name,
+            "ProjectName": project,
+            "ProviderType": "SERVERLESS_PG",
+            "Managed": True,
+        }
+        mismatches = {
+            field: {"expected": value, "actual": resource.get(field, "<missing>")}
+            for field, value in expected.items()
+            if not matches_fields(resource.get(field), value)
+        }
+        if mismatches:
+            response_for_log = {
+                field: "<redacted>" if field == "DatabaseConfiguration" else value
+                for field, value in resource.items()
+            }
+            raise RuntimeError(
+                "Session Store 身份或存储类型核验失败\n"
+                f"字段差异：{json.dumps(redact(mismatches), ensure_ascii=False)}\n"
+                f"GetSessionStore resp (Result)："
+                f"{json.dumps(redact(response_for_log), ensure_ascii=False)}"
+            )
         return resource
 
     wait_until(

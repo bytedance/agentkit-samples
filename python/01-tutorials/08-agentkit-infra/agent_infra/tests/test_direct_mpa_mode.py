@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, Mock, call, patch
+from urllib.parse import parse_qs, urlsplit
 
 import yaml
 
@@ -1358,27 +1359,33 @@ class DirectMpaModeTests(unittest.TestCase):
         state["resources"]["exclusive_gateway"] = {"gateway_project": "gw-project"}
         calls = []
 
-        def cloud(action, body, *, project_name=""):
+        def cloud(url, *, data, **_kwargs):
+            action = parse_qs(urlsplit(url).query)["Action"][0]
+            body = json.loads(data)
             calls.append(action)
+            response = Mock(status_code=200, headers={})
             if action == "CreateSessionStore":
-                self.assertEqual(project_name, "gw-project")
+                self.assertEqual(body["ProjectName"], "gw-project")
                 self.assertEqual(body["ProviderType"], "SERVERLESS_PG")
                 self.assertTrue(state["resources"]["session_store"]["intent"])
-                return {"SessionStoreId": "ss-pg"}
-            self.assertEqual(body, {"SessionStoreId": "ss-pg"})
-            return {
-                "SessionStoreId": "ss-pg",
-                "Name": state["resources"]["session_store"]["name"],
-                "ProviderType": "SERVERLESS_PG",
-                "ProjectName": "gw-project",
-                "Managed": True,
-                "Status": "Ready",
-            }
+                result = {"SessionStoreId": "ss-pg"}
+            else:
+                self.assertEqual(body, {"SessionStoreId": "ss-pg"})
+                result = {
+                    "SessionStoreId": "ss-pg",
+                    "Name": state["resources"]["session_store"]["name"],
+                    "ProviderType": "SERVERLESS_PG",
+                    "ProjectName": "gw-project",
+                    "Managed": True,
+                    "Status": "Ready",
+                }
+            response.json.return_value = {"Result": result}
+            return response
 
         before = mpa.secrets_store().load()
         with (
             patch.object(client, "call", return_value={"AccountId": "210001"}),
-            patch.object(client, "call_agentkit", side_effect=cloud),
+            patch("common.clients.requests.post", side_effect=cloud),
         ):
             mpa.step_create_database(client, state)
             mpa.step_create_database(client, state)
@@ -1390,37 +1397,54 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertEqual(mpa.secrets_store().load(), before)
 
     def test_session_store_recovers_paginated_create_without_reissuing_it(self):
-        client = Mock()
-        client.call_agentkit.side_effect = [
+        client = mpa_client.VolcServiceClient(_fake_config().control)
+        responses = [
             {"SessionStores": [], "TotalCount": 101},
             {
                 "SessionStores": [{"Name": "wanted", "SessionStoreId": "ss-pg"}],
                 "TotalCount": 101,
             },
         ]
-        self.assertEqual(mpa._recover_session_store_id(client, "wanted", "gw"), "ss-pg")
+        with patch(
+            "common.clients.requests.post",
+            side_effect=[
+                Mock(
+                    status_code=200,
+                    headers={},
+                    json=Mock(return_value={"Result": result}),
+                )
+                for result in responses
+            ],
+        ) as post:
+            self.assertEqual(
+                mpa._recover_session_store_id(client, "wanted", "gw"), "ss-pg"
+            )
         self.assertEqual(
-            client.call_agentkit.call_args_list,
             [
-                call(
+                (
+                    parse_qs(urlsplit(request.args[0]).query)["Action"][0],
+                    json.loads(request.kwargs["data"]),
+                )
+                for request in post.call_args_list
+            ],
+            [
+                (
                     "ListSessionStores",
-                    {"PageNumber": 1, "PageSize": 100},
-                    project_name="gw",
+                    {"PageNumber": 1, "PageSize": 100, "ProjectName": "gw"},
                 ),
-                call(
+                (
                     "ListSessionStores",
-                    {"PageNumber": 2, "PageSize": 100},
-                    project_name="gw",
+                    {"PageNumber": 2, "PageSize": 100, "ProjectName": "gw"},
                 ),
             ],
         )
-        client.call_agentkit.side_effect = None
-        client.call_agentkit.return_value = {"SessionStores": [], "TotalCount": 0}
-        with self.assertRaisesRegex(RuntimeError, "结果未知"):
-            mpa._recover_session_store_id(client, "wanted", "gw")
-        client.call_agentkit.return_value = {"SessionStores": [], "TotalCount": 10001}
-        with self.assertRaisesRegex(RuntimeError, "分页超出"):
-            mpa._recover_session_store_id(client, "wanted", "gw")
+        with patch.object(client, "call_agentkit") as cloud:
+            cloud.return_value = {"SessionStores": [], "TotalCount": 0}
+            with self.assertRaisesRegex(RuntimeError, "结果未知"):
+                mpa._recover_session_store_id(client, "wanted", "gw")
+            cloud.return_value = {"SessionStores": [], "TotalCount": 10001}
+            with self.assertRaisesRegex(RuntimeError, "分页超出"):
+                mpa._recover_session_store_id(client, "wanted", "gw")
 
     def test_session_store_validates_creation_identity_and_resumes_pending(self):
         config = _fake_config()
@@ -1446,10 +1470,45 @@ class DirectMpaModeTests(unittest.TestCase):
                     ],
                     "TotalCount": 1,
                 },
-                {"SessionStoreId": "ss-pg", "ProjectName": "wrong", "Status": "Ready"},
+                {
+                    "SessionStoreId": "ss-pg",
+                    "Name": recorded["name"],
+                    "ProjectName": "wrong",
+                    "ProviderType": None,
+                    "Status": "Ready",
+                    "Description": "debug details",
+                    "ApiKey": "test-only-response-secret",
+                    "DatabaseConfiguration": {
+                        "ConnectionString": "test-only-connection-secret"
+                    },
+                },
             ]
-            with self.assertRaisesRegex(RuntimeError, "身份或存储类型"):
+            with self.assertRaisesRegex(RuntimeError, "身份或存储类型") as failure:
                 mpa.step_create_database(client, state)
+            message = str(failure.exception)
+            _, differences, response = message.splitlines()
+            self.assertEqual(
+                json.loads(differences.removeprefix("字段差异：")),
+                {
+                    "ProjectName": {"expected": "gw", "actual": "wrong"},
+                    "ProviderType": {"expected": "SERVERLESS_PG", "actual": None},
+                    "Managed": {"expected": True, "actual": "<missing>"},
+                },
+            )
+            self.assertEqual(
+                json.loads(response.removeprefix("GetSessionStore resp (Result)：")),
+                {
+                    "SessionStoreId": "ss-pg",
+                    "Name": recorded["name"],
+                    "ProjectName": "wrong",
+                    "ProviderType": None,
+                    "Status": "Ready",
+                    "Description": "debug details",
+                    "ApiKey": "<redacted>",
+                    "DatabaseConfiguration": "<redacted>",
+                },
+            )
+            self.assertEqual(state["resources"]["session_store"]["status"], "Creating")
             self.assertEqual(
                 sum(x.args[0] == "CreateSessionStore" for x in cloud.call_args_list), 1
             )
@@ -1521,8 +1580,7 @@ class DirectMpaModeTests(unittest.TestCase):
             [
                 call(
                     "ListSessionStores",
-                    {"PageNumber": 1, "PageSize": 100},
-                    project_name="gw",
+                    {"PageNumber": 1, "PageSize": 100, "ProjectName": "gw"},
                 ),
                 call("DeleteSessionStore", body),
                 call("GetSessionStore", body),
