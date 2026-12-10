@@ -666,6 +666,9 @@ class DirectMpaModeTests(unittest.TestCase):
                 client = mpa_client.VolcServiceClient(config.control)
                 state = self._new_state(client)
                 state["resources"]["environment"] = {"id": "env-1", "status": "Active"}
+                state["resources"]["exclusive_gateway"] = {
+                    "gateway_project": "gw-project"
+                }
 
                 calls: list[tuple[str, str, dict]] = []
 
@@ -687,6 +690,7 @@ class DirectMpaModeTests(unittest.TestCase):
                     if action == "ListSkillSpaces":
                         return {"Items": [], "TotalCount": 0}
                     if action == "CreateSkillSpace":
+                        self.assertEqual(body["ProjectName"], "gw-project")
                         return {"Id": "ss-1"}
                     raise AssertionError(action)
 

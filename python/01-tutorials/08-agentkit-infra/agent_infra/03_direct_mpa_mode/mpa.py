@@ -1234,6 +1234,8 @@ def _ensure_skill_space(
         raise RuntimeError(
             "CreateSkillSpace 上次结果未知，请核对云端 SkillSpace 后重试"
         )
+    gateway = state["resources"].get("exclusive_gateway") or {}
+    project = gateway.get("gateway_project") or client.control.project_name or "default"
     update_resource(state, "skill_space", {"name": space_name, "intent": True})
     created = client.call_agentkit(
         "CreateSkillSpace",
@@ -1248,7 +1250,7 @@ def _ensure_skill_space(
                 },
                 {"Key": "display_name", "Value": f"{mpa_agent_id} 技能空间"},
             ],
-            "ProjectName": "default",
+            "ProjectName": project,
         },
         preserve_project=True,
     )
