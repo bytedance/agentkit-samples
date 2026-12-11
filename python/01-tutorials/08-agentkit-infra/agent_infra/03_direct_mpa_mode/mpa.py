@@ -1,4 +1,4 @@
-"""Direct MPA 模式核心编排：create-mpa 一键部署、7 个子步骤、OpenViking 自动建库与安全清理。"""
+"""Direct MPA 模式核心编排：分阶段创建 Main Runtime、验收与安全清理。"""
 
 from __future__ import annotations
 
@@ -50,7 +50,11 @@ from mpa_client import (  # noqa: E402
 )
 
 from common.clients import HarnessInfraError  # noqa: E402
-from common.config import DEFAULT_MODEL_BASE_URL, _read_yaml, validated_config  # noqa: E402
+from common.config import (  # noqa: E402
+    DEFAULT_MODEL_BASE_URL,
+    _read_yaml,
+    validated_config,
+)
 from common.state import (  # noqa: E402
     emit,
     load_state,
@@ -147,12 +151,16 @@ DRY_RUN_PLANS = {
     "create-route": "选择/自动发现独享 Runtime 网关 → ListEndpoints → 按需 CreateRoute（含 409 回读）",
     "create-database": "AgentKit CreateSessionStore(SERVERLESS_PG) → GetSessionStore Ready",
     "create-environment": (
-        "锁定 Worker 镜像 → CreateEnvironment(Cloud, 公私网) → GetTool Ready → "
+        "锁定 Worker 镜像 → 复用 Main 执行角色并开启观测 → CreateEnvironment(Cloud, 公私网) → GetTool Ready → "
         "UpdateTool(Port=8000, MPA_AGENT_ID, CLAW_SPACE_ID) → CreateAPIKey"
+    ),
+    "bootstrap-runtime": (
+        "准备 Main Runtime IAM Role → CreateRuntimeTemplate(独享网关 + 基础 Env) → "
+        "回读并保存 RuntimeId，等待最终发布"
     ),
     "create-agent": (
         "复用 config.yaml 显式模型 Key（缺失时 ark:CreateApiKey）→ 模型探活 → "
-        "CreateAgent(完整 config.yaml Payload) / 或 --agent-id 复用 → "
+        "CreateAgent(RuntimeId + 完整 config.yaml Payload) / 或 --agent-id 复用 → "
         "复用/CreateSkillSpace（或 --skill-space-id 复用）"
     ),
     "update-agent": "GetAgent 回读当前版本 → 对比 config.yaml 完整 Agent Payload → 按需调用 UpdateAgent",
@@ -161,8 +169,8 @@ DRY_RUN_PLANS = {
         "AccessOpenVikingApiKey（默认开启，仅支持 cn-beijing，可用 --disable-openviking 关闭）"
     ),
     "create-runtime-template": (
-        "准备 Main Runtime IAM Role → 锁定 Main 镜像 → CreateRuntimeTemplate(独享网关 + 过滤保留 Env) → "
-        "GetRuntime Ready → 二阶段 UpdateRuntime(ReleaseEnable=True) 发布全量 Env → TagResources → /health"
+        "回读 Main Runtime → UpdateRuntime(ReleaseEnable=True) 发布 Agent、SkillSpace 与全量 Env "
+        "→ TagResources → /health"
     ),
     "bind-feishu": (
         "GetRuntime → GetIMChannelGatewayStatus → POST /api/v1/channels/feishu/bindings → "
@@ -171,7 +179,7 @@ DRY_RUN_PLANS = {
     "verify-worker": "Main 创建验收会话 → 执行 317*29 与 uname -s → 校验 commandExecution 回执",
     "create-mpa": (
         "一键顺序执行：create-route → create-database → create-environment → "
-        "create-agent → create-openviking（默认开启，可 --disable-openviking 关闭）→ "
+        "bootstrap-runtime → create-agent → create-openviking（默认开启，可 --disable-openviking 关闭）→ "
         "create-runtime-template →（可选 --bind-feishu）→（默认 verify-worker）"
     ),
     OPEN_CHAT_CMD: "Main POST /api/v1/sessions 创建会话",
@@ -426,7 +434,7 @@ def verify_runtime_gateway(
     vpc_id: str,
     subnet_ids: list[str],
 ) -> None:
-    """核验 Main Runtime 的独享网关绑定、私网 VPC/子网与 IM 环境变量。"""
+    """核验 Main Runtime 的独享网关绑定、预期私网与 IM 环境变量。"""
     if (
         runtime.get("GatewayMode") != "Exclusive"
         or runtime.get("GatewayInstanceId") != gateway_id
@@ -441,12 +449,15 @@ def verify_runtime_gateway(
         if isinstance(item, dict)
         and str(item.get("NetworkType") or "").lower() == "private"
     ]
-    if (
-        len(private) != 1
-        or private[0].get("VpcId") != vpc_id
-        or sorted(private[0].get("SubnetIds") or []) != sorted(subnet_ids)
-    ):
-        raise RuntimeError("Runtime 私网 VPC 或子网与独享网关不一致")
+    actual = private[0] if len(private) == 1 else {}
+    actual_vpc_id = actual.get("VpcId")
+    actual_subnet_ids = actual.get("SubnetIds") or []
+    if actual_vpc_id != vpc_id or sorted(actual_subnet_ids) != sorted(subnet_ids):
+        raise RuntimeError(
+            "Runtime 私网 VPC 或子网与部署预期不一致"
+            f"（预期 VpcId={vpc_id}, SubnetIds={subnet_ids}；"
+            f"实际 VpcId={actual_vpc_id}, SubnetIds={actual_subnet_ids}）"
+        )
     env = env_map(runtime)
     if (
         env.get("MPA_FEISHU_EXCLUSIVE_GATEWAY_ID") != gateway_id
@@ -750,6 +761,7 @@ def step_create_database(
         if recorded.get("intent"):
             store_id = _recover_session_store_id(client, name, project)
         else:
+            gateway = _require_resource(state, "exclusive_gateway", "create-route")
             update_resource(
                 state,
                 "session_store",
@@ -762,6 +774,10 @@ def step_create_database(
                     "ProviderType": "SERVERLESS_PG",
                     "Description": state["deployment_name"],
                     "ProjectName": project,
+                    "VpcConfig": {
+                        "VpcId": gateway["vpc_id"],
+                        "SubnetIds": gateway["subnet_ids"][:1],
+                    },
                 },
             )
             store_id = created.get("SessionStoreId")
@@ -877,6 +893,49 @@ def _resume_legacy_postgres(
     )
 
 
+def _runtime_role_name(state: dict[str, Any], settings: dict[str, Any]) -> str:
+    requested = settings.get("runtime_role_name")
+    recorded = (state["resources"].get("runtime_role") or {}).get("id")
+    if requested and recorded not in (None, requested):
+        raise RuntimeError("指定的 Runtime IAM 角色与本轮已记录角色不一致")
+    return (
+        requested
+        or recorded
+        or state["config"].get("role_name")
+        or SHARED_MPA_ROLE_NAME
+    )
+
+
+def _prepare_runtime_role(
+    client: VolcServiceClient,
+    state: dict[str, Any],
+    account_id: str,
+    role_name: str,
+    *,
+    json_output: bool,
+) -> str:
+    use_existing_role = role_name != SHARED_MPA_ROLE_NAME
+    with wait_progress("准备 Main Runtime 执行角色", json_output=json_output):
+        if use_existing_role:
+            verify_existing_mpa_runtime_role(client, account_id, role_name)
+            role_reused = True
+        else:
+            role_name, role_reused = ensure_mpa_runtime_role(client, account_id)
+    state["config"]["role_name"] = role_name
+    update_resource(
+        state,
+        "runtime_role",
+        {
+            "id": role_name,
+            "name": role_name,
+            "status": "reused" if role_reused else "created",
+            "shared": not use_existing_role,
+            "owned": False,
+        },
+    )
+    return role_name
+
+
 def step_create_environment(
     client: VolcServiceClient,
     state: dict[str, Any],
@@ -915,12 +974,13 @@ def step_create_environment(
             "VpcConfiguration": {
                 "VpcId": gateway["vpc_id"],
                 "SubnetIds": list(gateway["subnet_ids"]),
-                "EnableSharedInternetAccess": True,
+                "EnableSharedInternetAccess": False,
             },
         },
     }
     recorded_env = state["resources"].get("environment") or {}
     eid = recorded_env.get("id")
+    worker_role_name = recorded_env.get("runtime_role_name")
     if not eid:
         if recorded_env.get("intent"):
             rows = _list_all(
@@ -938,7 +998,22 @@ def step_create_environment(
                 )
             eid = matches[0]["EnvironmentId"]
         else:
-            update_resource(state, "environment", {"name": env_name, "intent": True})
+            worker_role_name = _prepare_runtime_role(
+                client,
+                state,
+                account_id,
+                _runtime_role_name(state, settings),
+                json_output=json_output,
+            )
+            update_resource(
+                state,
+                "environment",
+                {
+                    "name": env_name,
+                    "intent": True,
+                    "runtime_role_name": worker_role_name,
+                },
+            )
             with wait_progress(
                 "创建 Cloud Worker Environment", json_output=json_output
             ):
@@ -947,7 +1022,13 @@ def step_create_environment(
                     {
                         "Name": env_name,
                         "ClientToken": state["tokens"]["environment_create"],
-                        "Config": {**expected_cfg, "AgentKit": expected_agentkit},
+                        "Config": {
+                            **expected_cfg,
+                            "AgentKit": {**expected_agentkit, "ApmplusEnable": True},
+                            "Iam": {
+                                "RoleArn": f"arn:iam::{account_id}:role/{worker_role_name}"
+                            },
+                        },
                         "Metadata": {"deployment": deployment_name},
                     },
                 )
@@ -1011,6 +1092,12 @@ def step_create_environment(
         json_output=json_output,
         report_result=False,
     )
+    # 已提交的旧创建请求可能没有角色和观测配置。
+    if worker_role_name:
+        if tool.get("RoleName") != worker_role_name:
+            raise RuntimeError("Worker Tool 执行角色与 Main Runtime 不一致")
+        if tool.get("ApmplusEnable") is not True:
+            raise RuntimeError("Worker Tool 未开启 APM 观测")
     desired_tool_env = {
         **env_map(tool),
         "MPA_AGENT_ID": mpa_agent_id,
@@ -1460,23 +1547,28 @@ def step_create_agent(
     skip_model_probe: bool = False,
     json_output: bool = False,
 ) -> None:
-    """步骤 4：准备模型 Key、创建或复用 Agent（CreateAgent Payload / --agent-id）及 SkillSpace。"""
+    """步骤 5：准备模型 Key，创建或复用 Agent 与 SkillSpace。"""
     emit(
         "step",
         "准备模型 Key、CreateAgent 与 SkillSpace",
         json_output=json_output,
-        step=4,
+        step=5,
     )
     account_id = ensure_account_id(client, state)
     deployment_name = state["deployment_name"]
     _, mpa_agent_id = compute_internal_identity(account_id, deployment_name)
 
-    _resolve_model_key(client, state, config, settings, skip_probe=skip_model_probe)
-
     requested_agent_id = str(settings.get("agent_id") or "").strip()
     requested_skill_space_id = str(settings.get("skill_space_id") or "").strip()
     recorded_agent = state["resources"].get("agent") or {}
     agent_id = recorded_agent.get("id")
+    runtime = (
+        _require_resource(state, "runtime", "bootstrap-runtime")
+        if not requested_agent_id and not agent_id
+        else {}
+    )
+    _resolve_model_key(client, state, config, settings, skip_probe=skip_model_probe)
+
     if requested_agent_id:
         agent_id = _bind_existing_agent(client, state, requested_agent_id)
     elif agent_id:
@@ -1507,6 +1599,7 @@ def step_create_agent(
                 "Description": agent_description,
                 **desired,
                 "AgentLoop": config.harness.agent_loop,
+                "RuntimeId": runtime["id"],
                 "EnvironmentId": env["id"],
                 "Metadata": {
                     "default_environment_id": env["id"],
@@ -1703,8 +1796,8 @@ def step_create_openviking(
     skip_model_probe: bool = False,
     json_output: bool = False,
 ) -> None:
-    """步骤 5：自动创建并校验 OpenViking 知识库，默认开启，可通过配置或参数关闭。"""
-    emit("step", "创建并校验 OpenViking 知识库", json_output=json_output, step=5)
+    """步骤 6：自动创建并校验 OpenViking 知识库，默认开启，可通过配置或参数关闭。"""
+    emit("step", "创建并校验 OpenViking 知识库", json_output=json_output, step=6)
     if not settings.get("openviking_enabled", True):
         emit("completed", "已关闭 OpenViking 自动建库，跳过", json_output=json_output)
         return
@@ -1884,7 +1977,6 @@ def _build_mpa_runtime_envs(
     envs = {
         **pg,
         "MODEL_AGENT_API_BASE": model_base_url,
-        "MODEL_AGENT_API_KEY": model_api_key,
         "MODEL_AGENT_PROVIDER": "openai",
         "MODEL_AGENT_NAME": model_id,
         "MPA_CODEX_WORKER_DEFAULT_MODEL": model_id,
@@ -1912,9 +2004,6 @@ def _build_mpa_runtime_envs(
         "LLM_PREWARM": "false",
         "OPENVIKING_ENABLED": "false",
         "APPCENTER_RESOURCE_DISCOVERY_ENABLED": "false",
-        "MPA_HARNESS_ID": agent_id,
-        "MPA_AKX_DEFAULT_AGENT_ID": agent_id,
-        "SKILL_SPACE_ID": skill_space_id,
         "CLAW_SPACE_ID": claw_space_id,
         "MPA_AGENT_ID": mpa_agent_id,
         "MPA_WORKLOAD_POOL_NAME": STUDIO_WORKLOAD_POOL_NAME,
@@ -1931,6 +2020,13 @@ def _build_mpa_runtime_envs(
         "OTEL_RESOURCE_ATTRIBUTES": "apmplus.business_carrier=agentkit_runtime",
         "OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT": "2048",
     }
+    if model_api_key:
+        envs["MODEL_AGENT_API_KEY"] = model_api_key
+    if agent_id:
+        envs["MPA_HARNESS_ID"] = agent_id
+        envs["MPA_AKX_DEFAULT_AGENT_ID"] = agent_id
+    if skill_space_id:
+        envs["SKILL_SPACE_ID"] = skill_space_id
     if openviking_resource_id:
         if not openviking_url or not openviking_api_key:
             raise ValueError("OpenViking 配置不完整：缺少 URL 或 API Key")
@@ -2014,35 +2110,21 @@ def step_create_runtime_template(
     config: Any,
     settings: dict[str, Any],
     *,
+    bootstrap_only: bool = False,
     skip_model_probe: bool = False,
     json_output: bool = False,
 ) -> dict[str, Any]:
-    """步骤 6：准备执行角色、创建 Main Runtime 并发布校验。"""
+    """创建 Main Runtime，或将已创建的 Runtime 更新为完整配置并发布。"""
     emit(
         "step",
-        "创建并发布 Main Runtime (CreateRuntimeTemplate)",
+        "创建 Main Runtime (CreateRuntimeTemplate)"
+        if bootstrap_only
+        else "更新并发布 Main Runtime (UpdateRuntime)",
         json_output=json_output,
-        step=6,
+        step=4 if bootstrap_only else 7,
     )
     account_id = ensure_account_id(client, state)
-    requested_role_name = settings.get("runtime_role_name")
-    recorded_role = state["resources"].get("runtime_role") or {}
-    recorded_role_name = recorded_role.get("id")
-    if requested_role_name and recorded_role_name not in (None, requested_role_name):
-        raise RuntimeError("指定的 Runtime IAM 角色与本轮已记录角色不一致")
-    role_name = (
-        requested_role_name
-        or recorded_role_name
-        or state["config"].get("role_name")
-        or SHARED_MPA_ROLE_NAME
-    )
-    use_existing_role = role_name != SHARED_MPA_ROLE_NAME
-    requested_agent_id = str(settings.get("agent_id") or "").strip()
-    requested_skill_space_id = str(settings.get("skill_space_id") or "").strip()
-    if requested_agent_id:
-        _bind_existing_agent(client, state, requested_agent_id)
-    if requested_skill_space_id:
-        _bind_existing_skill_space(client, state, requested_skill_space_id)
+    role_name = _runtime_role_name(state, settings)
     gateway = _require_resource(state, "exclusive_gateway", "create-route")
     endpoint = _require_resource(state, "endpoint", "create-route")
     session_store = state["resources"].get("session_store")
@@ -2063,37 +2145,44 @@ def step_create_runtime_template(
     _require_resource(state, "environment", "create-environment")
     tool = _require_resource(state, "tool", "create-environment")
     _require_resource(state, WORKER_CRED_RESOURCE, "create-environment")
-    agent = _require_resource(state, "agent", "create-agent 或传入 --agent-id")
-    skill_space = _require_resource(
-        state, "skill_space", "create-agent 或传入 --skill-space-id"
-    )
-
     secrets = secrets_store().load()
-    if not secrets.get("model_api_key") and (
-        requested_agent_id or agent.get("owned") is False
-    ):
-        _resolve_model_key(client, state, config, settings, skip_probe=skip_model_probe)
-        secrets = secrets_store().load()
+    agent: dict[str, Any] = {}
+    skill_space: dict[str, Any] = {}
+    if not bootstrap_only:
+        requested_agent_id = str(settings.get("agent_id") or "").strip()
+        requested_skill_space_id = str(settings.get("skill_space_id") or "").strip()
+        if requested_agent_id:
+            _bind_existing_agent(client, state, requested_agent_id)
+        if requested_skill_space_id:
+            _bind_existing_skill_space(client, state, requested_skill_space_id)
+        agent = _require_resource(state, "agent", "create-agent 或传入 --agent-id")
+        skill_space = _require_resource(
+            state, "skill_space", "create-agent 或传入 --skill-space-id"
+        )
+        if not secrets.get("model_api_key") and (
+            requested_agent_id or agent.get("owned") is False
+        ):
+            _resolve_model_key(
+                client, state, config, settings, skip_probe=skip_model_probe
+            )
+            secrets = secrets_store().load()
     pg = {} if session_store_id else secrets.get("pg") or {}
     env_key = str(secrets.get("environment_key") or "")
     model_api_key = str(secrets.get("model_api_key") or "")
     mcp_secret = str(secrets.get("mcp_secret") or "")
-    if (
-        (not session_store_id and not pg)
-        or not env_key
-        or not model_api_key
-        or not mcp_secret
-    ):
-        raise RuntimeError(
-            "私有 secrets.json 缺少 PG、Worker Key、Model Key 或 MCP Secret"
-        )
+    if (not session_store_id and not pg) or not env_key or not mcp_secret:
+        raise RuntimeError("私有 secrets.json 缺少 PG、Worker Key 或 MCP Secret")
+    if not bootstrap_only and not model_api_key:
+        raise RuntimeError("私有 secrets.json 缺少 Model Key，请先执行 create-agent")
 
     ov_toggle = settings.get("openviking_enabled")
     ov_res = state["resources"].get("openviking") or {}
     ov_resource_id = ""
     ov_url = ""
     ov_api_key = ""
-    if ov_toggle is True or (ov_toggle is None and ov_res.get("id")):
+    if not bootstrap_only and (
+        ov_toggle is True or (ov_toggle is None and ov_res.get("id"))
+    ):
         if ov_toggle is True:
             ov_res = _require_resource(state, "openviking", "create-openviking")
         ov_resource_id = str(ov_res.get("id") or "")
@@ -2104,23 +2193,8 @@ def step_create_runtime_template(
                 "私有 secrets.json 缺少 OpenViking API Key，请先执行 create-openviking"
             )
 
-    with wait_progress("准备 Main Runtime 执行角色", json_output=json_output):
-        if use_existing_role:
-            verify_existing_mpa_runtime_role(client, account_id, role_name)
-            role_reused = True
-        else:
-            role_name, role_reused = ensure_mpa_runtime_role(client, account_id)
-    state["config"]["role_name"] = role_name
-    update_resource(
-        state,
-        "runtime_role",
-        {
-            "id": role_name,
-            "name": role_name,
-            "status": "reused" if role_reused else "created",
-            "shared": not use_existing_role,
-            "owned": False,
-        },
+    role_name = _prepare_runtime_role(
+        client, state, account_id, role_name, json_output=json_output
     )
 
     deployment_name = state["deployment_name"]
@@ -2131,8 +2205,8 @@ def step_create_runtime_template(
         deployment_name=deployment_name,
         gateway_id=gateway["id"],
         tool_id=tool["id"],
-        agent_id=agent["id"],
-        skill_space_id=skill_space["id"],
+        agent_id=agent.get("id", ""),
+        skill_space_id=skill_space.get("id", ""),
         model_id=settings["model"],
         model_base_url=config.model_base_url,
         pg=pg,
@@ -2146,6 +2220,10 @@ def step_create_runtime_template(
 
     recorded_rt = state["resources"].get("runtime") or {}
     rid = recorded_rt.get("id")
+    # 续跑时核对首次提交的网络，兼容已有部署记录。
+    recorded_vpc = recorded_rt.get("vpc_configuration") or {}
+    vpc_id = recorded_vpc.get("VpcId") or gateway["vpc_id"]
+    subnet_ids = recorded_vpc.get("SubnetIds") or gateway["subnet_ids"]
     if not rid:
         if recorded_rt.get("intent"):
             reconciled = _reconcile_runtime_by_name(
@@ -2155,8 +2233,8 @@ def step_create_runtime_template(
                 role_name=role_name,
                 mcp_secret=mcp_secret,
                 gateway_id=gateway["id"],
-                vpc_id=gateway["vpc_id"],
-                subnet_ids=gateway["subnet_ids"],
+                vpc_id=vpc_id,
+                subnet_ids=subnet_ids,
                 session_store_id=session_store_id,
             )
             rid = str(reconciled["RuntimeId"])
@@ -2170,7 +2248,12 @@ def step_create_runtime_template(
             update_resource(
                 state,
                 "runtime",
-                {"name": runtime_name, "project_name": runtime_project, "intent": True},
+                {
+                    "name": runtime_name,
+                    "project_name": runtime_project,
+                    "vpc_configuration": {"VpcId": vpc_id, "SubnetIds": subnet_ids},
+                    "intent": True,
+                },
             )
             request_body = {
                 "Name": runtime_name,
@@ -2200,9 +2283,9 @@ def step_create_runtime_template(
                     "EnablePublicNetwork": True,
                     "EnablePrivateNetwork": True,
                     "VpcConfiguration": {
-                        "VpcId": gateway["vpc_id"],
-                        "SubnetIds": list(gateway["subnet_ids"]),
-                        "EnableSharedInternetAccess": True,
+                        "VpcId": vpc_id,
+                        "SubnetIds": subnet_ids,
+                        "EnableSharedInternetAccess": False,
                     },
                 },
                 "Tags": MPA_RUNTIME_TAGS,
@@ -2232,8 +2315,10 @@ def step_create_runtime_template(
 
     runtime = wait_until(
         lambda: client.call_agentkit("GetRuntime", {"RuntimeId": rid}),
-        lambda r: r.get("Status") in {"Ready", "UnReleased"}
-        and bool(runtime_public_endpoint(r)),
+        lambda r: (
+            r.get("Status") in {"Ready", "UnReleased"}
+            and bool(runtime_public_endpoint(r))
+        ),
         lambda r: (
             str(r.get("StatusMessage") or r.get("Status"))
             if r.get("Status") in {"Error", "Aborted", "Failed", "Deleting", "Deleted"}
@@ -2246,8 +2331,8 @@ def step_create_runtime_template(
     verify_runtime_gateway(
         runtime,
         gateway_id=gateway["id"],
-        vpc_id=gateway["vpc_id"],
-        subnet_ids=gateway["subnet_ids"],
+        vpc_id=vpc_id,
+        subnet_ids=subnet_ids,
     )
     if (
         runtime.get("RuntimeId") != rid
@@ -2256,6 +2341,17 @@ def step_create_runtime_template(
         or not runtime_storage_matches(runtime, session_store_id)
     ):
         raise RuntimeError("Runtime 所有权或配置核验失败")
+
+    if bootstrap_only:
+        if recorded_rt.get("status") != "Ready":
+            update_resource(state, "runtime", {"status": "Bootstrapped"})
+        emit(
+            "completed",
+            "Main Runtime 已取得 RuntimeId",
+            json_output=json_output,
+            runtime_id=rid,
+        )
+        return runtime
 
     public_url = runtime_public_endpoint(runtime)
     runtime_key = runtime_api_key(runtime)
@@ -2341,11 +2437,13 @@ def step_create_runtime_template(
 
     runtime = wait_until(
         lambda: client.call_agentkit("GetRuntime", {"RuntimeId": rid}),
-        lambda r: r.get("Status") == "Ready"
-        and runtime_storage_matches(r, session_store_id)
-        and r.get("ApmplusEnable") is True
-        and r.get("MaxConcurrency") == 100
-        and all(env_map(r).get(k) == v for k, v in final_values.items()),
+        lambda r: (
+            r.get("Status") == "Ready"
+            and runtime_storage_matches(r, session_store_id)
+            and r.get("ApmplusEnable") is True
+            and r.get("MaxConcurrency") == 100
+            and all(env_map(r).get(k) == v for k, v in final_values.items())
+        ),
         lambda r: (
             str(r.get("StatusMessage") or r.get("Status"))
             if r.get("Status")
@@ -2367,8 +2465,8 @@ def step_create_runtime_template(
     verify_runtime_gateway(
         runtime,
         gateway_id=gateway["id"],
-        vpc_id=gateway["vpc_id"],
-        subnet_ids=gateway["subnet_ids"],
+        vpc_id=vpc_id,
+        subnet_ids=subnet_ids,
     )
 
     trn = f"trn:agentkit:{client.control.region}:{account_id}:runtime/{rid}"
@@ -2413,6 +2511,8 @@ def _get_ready_runtime(
     client: VolcServiceClient, state: dict[str, Any]
 ) -> dict[str, Any]:
     rt_record = _require_resource(state, "runtime", "create-runtime-template")
+    if rt_record.get("status") == "Bootstrapped":
+        raise RuntimeError("Main Runtime 尚未发布，请先完成 create-runtime-template")
     runtime = client.call_agentkit("GetRuntime", {"RuntimeId": rt_record["id"]})
     if runtime.get("Status") != "Ready":
         raise RuntimeError(
@@ -2427,8 +2527,8 @@ def step_bind_feishu(
     *,
     json_output: bool = False,
 ) -> None:
-    """步骤 7（可选）：通过二维码绑定飞书，并校验云端绑定与 Main 路由诊断。"""
-    emit("step", "飞书扫码绑定", json_output=json_output, step=7)
+    """步骤 8（可选）：通过二维码绑定飞书，并校验云端绑定与 Main 路由诊断。"""
+    emit("step", "飞书扫码绑定", json_output=json_output, step=8)
     runtime = _get_ready_runtime(client, state)
     gateway_id = runtime.get("GatewayInstanceId")
     if not gateway_id:
@@ -3153,7 +3253,11 @@ def execute(argv: list[str] | None = None) -> None:
             f"缺少 {config_file}，请从 {ROOT / 'config.yaml.example'} 复制"
         )
 
-    config = validated_config(require_model_key_name=False, require_credentials=True)
+    config = validated_config(
+        require_model_key_name=False,
+        require_credentials=True,
+        use_runtime_template_network=False,
+    )
     settings = load_mpa_settings(args, config)
     client = VolcServiceClient(config.control)
 
@@ -3222,12 +3326,13 @@ def execute(argv: list[str] | None = None) -> None:
                 skip_model_probe=args.skip_model_probe,
                 json_output=args.json_output,
             )
-        elif args.command == "create-runtime-template":
+        elif args.command in {"bootstrap-runtime", "create-runtime-template"}:
             step_create_runtime_template(
                 client,
                 state,
                 config,
                 settings,
+                bootstrap_only=args.command == "bootstrap-runtime",
                 skip_model_probe=args.skip_model_probe,
                 json_output=args.json_output,
             )
@@ -3248,6 +3353,14 @@ def execute(argv: list[str] | None = None) -> None:
             step_create_database(client, state, json_output=args.json_output)
             step_create_environment(
                 client, state, config, settings, json_output=args.json_output
+            )
+            step_create_runtime_template(
+                client,
+                state,
+                config,
+                settings,
+                bootstrap_only=True,
+                json_output=args.json_output,
             )
             step_create_agent(
                 client,

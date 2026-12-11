@@ -92,9 +92,10 @@ runtime_template:
   network:
     use_private_network: false # true 启用 VPC；默认只开启私网
     # use_public_network: true # 可选：显式允许公网；未填写时取 use_private_network 的反值
-    vpc_id: "" # 启用 VPC 时必填真实 ID
-    subnet_id: "" # 启用 VPC 时必填真实 ID，转换为 API 的 SubnetIds
-    security_group_ids: [] # 可选，启用 VPC 时填写真实安全组 ID
+    vpc_id: "" # 启用私网时填写；03 从专享网关取网络
+    subnet_id: "" # 单子网；与 subnet_ids 二选一
+    # subnet_ids: [] # 多子网，与 subnet_id 二选一
+    security_group_ids: [] # 可选；03 Direct MPA 的安全组由平台配置
   resources:
     cpu_milli: 1000
     memory_mib: 2048

@@ -72,16 +72,17 @@ python run.py create-mpa --bind-feishu
 | 预检 | `python run.py preflight` | 只读检查账号身份、独享网关、公私网及 VPC/子网，探测 Endpoint 读取权限 |
 | 1 | `python run.py create-route` | 选定独享网关并复用/创建 Account Endpoint（`CreateRoute`） |
 | 2 | `python run.py create-database` | 创建本轮专属 AgentKit `SERVERLESS_PG` Session Store 并等待 Ready |
-| 3 | `python run.py create-environment` | 锁定 Worker 镜像，创建同时开启公私网的 Cloud Environment，配置 Tool 8000 并签发 Worker API Key |
-| 4 | `python run.py create-agent` | 准备模型 Key，按 `config.yaml` 创建 Agent 与 SkillSpace。模型未显式配置 `apiKey` 或 `apiKeyName` 时，将本轮自动签发的 Ark Key 写入自建 Agent Payload 的首个模型。可用 `--agent-id` 与 `--skill-space-id` 只读复用已有资源 |
-| 4b | `python run.py update-agent` | （可选）对比并更新本轮自建 Agent 的完整 Payload，沿用本轮自动签发的 Ark Key，显式配置优先 |
-| 5 | `python run.py create-openviking` | （默认开启）调用 `vikingdb:CreateOpenVikingCollection` 建库并获取数据面 API Key（可用 `--disable-openviking` 跳过；若跳过步骤 4 可直接传 `--agent-id`） |
-| 6 | `python run.py create-runtime-template` | 准备共享角色或校验指定角色，调用 `CreateRuntimeTemplate` 并完成二阶段 `UpdateRuntime` 发布与 `/health` 检查（若跳过步骤 4 可直接传 `--agent-id` / `--skill-space-id`） |
-| 7 | `python run.py bind-feishu` | （可选）确认网关 IM 通道 `RUNNING` 后生成二维码。部署身份未读到原生绑定记录时，同一 App 的 Main 路由诊断通过即可完成回验 |
+| 3 | `python run.py create-environment` | 锁定 Worker 镜像，创建同时开启公私网的 Cloud Environment。新模板开启 APM 并绑定 Main 执行角色，回读确认后配置 Tool 8000 并签发 Worker API Key |
+| 4 | `python run.py bootstrap-runtime` | 准备执行角色，调用 `CreateRuntimeTemplate`，回读并保存本轮 Main `RuntimeId` |
+| 5 | `python run.py create-agent` | 准备模型 Key，将本轮 `RuntimeId` 和 Worker `EnvironmentId` 随 Agent Payload 一起提交，然后准备 SkillSpace。模型未显式配置 `apiKey` 或 `apiKeyName` 时，将自动签发的 Ark Key 写入首个模型。可用 `--agent-id` 与 `--skill-space-id` 只读复用已有资源 |
+| 5b | `python run.py update-agent` | （可选）对比并更新本轮自建 Agent 的完整 Payload，沿用本轮自动签发的 Ark Key，显式配置优先 |
+| 6 | `python run.py create-openviking` | （默认开启）调用 `vikingdb:CreateOpenVikingCollection` 建库并获取数据面 API Key（可用 `--disable-openviking` 跳过） |
+| 7 | `python run.py create-runtime-template` | 对同一个 Main Runtime 调用 `UpdateRuntime`，发布 Agent、SkillSpace 和完整环境变量，再检查 `/health` |
+| 8 | `python run.py bind-feishu` | （可选）确认网关 IM 通道 `RUNNING` 后生成二维码。部署身份未读到原生绑定记录时，同一 App 的 Main 路由诊断通过即可完成回验 |
 
-新建 Worker 时复用步骤 1 读取的专享网关 VPC 和子网，并开启共享公网出口。已有 Cloud Environment 的网络在创建时确定。需要将公网 Worker 接入 VPC 时，从新部署创建 Worker Environment。
+新建 Worker 时复用步骤 1 读取的专享网关 VPC 和子网，并关闭共享公网出口。已有 Cloud Environment 的网络在创建时确定。需要将公网 Worker 接入 VPC 时，从新部署创建 Worker Environment。
 
-也可以完全跳过步骤 4（`create-agent`），直接把已有 `--agent-id` / `--skill-space-id` 注入步骤 5 和步骤 6（或配置到 `config.yaml` 的 `mpa.agent_id` / `mpa.skill_space_id`）：
+也可以跳过步骤 5（`create-agent`），在步骤 6 和步骤 7 复用已有 Agent 和 SkillSpace，或在 `config.yaml` 中配置 `mpa.agent_id` 和 `mpa.skill_space_id`：
 
 ```bash
 python run.py create-openviking --agent-id <YOUR_AGENT_ID>
@@ -103,12 +104,16 @@ python run.py run-sse --prompt "请帮我在沙箱执行 uname -s 并返回结�
 
 ## 关于 `CreateRuntimeTemplate` 两阶段环境变量发布
 
-`CreateRuntimeTemplate` 会拒绝 `MA_*`、`ANTHROPIC_*`、`AGENTKIT_*`、`VOLCENGINE_*`、`X_TOP_*` 前缀以及 `PORT`、`PROJECT_NAME` 等保留环境变量，因此步骤 5 内部采用两阶段安全收敛：
+`CreateRuntimeTemplate` 会拒绝 `MA_*`、`ANTHROPIC_*`、`AGENTKIT_*`、`VOLCENGINE_*`、`X_TOP_*` 前缀以及 `PORT`、`PROJECT_NAME` 等保留环境变量。Direct MPA 在创建 Agent 前后分两次提交 Runtime 配置。
 
-1. **阶段一（`CreateRuntimeTemplate`）**：使用 `ImageUrl`、`Resources`（`CpuMilli`/`MemoryMiB`/`MinReplicas`/`MaxReplicas`）、字典格式 `Envs`（自动过滤保留字段并补充 `DATABASE_POSTGRESQL_HOST`、`MPA_HARNESS_ID`、`MPA_AKX_DEFAULT_AGENT_ID`），对齐独享网关所属项目与全部子网创建 Main Runtime。
-2. **阶段二（`UpdateRuntime` + `ReleaseEnable=True`）**：读取平台分配的公网地址与 `KeyAuth.ApiKey`，补齐 `AGENTKIT_RUNTIME_ID`、`ANTHROPIC_*`、`CODEX_WORKER_MCP_PUBLIC_URL`、`A2A_PUBLIC_URL` 并开启 `MPA_META_STARTUP_ENABLED=true`，打上 Studio 发现标签并验证 `/health` 就绪。
+1. `bootstrap-runtime` 在独享网关所属项目创建 Main Runtime，只提交创建所需配置。保存 `RuntimeId` 后，`create-agent` 显式传入这个 ID，AKX 无需从项目的 Workspace 推导默认 Runtime。
+2. `create-runtime-template` 对同一个 Runtime 执行 `UpdateRuntime(ReleaseEnable=True)`，写入 Agent ID、SkillSpace ID、Worker 连接信息和完整环境变量，然后检查 `/health`。
 
-创建 Main Runtime 时通过 `EnableSharedInternetAccess: true` 开启平台共享公网出口，用于连接 Session Store 的 PostgreSQL 地址。Main Runtime 创建时绑定 `SessionStoreId`，平台注入 `DATABASE_POSTGRESQL_*`。新部署需选择支持这组变量的 MPA 镜像，可通过 `--main-image` 或 `mpa.main_image` 指定。
+Main Runtime 的安全组由平台配置。
+
+新建 Main Runtime 和 Worker 时使用步骤 1 回读的专享网关 VPC 和全部子网；03 无需填写 `runtime_template.network`。
+
+步骤 2 使用同一专享网关的 VPC 和第一个子网创建私网 Session Store。账号需已授权 AIDAP 服务关联角色 `ServiceRoleForAIDAP`。新建 Main Runtime 和 Worker 时均设置 `EnableSharedInternetAccess: false`。Main Runtime 创建时绑定 `SessionStoreId`，平台注入 `DATABASE_POSTGRESQL_*`。新部署需选择支持这组变量的 MPA 镜像，可通过 `--main-image` 或 `mpa.main_image` 指定。
 
 续跑或按名称恢复本轮 Main Runtime 时，使用云端已有镜像，通过 Runtime ID、IAM 角色、部署身份标记和专享网关核对资源归属。
 

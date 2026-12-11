@@ -445,12 +445,16 @@ def _runtime_network_config(runtime: dict[str, Any]) -> dict[str, Any]:
     输入：runtime_template 映射；缺省为公网，启用 VPC 时默认只开启私网。
     输出：NetworkConfiguration；公网模式不携带未启用的 VPC 占位信息。
     校验：网络开关必须为布尔值，至少开启一种网络；私网必须填写真实
-    VPC 和单个子网 ID，安全组为可选的非空字符串列表。
+    VPC 和子网 ID，安全组为可选的非空字符串列表。
     """
-    return _network_config(runtime.get("network", {}), "runtime_template.network")
+    return _network_config(
+        runtime.get("network", {}), "runtime_template.network", allow_subnet_list=True
+    )
 
 
-def _network_config(value: Any, label: str) -> dict[str, Any]:
+def _network_config(
+    value: Any, label: str, *, allow_subnet_list: bool = False
+) -> dict[str, Any]:
     """校验并转换 Runtime 或 Cloud Environment 的网络声明。
 
     输入：网络映射与配置路径；缺省开启公网，启用私网时默认关闭公网。
@@ -465,6 +469,8 @@ def _network_config(value: Any, label: str) -> dict[str, Any]:
         "subnet_id",
         "security_group_ids",
     }
+    if allow_subnet_list:
+        allowed.add("subnet_ids")
     unknown = set(network) - allowed
     if unknown:
         raise RuntimeError(f"{label} 包含不支持的字段：{', '.join(sorted(unknown))}")
@@ -484,10 +490,18 @@ def _network_config(value: Any, label: str) -> dict[str, Any]:
         vpc_id = _reject_placeholder(
             f"{label}.vpc_id", _string(network.get("vpc_id"), f"{label}.vpc_id")
         )
-        subnet_id = _reject_placeholder(
-            f"{label}.subnet_id",
-            _string(network.get("subnet_id"), f"{label}.subnet_id"),
-        )
+        subnets = _list(network.get("subnet_ids", []), f"{label}.subnet_ids")
+        if subnets and network.get("subnet_id"):
+            raise RuntimeError(f"{label}.subnet_id 与 subnet_ids 只能填写一项")
+        if subnets:
+            subnet_label = f"{label}.subnet_ids"
+        else:
+            subnet_label = f"{label}.subnet_id"
+            subnets = [network.get("subnet_id")]
+        subnet_ids = [
+            _reject_placeholder(subnet_label, _string(value, subnet_label))
+            for value in subnets
+        ]
         groups = _list(
             network.get("security_group_ids", []), f"{label}.security_group_ids"
         )
@@ -500,13 +514,15 @@ def _network_config(value: Any, label: str) -> dict[str, Any]:
         ]
         result["VpcConfiguration"] = {
             "VpcId": vpc_id,
-            "SubnetIds": [subnet_id],
+            "SubnetIds": subnet_ids,
             "SecurityGroupIds": security_group_ids,
         }
     return result
 
 
-def _runtime_template_config(raw: dict[str, Any]) -> RuntimeTemplateConfig:
+def _runtime_template_config(
+    raw: dict[str, Any], *, use_runtime_template_network: bool
+) -> RuntimeTemplateConfig:
     runtime = _mapping(raw.get("runtime_template"), "runtime_template")
     resources = _mapping(runtime.get("resources"), "runtime_template.resources")
     min_replicas = _positive_integer(
@@ -546,7 +562,9 @@ def _runtime_template_config(raw: dict[str, Any]) -> RuntimeTemplateConfig:
         image_url=image_url,
         envs=dict(envs),
         runtime=_mapping(runtime.get("runtime", {}), "runtime_template.runtime"),
-        network_configuration=_runtime_network_config(runtime),
+        network_configuration=_runtime_network_config(runtime)
+        if use_runtime_template_network
+        else {},
     )
 
 
@@ -700,6 +718,7 @@ def validated_config(
     require_model_key_name: bool = True,
     require_credentials: bool = True,
     environment_type: str = "",
+    use_runtime_template_network: bool = True,
 ) -> ExampleConfig:
     """读取 config.yaml，并让显式 CLI 参数覆盖对应 YAML 字段。"""
 
@@ -716,7 +735,9 @@ def validated_config(
             require_model_key_name=require_model_key_name,
         ),
         session_store=_session_store_config(raw),
-        runtime_template=_runtime_template_config(raw),
+        runtime_template=_runtime_template_config(
+            raw, use_runtime_template_network=use_runtime_template_network
+        ),
         environment=_environment_config(raw, environment_type=environment_type),
     )
 

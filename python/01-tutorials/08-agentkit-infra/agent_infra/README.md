@@ -253,6 +253,7 @@ python 03_direct_mpa_mode/run.py create-mpa
 python 03_direct_mpa_mode/run.py create-route
 python 03_direct_mpa_mode/run.py create-database
 python 03_direct_mpa_mode/run.py create-environment
+python 03_direct_mpa_mode/run.py bootstrap-runtime
 python 03_direct_mpa_mode/run.py create-agent
 python 03_direct_mpa_mode/run.py create-openviking
 python 03_direct_mpa_mode/run.py create-runtime-template

@@ -40,6 +40,7 @@ def _fake_config(
     explicit_model_val: str = "",
     runtime_model_val: str = "",
     model_base_url: str = "",
+    runtime_network: dict | None = None,
 ) -> config_module.ExampleConfig:
     raw = yaml.safe_load(config_module.EXAMPLE_CONFIG_PATH.read_text(encoding="utf-8"))
     raw["volcengine"]["access_key"] = _rand_val("ak")
@@ -50,6 +51,8 @@ def _fake_config(
         raw["agent"]["model"][0]["modelBaseUrl"] = model_base_url
     if runtime_model_val:
         raw["runtime_template"]["envs"]["MODEL_API_KEY"] = runtime_model_val
+    if runtime_network is not None:
+        raw["runtime_template"]["network"] = runtime_network
     with patch.object(config_module, "_read_yaml", return_value=raw):
         return config_module.validated_config(
             require_model_key_name=False, require_credentials=True
@@ -317,6 +320,7 @@ class DirectMpaModeTests(unittest.TestCase):
             "create-route",
             "create-database",
             "create-environment",
+            "bootstrap-runtime",
             "create-agent",
             "update-agent",
             "create-openviking",
@@ -669,6 +673,7 @@ class DirectMpaModeTests(unittest.TestCase):
                 state["resources"]["exclusive_gateway"] = {
                     "gateway_project": "gw-project"
                 }
+                state["resources"]["runtime"] = {"id": "r-main"}
 
                 calls: list[tuple[str, str, dict]] = []
 
@@ -722,6 +727,7 @@ class DirectMpaModeTests(unittest.TestCase):
                     create_agent_call["Description"], "精品咖啡品鉴与冲煮顾问"
                 )
                 self.assertEqual(create_agent_call["EnvironmentId"], "env-1")
+                self.assertEqual(create_agent_call["RuntimeId"], "r-main")
                 for legacy_field in (
                     "Model",
                     "System",
@@ -753,6 +759,7 @@ class DirectMpaModeTests(unittest.TestCase):
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
         state["resources"]["environment"] = {"id": "env-1", "status": "Active"}
+        state["resources"]["runtime"] = {"id": "r-main"}
         ark_val = _rand_val("ark")
 
         def fake_call(svc, action, params=None, **_kw):
@@ -800,6 +807,7 @@ class DirectMpaModeTests(unittest.TestCase):
         )
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
+        state["resources"]["runtime"] = {"id": "r-main"}
         with (
             patch.object(client, "call", return_value={"AccountId": "210001"}) as cp,
             patch("mpa.requests.post") as post,
@@ -810,6 +818,30 @@ class DirectMpaModeTests(unittest.TestCase):
         post.assert_not_called()
         self.assertNotIn("model_key", state["resources"])
 
+    def test_create_agent_requires_bootstrapped_runtime(self) -> None:
+        config = _fake_config()
+        client = mpa_client.VolcServiceClient(config.control)
+        state = self._new_state(client)
+        with (
+            patch.object(client, "call", return_value={"AccountId": "210001"}),
+            patch.object(client, "call_agentkit") as agentkit,
+            patch.object(mpa, "_resolve_model_key") as resolve_model_key,
+            self.assertRaisesRegex(RuntimeError, "bootstrap-runtime"),
+        ):
+            mpa.step_create_agent(client, state, config, {"model": config.model_id})
+        agentkit.assert_not_called()
+        resolve_model_key.assert_not_called()
+
+    def test_direct_mpa_ignores_incomplete_runtime_template_network(self):
+        self.raw_yaml["runtime_template"]["network"] = {"use_private_network": True}
+        self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
+        with (
+            patch.object(mpa, "init_or_load_state", return_value={}),
+            patch.object(mpa, "step_create_database") as create_database,
+        ):
+            mpa.execute(["create-database"])
+        create_database.assert_called_once()
+
     def test_create_runtime_template_payload_and_reserved_env_filtering(self) -> None:
         """验证 CreateRuntimeTemplate 字段适配、保留 env 过滤、二阶段发布与去除 O11Y 变量。"""
         role_name = "DirectMpaMainRuntime"
@@ -817,7 +849,15 @@ class DirectMpaModeTests(unittest.TestCase):
         env_val = _rand_val("env")
         mcp_val = _rand_val("mcp")
         rt_val = _rand_val("rt")
-        config = _fake_config(explicit_model_val=model_val)
+        config = _fake_config(
+            explicit_model_val=model_val,
+            runtime_network={
+                "use_private_network": False,
+                "vpc_id": "vpc-configured",
+                "subnet_id": "subnet-configured",
+                "security_group_ids": ["sg-mpa-a", "sg-mpa-b"],
+            },
+        )
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
         state["resources"].update(
@@ -841,35 +881,33 @@ class DirectMpaModeTests(unittest.TestCase):
             environment={"id": "env-1", "status": "Active"},
             tool={"id": "tool-1", "status": "Ready"},
             api_key={"id": "key-1", "status": "active"},
-            model_key={"id": "config", "status": "reused", "owned": False},
-            agent={"id": "ag-1", "version": 1, "status": "Active"},
-            skill_space={"id": "ss-1", "status": "Ready", "owned": True},
         )
         mpa.secrets_store().save(
             {
                 "environment_key": env_val,
-                "model_api_key": model_val,
                 "mcp_secret": mcp_val,
             }
         )
 
         captured: dict = {}
-        get_count = 0
         runtime_image = "registry.example/mpa:v1"
+        runtime_network = {
+            "VpcId": "vpc-gw-1",
+            "SubnetIds": ["subnet-a", "subnet-b"],
+        }
 
         def fake_agentkit(action, body=None, *, project_name="", **_kw):
-            nonlocal get_count
             if action == "CreateRuntimeTemplate":
                 captured["create_project"] = project_name
                 captured["create_body"] = deepcopy(body)
                 return {"RuntimeId": "rt-1", "Status": "Creating"}
             if action == "GetRuntime":
-                get_count += 1
+                updated = "update_body" in captured
                 base_rt = {
                     "RuntimeId": "rt-1",
                     "SessionStoreId": "ss-pg",
                     "Name": "mpa-demo-main",
-                    "Status": "Ready",
+                    "Status": "Ready" if updated else "UnReleased",
                     "ArtifactUrl": runtime_image,
                     "RoleName": role_name,
                     "GatewayMode": "Exclusive",
@@ -887,14 +925,11 @@ class DirectMpaModeTests(unittest.TestCase):
                         {"NetworkType": "public", "Endpoint": "https://main.example"},
                         {
                             "NetworkType": "private",
-                            "VpcConfiguration": {
-                                "VpcId": "vpc-gw-1",
-                                "SubnetIds": ["subnet-a", "subnet-b"],
-                            },
+                            "VpcConfiguration": runtime_network,
                         },
                     ],
                 }
-                if get_count == 1:
+                if not updated:
                     base_rt["Envs"] = [
                         {"Key": k, "Value": v}
                         for k, v in captured["create_body"]["Envs"].items()
@@ -910,6 +945,14 @@ class DirectMpaModeTests(unittest.TestCase):
                     },
                 ]
                 return base_rt
+            if action == "CreateAgent":
+                self.assertEqual(body["RuntimeId"], "rt-1")
+                self.assertEqual(body["EnvironmentId"], "env-1")
+                return {"AgentID": "ag-1", "AgentVersion": 1, "Status": "Active"}
+            if action == "ListSkillSpaces":
+                return {"Items": [], "TotalCount": 0}
+            if action == "CreateSkillSpace":
+                return {"Id": "ss-1"}
             if action == "UpdateRuntime":
                 captured["update_body"] = deepcopy(body)
                 return {"RuntimeId": "rt-1"}
@@ -948,14 +991,70 @@ class DirectMpaModeTests(unittest.TestCase):
             patch.object(
                 client, "call_agentkit", side_effect=fake_agentkit
             ) as agentkit,
-            patch("mpa_client.requests.request", return_value=health_resp),
+            patch("mpa_client.requests.request", return_value=health_resp) as http,
         ):
+            with (
+                patch.object(mpa, "secrets_store", return_value=Mock(load=lambda: {})),
+                self.assertRaisesRegex(
+                    RuntimeError, "缺少 PG、Worker Key 或 MCP Secret"
+                ),
+            ):
+                mpa.step_create_runtime_template(
+                    client, state, config, settings, bootstrap_only=True
+                )
+            agentkit.assert_not_called()
+            mpa.step_create_runtime_template(
+                client,
+                state,
+                config,
+                {**settings, "openviking_enabled": True},
+                bootstrap_only=True,
+            )
+            self.assertEqual(state["resources"]["runtime"]["status"], "Bootstrapped")
+            self.assertEqual(state["resources"]["runtime"]["id"], "rt-1")
+            self.assertNotIn("agent", state["resources"])
+            self.assertNotIn("model_api_key", mpa.secrets_store().load())
+            http.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "尚未发布"):
+                mpa._get_ready_runtime(client, state)
+            state = mpa.load_state()
+            mpa.step_create_runtime_template(
+                client, state, config, settings, bootstrap_only=True
+            )
+            mpa.step_create_agent(
+                client, state, config, settings, skip_model_probe=True
+            )
+            incomplete_secrets = mpa.secrets_store().load()
+            incomplete_secrets.pop("model_api_key")
+            with (
+                patch.object(
+                    mpa,
+                    "secrets_store",
+                    return_value=Mock(load=lambda: incomplete_secrets),
+                ),
+                self.assertRaisesRegex(RuntimeError, "缺少 Model Key"),
+            ):
+                mpa.step_create_runtime_template(client, state, config, settings)
             mpa.step_create_runtime_template(client, state, config, settings)
+            self.assertEqual(
+                [
+                    call.args[0]
+                    for call in agentkit.call_args_list
+                    if call.args[0] != "GetRuntime"
+                ],
+                [
+                    "CreateRuntimeTemplate",
+                    "CreateAgent",
+                    "ListSkillSpaces",
+                    "CreateSkillSpace",
+                    "UpdateRuntime",
+                ],
+            )
             runtime_image = "registry.example/mpa:v2"
             agentkit.reset_mock()
             with patch.object(mpa, "pin_images") as pin_images:
                 resumed = mpa.step_create_runtime_template(
-                    client, state, config, settings
+                    client, state, _fake_config(explicit_model_val=model_val), settings
                 )
             pin_images.assert_not_called()
             self.assertEqual(resumed["ArtifactUrl"], runtime_image)
@@ -963,6 +1062,15 @@ class DirectMpaModeTests(unittest.TestCase):
                 [invocation.args[0] for invocation in agentkit.call_args_list],
                 ["GetRuntime", "GetRuntime"],
             )
+            runtime_network.update(VpcId="vpc-other")
+            agentkit.reset_mock()
+            with self.assertRaisesRegex(
+                RuntimeError, r"预期 VpcId=vpc-gw-1.*实际 VpcId=vpc-other"
+            ):
+                mpa.step_create_runtime_template(
+                    client, state, config, settings, bootstrap_only=True
+                )
+            agentkit.assert_called_once_with("GetRuntime", {"RuntimeId": "rt-1"})
 
         self.assertEqual(captured["create_project"], "gw-project")
         create_body = captured["create_body"]
@@ -980,14 +1088,21 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertEqual(create_body["GatewayInstanceId"], "g-test-1")
         self.assertEqual(create_body["Command"], "bash /app/run-runtime.sh")
         vpc = create_body["NetworkConfiguration"]["VpcConfiguration"]
+        self.assertEqual(vpc["VpcId"], "vpc-gw-1")
         self.assertEqual(vpc["SubnetIds"], ["subnet-a", "subnet-b"])
-        self.assertIs(vpc["EnableSharedInternetAccess"], True)
+        self.assertNotIn("SecurityGroupIds", vpc)
+        self.assertIs(vpc["EnableSharedInternetAccess"], False)
         self.assertIsInstance(create_body["Envs"], dict)
         self.assertEqual(create_body["SessionStoreId"], "ss-pg")
         self.assertTrue(set(create_body["Envs"]).isdisjoint(mpa_client.PG_ALL_KEYS))
         self.assertNotIn("DATABASE_POSTGRESQL_HOST", create_body["Envs"])
-        self.assertEqual(create_body["Envs"]["MPA_HARNESS_ID"], "ag-1")
-        self.assertEqual(create_body["Envs"]["MPA_AKX_DEFAULT_AGENT_ID"], "ag-1")
+        for key in (
+            "MPA_HARNESS_ID",
+            "MPA_AKX_DEFAULT_AGENT_ID",
+            "SKILL_SPACE_ID",
+            "MODEL_AGENT_API_KEY",
+        ):
+            self.assertNotIn(key, create_body["Envs"])
         self.assertEqual(create_body["Envs"]["CLAW_SPACE_ID"], "csi-210001")
         self.assertNotIn("O11YAGENT_ATTR_CLAW_SPACE_ID", create_body["Envs"])
         for key in create_body["Envs"]:
@@ -1013,6 +1128,8 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertEqual(update_env_map["CODEX_MCP_RUNTIME_API_KEY"], rt_val)
         self.assertEqual(update_env_map["MPA_HARNESS_ID"], "ag-1")
         self.assertEqual(update_env_map["MPA_AKX_DEFAULT_AGENT_ID"], "ag-1")
+        self.assertEqual(update_env_map["SKILL_SPACE_ID"], "ss-1")
+        self.assertEqual(update_env_map["MODEL_AGENT_API_KEY"], model_val)
         self.assertEqual(update_env_map["MPA_META_STARTUP_ENABLED"], "true")
         self.assertNotIn("O11YAGENT_ATTR_CLAW_SPACE_ID", update_env_map)
         self.assertEqual(len(tag_calls), 2)
@@ -1179,7 +1296,7 @@ class DirectMpaModeTests(unittest.TestCase):
                     mpa_client.verify_existing_mpa_runtime_role(client, "210001", name)
 
     def test_create_worker_in_gateway_vpc_and_update_tool(self) -> None:
-        """创建请求复用专享网关的公私网，回读容忍额外字段，Tool 仍使用端口 8000。"""
+        """新建 Worker 沿用 Main 角色、网关公私网，开启 APM 并保留端口配置。"""
         config = _fake_config()
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
@@ -1191,14 +1308,16 @@ class DirectMpaModeTests(unittest.TestCase):
         state["resources"]["exclusive_gateway"] = mpa._validate_gateway_row(
             client, _gateway_row()
         )
+        role_name = "DirectMpaMainRuntime"
         expected_agentkit = {
+            "ApmplusEnable": True,
             "Networking": {
                 "EnablePublicNetwork": True,
                 "EnablePrivateNetwork": True,
                 "VpcConfiguration": {
                     "VpcId": "vpc-gw-1",
                     "SubnetIds": ["subnet-a", "subnet-b"],
-                    "EnableSharedInternetAccess": True,
+                    "EnableSharedInternetAccess": False,
                 },
             },
         }
@@ -1209,6 +1328,10 @@ class DirectMpaModeTests(unittest.TestCase):
 
         def fake_agentkit(action, body=None, **_kw):
             if action == "CreateEnvironment":
+                saved = mpa.load_state()["resources"]
+                self.assertEqual(saved["runtime_role"]["id"], role_name)
+                self.assertEqual(saved["environment"]["runtime_role_name"], role_name)
+                self.assertTrue(saved["environment"]["intent"])
                 created_cfg.update(body["Config"])
                 return {"EnvironmentId": "env-1"}
             if action == "GetEnvironment":
@@ -1232,6 +1355,8 @@ class DirectMpaModeTests(unittest.TestCase):
                 return {
                     "ToolId": "tool-1",
                     "Status": "Ready",
+                    "RoleName": role_name,
+                    "ApmplusEnable": True,
                     "Port": updated_tool.get("Port", 8080),
                     "Envs": updated_tool.get("Envs", []),
                 }
@@ -1246,6 +1371,7 @@ class DirectMpaModeTests(unittest.TestCase):
         with (
             patch.object(client, "call", return_value={"AccountId": "210001"}),
             patch.object(client, "call_agentkit", side_effect=fake_agentkit),
+            patch.object(mpa, "verify_existing_mpa_runtime_role") as verify_role,
         ):
             mpa.step_create_environment(
                 client,
@@ -1254,15 +1380,127 @@ class DirectMpaModeTests(unittest.TestCase):
                 {
                     "main_image": "registry.example/mpa:v1",
                     "worker_image": "registry.example/worker:v1",
+                    "runtime_role_name": role_name,
                 },
             )
 
+        verify_role.assert_called_once_with(client, "210001", role_name)
+        self.assertEqual(mpa._runtime_role_name(state, {}), role_name)
         self.assertEqual(created_cfg["AgentKit"], expected_agentkit)
+        self.assertEqual(
+            created_cfg["Iam"], {"RoleArn": f"arn:iam::210001:role/{role_name}"}
+        )
         self.assertEqual(updated_tool["Port"], 8000)
         tool_env_map = {item["Key"]: item["Value"] for item in updated_tool["Envs"]}
         self.assertEqual(tool_env_map["CLAW_SPACE_ID"], "csi-210001")
         self.assertTrue(tool_env_map["MPA_AGENT_ID"].startswith("mi-"))
         self.assertNotIn("O11YAGENT_ATTR_CLAW_SPACE_ID", tool_env_map)
+
+    def test_resume_worker_keeps_original_role_and_observability_contract(self) -> None:
+        role_name = mpa.SHARED_MPA_ROLE_NAME
+        cases = (
+            ("legacy known", False, False, {}, None),
+            ("legacy recovered", True, False, {}, None),
+            ("new known wrong role", False, True, {"ApmplusEnable": True}, "执行角色"),
+            ("new recovered no APM", True, True, {"RoleName": role_name}, "未开启 APM"),
+            (
+                "new recovered ready",
+                True,
+                True,
+                {"RoleName": role_name, "ApmplusEnable": True},
+                None,
+            ),
+        )
+
+        for label, in_flight, managed, tool_fields, error in cases:
+            with self.subTest(label=label):
+                config = _fake_config()
+                client = mpa_client.VolcServiceClient(config.control)
+                state = self._new_state(client)
+                env_record = {"intent": True} if in_flight else {"id": "env-1"}
+                if managed:
+                    env_record["runtime_role_name"] = role_name
+                state["resources"].update(
+                    endpoint={"id": "ep-1"},
+                    exclusive_gateway=mpa._validate_gateway_row(client, _gateway_row()),
+                    environment=env_record,
+                )
+                claw_space_id, mpa_agent_id = mpa.compute_internal_identity(
+                    "210001", "mpa-demo"
+                )
+                env = {
+                    "EnvironmentId": "env-1",
+                    "Name": "mpa-demo-worker",
+                    "Status": "Active",
+                    "ToolId": "tool-1",
+                    "Config": {
+                        "Type": "Cloud",
+                        "ImageUrl": "registry.example/worker:v1",
+                        "Resources": {"CpuMilli": 2000, "MemoryMb": 4096},
+                        "AgentKit": {
+                            "Networking": {
+                                "EnablePublicNetwork": True,
+                                "EnablePrivateNetwork": True,
+                                "VpcConfiguration": {
+                                    "VpcId": "vpc-gw-1",
+                                    "SubnetIds": ["subnet-a", "subnet-b"],
+                                    "EnableSharedInternetAccess": False,
+                                },
+                            }
+                        },
+                    },
+                }
+                lookup = {**env, "Metadata": {"deployment": "mpa-demo"}}
+                tool = {
+                    "ToolId": "tool-1",
+                    "Status": "Ready",
+                    "Port": 8000,
+                    "Envs": mpa.env_list(
+                        {"CLAW_SPACE_ID": claw_space_id, "MPA_AGENT_ID": mpa_agent_id}
+                    ),
+                    **tool_fields,
+                }
+                responses = {
+                    "GetEnvironment": env,
+                    "GetTool": tool,
+                    "CreateAPIKey": {
+                        "ApiKeyId": _rand_val("ak"),
+                        "Key": _rand_val("env"),
+                    },
+                }
+                with (
+                    patch.object(client, "call", return_value={"AccountId": "210001"}),
+                    patch.object(mpa, "_list_all", return_value=[lookup]) as list_envs,
+                    patch.object(
+                        client,
+                        "call_agentkit",
+                        side_effect=lambda action, body: responses[action],
+                    ) as agentkit,
+                    patch.object(mpa, "_prepare_runtime_role") as prepare_role,
+                    ExitStack() as expectations,
+                ):
+                    if error:
+                        expectations.enter_context(
+                            self.assertRaisesRegex(RuntimeError, error)
+                        )
+                    mpa.step_create_environment(
+                        client,
+                        state,
+                        config,
+                        {
+                            "main_image": "registry.example/mpa:v1",
+                            "worker_image": "registry.example/worker:v1",
+                        },
+                        json_output=True,
+                    )
+                self.assertEqual(list_envs.call_count, int(in_flight))
+                prepare_role.assert_not_called()
+                actions = [call.args[0] for call in agentkit.call_args_list]
+                self.assertEqual(
+                    actions,
+                    ["GetEnvironment", "GetTool"] + ([] if error else ["CreateAPIKey"]),
+                )
+                self.assertEqual(state["resources"]["environment"]["id"], "env-1")
 
     def test_resume_rejects_existing_worker_without_private_network(self) -> None:
         config = _fake_config()
@@ -1311,13 +1549,17 @@ class DirectMpaModeTests(unittest.TestCase):
             patch.object(mpa, "step_create_route"),
             patch.object(mpa, "step_create_database"),
             patch.object(mpa, "step_create_environment"),
-            patch.object(mpa, "step_create_agent"),
+            patch.object(mpa, "step_create_agent") as agent_mock,
             patch.object(mpa, "step_create_openviking") as ov_mock,
-            patch.object(mpa, "step_create_runtime_template"),
+            patch.object(mpa, "step_create_runtime_template") as runtime_mock,
             patch.object(mpa, "step_bind_feishu") as bind_mock,
             patch.object(mpa, "step_verify_worker") as verify_mock,
             patch.object(mpa, "init_or_load_state") as state_mock,
         ):
+            phases = Mock()
+            phases.attach_mock(runtime_mock, "runtime")
+            phases.attach_mock(agent_mock, "agent")
+            phases.attach_mock(ov_mock, "openviking")
             state_mock.return_value = {
                 "deployment_name": "mpa-demo",
                 "resources": {
@@ -1328,6 +1570,18 @@ class DirectMpaModeTests(unittest.TestCase):
                 },
             }
             mpa.execute(["create-mpa"])
+            self.assertEqual(
+                [
+                    (phase[0], phase.kwargs.get("bootstrap_only", False))
+                    for phase in phases.mock_calls
+                ],
+                [
+                    ("runtime", True),
+                    ("agent", False),
+                    ("openviking", False),
+                    ("runtime", False),
+                ],
+            )
             ov_mock.assert_called_once()
             self.assertTrue(ov_mock.call_args.args[3]["openviking_enabled"])
             bind_mock.assert_not_called()
@@ -1360,7 +1614,12 @@ class DirectMpaModeTests(unittest.TestCase):
         config = _fake_config()
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
-        state["resources"]["exclusive_gateway"] = {"gateway_project": "gw-project"}
+        state["resources"]["exclusive_gateway"] = {
+            "id": "g-test",
+            "gateway_project": "gw-project",
+            "vpc_id": "vpc-main",
+            "subnet_ids": ["subnet-a", "subnet-b"],
+        }
         calls = []
 
         def cloud(url, *, data, **_kwargs):
@@ -1370,6 +1629,9 @@ class DirectMpaModeTests(unittest.TestCase):
             response = Mock(status_code=200, headers={})
             if action == "CreateSessionStore":
                 self.assertEqual(body["ProjectName"], "gw-project")
+                self.assertEqual(
+                    body["VpcConfig"], {"VpcId": "vpc-main", "SubnetIds": ["subnet-a"]}
+                )
                 self.assertEqual(body["ProviderType"], "SERVERLESS_PG")
                 self.assertTrue(state["resources"]["session_store"]["intent"])
                 result = {"SessionStoreId": "ss-pg"}
@@ -1454,7 +1716,12 @@ class DirectMpaModeTests(unittest.TestCase):
         config = _fake_config()
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
-        state["resources"]["exclusive_gateway"] = {"gateway_project": "gw"}
+        state["resources"]["exclusive_gateway"] = {
+            "id": "g-test",
+            "gateway_project": "gw",
+            "vpc_id": "vpc-main",
+            "subnet_ids": ["subnet-a", "subnet-b"],
+        }
         with (
             patch.object(client, "call", return_value={"AccountId": "210001"}),
             patch.object(client, "call_agentkit", return_value={}) as cloud,
@@ -2530,7 +2797,13 @@ class DirectMpaModeTests(unittest.TestCase):
         mcp_val = _rand_val("mcp")
         rt_val = _rand_val("rt")
         ov_val = _rand_val("ov")
-        config = _fake_config(explicit_model_val=model_val)
+        config = _fake_config(
+            explicit_model_val=model_val,
+            runtime_network={
+                "vpc_id": "vpc-gw-1",
+                "subnet_ids": ["subnet-a", "subnet-b"],
+            },
+        )
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
         state["resources"].update(
@@ -2582,6 +2855,13 @@ class DirectMpaModeTests(unittest.TestCase):
         def fake_agentkit(action, body=None, project_name=""):
             if action == "CreateRuntimeTemplate":
                 captured["create_envs"] = body["Envs"]
+                self.assertEqual(
+                    body["NetworkConfiguration"]["VpcConfiguration"]["SubnetIds"],
+                    ["subnet-a", "subnet-b"],
+                )
+                self.assertNotIn(
+                    "SecurityGroupIds", body["NetworkConfiguration"]["VpcConfiguration"]
+                )
                 return {"RuntimeId": "rt-1"}
             if action == "GetRuntime":
                 current_envs = captured.get("update_envs")
@@ -2873,7 +3153,13 @@ class DirectMpaModeTests(unittest.TestCase):
         mcp_val = _rand_val("mcp")
         rt_val = _rand_val("rt")
         ov_val = _rand_val("ov")
-        config = _fake_config(explicit_model_val=model_val)
+        config = _fake_config(
+            explicit_model_val=model_val,
+            runtime_network={
+                "vpc_id": "vpc-gw-1",
+                "subnet_ids": ["subnet-a", "subnet-b"],
+            },
+        )
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
         state["resources"].update(
@@ -3272,6 +3558,7 @@ class DirectMpaModeTests(unittest.TestCase):
             client = mpa_client.VolcServiceClient(config.control)
             state = self._new_state(client)
             state["resources"]["environment"] = {"id": "env-1", "status": "Active"}
+            state["resources"]["runtime"] = {"id": "r-main"}
 
             captured_create: list[dict] = []
 
