@@ -1,0 +1,2 @@
+agentkit-sdk-python==0.8.7
+requests>=2.31,<3
