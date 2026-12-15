@@ -168,6 +168,8 @@ agentkit runtime show claude-agent-sdk --region cn-beijing
 
 Alternatively, `agentkit release` runs both steps. The root Dockerfile takes precedence over a generated Dockerfile. The application listens on `0.0.0.0:8000`, and the Runtime gateway uses `key_auth`.
 
+> **Sensitive output**: `runtime show` in AgentKit CLI 1.0.0 prints environment-variable values, including model tokens. Do not paste its output into tickets, chats, or public logs; redact credentials before sharing.
+
 ### 4. Invoke and Troubleshoot
 
 ```bash

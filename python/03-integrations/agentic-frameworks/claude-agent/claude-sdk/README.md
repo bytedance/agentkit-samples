@@ -168,6 +168,8 @@ agentkit runtime show claude-agent-sdk --region cn-beijing
 
 也可以使用 `agentkit release` 一次完成构建和发布。根目录 Dockerfile 优先于 CLI 生成的 Dockerfile，应用监听 `0.0.0.0:8000`，Runtime 使用 `key_auth` 网关鉴权。
 
+> **敏感信息提醒**：AgentKit CLI 1.0.0 的 `runtime show` 会显示环境变量值，包括模型 Token。不要把其输出直接粘贴到工单、群聊或公开日志；共享前必须脱敏。
+
 ### 4. 调用与排障
 
 ```bash
