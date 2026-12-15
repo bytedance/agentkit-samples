@@ -1,0 +1,12 @@
+.agentkit/artifacts/
+.agentkit/agentkit.yaml
+.env
+.venv/
+.git/
+.gitignore
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+tests/
+README*.md

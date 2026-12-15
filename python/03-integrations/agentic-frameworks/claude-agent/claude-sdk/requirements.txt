@@ -1,0 +1,3 @@
+agentkit-sdk-python==0.9.5
+claude-agent-sdk==0.2.187
+google-adk==2.7.0

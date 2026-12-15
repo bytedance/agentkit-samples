@@ -1,0 +1,37 @@
+# AgentKit release configuration. Secrets are resolved from .env or the shell.
+name: claude-agent-sdk
+description: Tool-free Claude Agent SDK hosted on AgentKit Runtime
+cloud_provider: volcengine
+region: cn-beijing
+project: default
+
+runtime:
+  cpu_milli: 2000
+  memory_mb: 4096
+  min_instance: 0
+  max_instance: 3
+  # AgentKit CLI 1.0.0 requires at least 10. agent.py limits active Claude
+  # subprocesses to two; excess requests wait within the same request deadline.
+  max_concurrency: 10
+
+envs:
+  # Configure an API key, a Bearer token, or a credential-injecting gateway.
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_AUTH_TOKEN: ${ANTHROPIC_AUTH_TOKEN:-}
+  ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+  SYSTEM_PROMPT: "${SYSTEM_PROMPT:-Answer the user's question concisely using text only.}"
+  REQUEST_TIMEOUT_SECONDS: "${REQUEST_TIMEOUT_SECONDS:-120}"
+
+auth:
+  type: key_auth
+  api_key_location: header
+
+infrastructure:
+  container_registry:
+    instance_name: Auto
+    namespace_name: agentkit
+    repo_name: claude-agent-sdk
+  tos:
+    bucket_name: Auto
+    object_prefix: agentkit-builds

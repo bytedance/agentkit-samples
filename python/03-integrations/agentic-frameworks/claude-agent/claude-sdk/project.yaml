@@ -1,0 +1,32 @@
+name: Claude Agent SDK 托管脚手架
+name_en: Claude Agent SDK Hosting Scaffold
+description: 将隔离的 Claude Agent SDK 请求部署到 AgentKit Runtime
+details: 保留 Claude Agent SDK 原生执行方式，提供请求级隔离、工具禁用、超时和错误脱敏，并包含本地调试、测试、AgentKit 发布及日志排查流程。
+tags:
+  industry: 信息技术服务
+  from: community
+  framework: Claude Agent SDK
+  language: Python
+  tech:
+    - AgentKit Runtime
+    - FastAPI
+    - Claude
+type: tutorial
+scenarios:
+  - name: 文本问答
+    desc: 验证云端模型问答调用
+  - name: 二次开发
+    desc: 快速修改智能体行为并调试
+prompts:
+  - text: 用一句话解释彩虹。
+  - text: 用三点说明为什么单元测试不应该调用真实模型。
+envs:
+  - name: Anthropic API Key
+    key: ANTHROPIC_API_KEY
+    url: https://code.claude.com/docs/en/agent-sdk/quickstart
+  - name: Claude 模型名称
+    key: ANTHROPIC_MODEL
+    url: https://code.claude.com/docs/en/model-config
+components: []
+models:
+  - claude-opus-5-5
