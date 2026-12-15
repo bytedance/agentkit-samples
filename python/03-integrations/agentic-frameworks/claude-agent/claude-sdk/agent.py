@@ -45,11 +45,9 @@ def options(workspace: str) -> ClaudeAgentOptions:
         env={
             "CLAUDE_CONFIG_DIR": str(Path(workspace) / ".claude"),
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
-            # Empty values explicitly disable provider auto-detection.
-            "CLAUDE_CODE_USE_BEDROCK": "",
+            # Empty values explicitly disable other provider auto-detection.
             "CLAUDE_CODE_USE_VERTEX": "",
             "CLAUDE_CODE_USE_FOUNDRY": "",
-            "CLAUDE_CODE_USE_ANTHROPIC_AWS": "",
         },
     )
 
