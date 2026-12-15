@@ -8,23 +8,6 @@
 
 每次 Agent 调用都会启动独立的 Claude CLI 子进程，使用独立临时工作目录和配置目录。默认禁用工具、MCP、主机设置和自动记忆，只执行一轮文本生成。它是可二次开发的托管脚手架，不是默认开放 Shell 或文件写入能力的编程沙箱。
 
-### AWS 对照与 AgentKit 增强
-
-| AWS 参考样例 | 本脚手架 | 状态 |
-| --- | --- | --- |
-| 请求级临时工作区 | 独立工作区并在结束后清理 | 已对齐 |
-| 隔离 Claude CLI 配置 | 请求级 `CLAUDE_CONFIG_DIR`，并禁用自动记忆 | 已对齐 |
-| 禁用工具、MCP、子 Agent | 空工具/MCP、单轮执行 | 已对齐 |
-| 两分钟超时 | 默认 120 秒，可通过环境变量调整 | 已增强 |
-| 输入校验与错误脱敏 | 保留，并增加模型并发上限 | 已增强 |
-| 非 root Linux 容器 | 非 root AgentKit Python 3.12 容器 | 已对齐 |
-| 离线测试 | 13 个执行及 Agent Server 协议测试 | 已增强 |
-| CloudFormation Runtime 模板 | AgentKit YAML、云构建、发布和版本回滚 | 已对齐 |
-| Bedrock IAM Role 免模型密钥 | 使用模型 Key/Token，或由兼容代理在外层注入凭据 | **接入差异，非等价 IAM 替代** |
-| 固定 `{"response":...}` JSON | AgentKit 标准 ADK Event/SSE、`/run` 和会话协议 | **协议差异** |
-
-AgentKit 还额外提供网关鉴权、弹性伸缩、实例日志和版本管理。A2A、自定义 JWT、长期记忆、知识库、MCP、私网和 APMPlus 属于按需扩展项；当前样例未配置这些资源时，不代表它们已经启用。默认会话存储为内存实现，不能当作持久记忆。
-
 ## 核心功能
 
 - `AgentkitAgentServerApp(agent=root_agent)` 提供标准 Agent Server 托管入口。

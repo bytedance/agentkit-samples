@@ -8,23 +8,6 @@ A custom ADK `BaseAgent._run_async_impl()` delegates to Claude Agent SDK, while 
 
 Every Claude invocation starts a separate Claude CLI subprocess with its own temporary working and configuration directories. Tools, MCP, host settings, and automatic memory are disabled by default, and each Claude call performs one text-generation turn. This is a customizable hosting scaffold, not a coding sandbox with Shell or filesystem writes enabled by default.
 
-### AWS Parity and AgentKit Additions
-
-| AWS reference | This scaffold | Status |
-| --- | --- | --- |
-| Request-scoped temporary workspace | Isolated workspace removed after each call | Parity |
-| Isolated Claude CLI configuration | Request-scoped `CLAUDE_CONFIG_DIR` plus disabled auto-memory | Parity |
-| Tools, MCP, and subagents disabled | Empty tools/MCP and one-turn execution | Parity |
-| Two-minute deadline | Configurable, defaulting to 120 seconds | Enhanced |
-| Input validation and error redaction | Retained, with bounded model concurrency added | Enhanced |
-| Non-root Linux container | Non-root AgentKit Python 3.12 container | Parity |
-| Offline tests | 13 execution and Agent Server protocol tests | Enhanced |
-| CloudFormation Runtime template | AgentKit YAML, cloud build, release, and rollback | Parity |
-| Bedrock IAM role without a model key | Model key/token, or credential injection by a compatible proxy | **Integration difference; not an IAM equivalent** |
-| Fixed `{"response":...}` JSON | Standard AgentKit ADK Events/SSE, `/run`, and sessions | **Protocol difference** |
-
-AgentKit additionally provides gateway authentication, autoscaling, instance logs, and version management. A2A, custom JWT, durable memory, knowledge, MCP, private networking, and APMPlus are optional extensions; they are not implicitly enabled when their resources are unconfigured. The default in-memory session store is not durable memory.
-
 ## Key Features
 
 - `AgentkitAgentServerApp(agent=root_agent)` provides the standard Agent Server boundary.
