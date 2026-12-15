@@ -1,0 +1,4 @@
+claude-agent-sdk==0.2.194
+fastapi==0.168.1
+python-dotenv==1.2.4
+uvicorn==0.57.0
