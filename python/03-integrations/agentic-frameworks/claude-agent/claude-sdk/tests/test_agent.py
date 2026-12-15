@@ -24,6 +24,15 @@ def result_message(*, is_error=False, result="fixture answer"):
     )
 
 
+def cli_option(command, name):
+    for index, argument in enumerate(command):
+        if argument == name:
+            return command[index + 1]
+        if argument.startswith(name + "="):
+            return argument.split("=", 1)[1]
+    raise AssertionError(f"Missing CLI option: {name}")
+
+
 class ClaudeOptionsTest(unittest.TestCase):
     def test_cli_options_disable_tools_and_host_state(self):
         with (
@@ -38,12 +47,12 @@ class ClaudeOptionsTest(unittest.TestCase):
             transport._cli_path = transport._find_cli()
             command = transport._build_command()
 
-            self.assertIn("--tools=", command)
+            self.assertEqual(cli_option(command, "--tools"), "")
             self.assertIn("--strict-mcp-config", command)
-            self.assertIn("--setting-sources=", command)
-            self.assertIn("--max-turns=1", command)
-            self.assertIn("--permission-mode=dontAsk", command)
-            self.assertIn("--model=fixture-model", command)
+            self.assertEqual(cli_option(command, "--setting-sources"), "")
+            self.assertEqual(cli_option(command, "--max-turns"), "1")
+            self.assertEqual(cli_option(command, "--permission-mode"), "dontAsk")
+            self.assertEqual(cli_option(command, "--model"), "fixture-model")
             self.assertTrue(Path(command[0]).is_file())
             self.assertEqual(agent_options.cwd, root)
             self.assertEqual(agent_options.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1")

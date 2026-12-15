@@ -1,2 +1,2 @@
 -r requirements.txt
-httpx==0.29.0
+httpx==0.28.1
