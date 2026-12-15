@@ -1,21 +1,26 @@
-"""One isolated, tool-free Claude Agent SDK request per AgentKit invocation."""
+"""Serve isolated Claude Agent SDK calls through AgentkitAgentServerApp."""
 
 import asyncio
 import logging
 import os
+from collections.abc import AsyncIterator
 from contextlib import aclosing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from agentkit.apps import AgentkitAgentServerApp
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
 from dotenv import load_dotenv
-from fastapi import Body, FastAPI, HTTPException
+from google.adk.agents.base_agent import BaseAgent
+from google.adk.agents.invocation_context import InvocationContext
+from google.adk.events.event import Event
+from google.genai import types
+from typing_extensions import override
 
 load_dotenv()  # Shell environment variables take precedence over .env.
 
 logger = logging.getLogger(__name__)
-app = FastAPI(title="Claude Agent SDK on AgentKit")
 
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_SYSTEM_PROMPT = "Answer the user's question concisely using text only."
@@ -54,9 +59,9 @@ def request_timeout_seconds() -> float:
     try:
         value = float(raw_value)
     except ValueError:
-        raise HTTPException(500, "REQUEST_TIMEOUT_SECONDS must be a number") from None
+        raise RuntimeError("REQUEST_TIMEOUT_SECONDS must be a number") from None
     if not 0 < value <= 600:
-        raise HTTPException(500, "REQUEST_TIMEOUT_SECONDS must be in (0, 600]")
+        raise RuntimeError("REQUEST_TIMEOUT_SECONDS must be in (0, 600]")
     return value
 
 
@@ -66,21 +71,20 @@ def validate_model_configuration() -> None:
         os.getenv(name)
         for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
     ):
-        raise HTTPException(
-            500,
+        raise RuntimeError(
             "Set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or a credential-injecting "
-            "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_BASE_URL"
         )
 
 
-async def answer(payload: Any) -> dict[str, str]:
-    prompt = payload.get("prompt") if isinstance(payload, dict) else None
+async def run_claude(prompt: Any) -> str:
+    """Run one bounded Claude request and return only its completed text."""
     if (
         not isinstance(prompt, str)
         or not prompt.strip()
         or len(prompt) > MAX_PROMPT_CHARS
     ):
-        raise HTTPException(400, "Expected a nonempty prompt up to 4000 characters")
+        raise ValueError("Expected a nonempty prompt up to 4000 characters")
     validate_model_configuration()
     timeout_seconds = request_timeout_seconds()
 
@@ -104,28 +108,44 @@ async def answer(payload: Any) -> dict[str, str]:
                                 message.subtype,
                             )
                             break
-                        return {"response": message.result}
+                        return message.result
     except TimeoutError:
-        raise HTTPException(504, "Claude request timed out") from None
+        raise RuntimeError("Claude request timed out") from None
     # SDK/subprocess errors may contain prompts or provider details.
     except Exception as error:
         logger.error("Claude Agent SDK request failed: %s", type(error).__name__)
-        raise HTTPException(502, "Claude did not complete the request") from None
+        raise RuntimeError("Claude did not complete the request") from None
 
-    raise HTTPException(502, "No completed text response")
-
-
-@app.get("/ping")
-async def ping() -> dict[str, str]:
-    return {"status": "ok"}
+    raise RuntimeError("No completed text response")
 
 
-@app.post("/invoke")
-async def invoke(payload: Any = Body(...)) -> dict[str, str]:
-    return await answer(payload)
+def prompt_from_context(ctx: InvocationContext) -> str:
+    """Read the current ADK user message without sharing Claude session state."""
+    content = ctx.user_content
+    if content is None:
+        return ""
+    return "\n".join(part.text for part in content.parts or [] if part.text is not None)
 
+
+class ClaudeAgent(BaseAgent):
+    """ADK boundary that delegates each invocation to the Claude Agent SDK."""
+
+    @override
+    async def _run_async_impl(self, ctx: InvocationContext) -> AsyncIterator[Event]:
+        result = await run_claude(prompt_from_context(ctx))
+        yield Event(
+            author=self.name,
+            invocation_id=ctx.invocation_id,
+            content=types.Content(role="model", parts=[types.Part(text=result)]),
+            turn_complete=True,
+        )
+
+
+root_agent = ClaudeAgent(
+    name="claude_agent",
+    description="Tool-free Claude Agent SDK hosted by AgentkitAgentServerApp",
+)
+agent_server_app = AgentkitAgentServerApp(agent=root_agent)
 
 if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    agent_server_app.run(host="0.0.0.0", port=8000)

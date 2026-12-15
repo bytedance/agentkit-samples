@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import unittest
 from pathlib import Path
@@ -6,6 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import httpx
+from agentkit.apps import AgentkitAgentServerApp
 from claude_agent_sdk import ResultMessage
 from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 
@@ -59,13 +61,7 @@ class ClaudeOptionsTest(unittest.TestCase):
             self.assertTrue(agent_options.env["CLAUDE_CONFIG_DIR"].startswith(root))
 
 
-class HTTPContractTest(unittest.IsolatedAsyncioTestCase):
-    async def post(self, payload):
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=agent.app), base_url="http://agent.test"
-        ) as client:
-            return await client.post("/invoke", json=payload)
-
+class ClaudeExecutionTest(unittest.IsolatedAsyncioTestCase):
     async def test_success_and_workspace_cleanup(self):
         workspaces = []
 
@@ -80,9 +76,7 @@ class HTTPContractTest(unittest.IsolatedAsyncioTestCase):
             patch.object(agent, "query", fake_query),
         ):
             for _ in range(2):
-                response = await self.post({"prompt": "synthetic"})
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json(), {"response": "fixture answer"})
+                self.assertEqual(await agent.run_claude("synthetic"), "fixture answer")
 
         self.assertEqual(len(workspaces), 2)
         self.assertNotEqual(*workspaces)
@@ -99,33 +93,30 @@ class HTTPContractTest(unittest.IsolatedAsyncioTestCase):
             patch.dict(os.environ, {"ANTHROPIC_API_KEY": "fixture"}, clear=True),
             patch.object(agent, "query", fake_query),
         ):
-            accepted = await self.post({"prompt": "x" * 4000})
-            rejected = await self.post({"prompt": "x" * 4001})
+            self.assertEqual(await agent.run_claude("x" * 4000), "fixture answer")
+            with self.assertRaises(ValueError):
+                await agent.run_claude("x" * 4001)
 
-        self.assertEqual(accepted.status_code, 200)
-        self.assertEqual(rejected.status_code, 400)
         self.assertEqual(calls, ["x" * 4000])
 
-    async def test_invalid_prompts_return_400_without_calling_sdk(self):
+    async def test_invalid_prompts_do_not_call_sdk(self):
         with (
             patch.dict(os.environ, {"ANTHROPIC_API_KEY": "fixture"}, clear=True),
             patch.object(agent, "query") as query_mock,
         ):
-            for payload in ([], {}, {"prompt": None}, {"prompt": 1}, {"prompt": "  "}):
-                with self.subTest(payload=payload):
-                    response = await self.post(payload)
-                    self.assertEqual(response.status_code, 400)
+            for prompt in (None, 1, "", "  "):
+                with self.subTest(prompt=prompt), self.assertRaises(ValueError):
+                    await agent.run_claude(prompt)
             query_mock.assert_not_called()
 
-    async def test_missing_model_configuration_returns_500(self):
+    async def test_missing_model_configuration_fails_before_sdk(self):
         with (
             patch.dict(os.environ, {}, clear=True),
             patch.object(agent, "query") as query_mock,
         ):
-            response = await self.post({"prompt": "synthetic"})
+            with self.assertRaisesRegex(RuntimeError, "ANTHROPIC_API_KEY"):
+                await agent.run_claude("synthetic")
 
-        self.assertEqual(response.status_code, 500)
-        self.assertIn("ANTHROPIC_API_KEY", response.json()["detail"])
         query_mock.assert_not_called()
 
     async def test_sdk_failure_is_redacted(self):
@@ -137,10 +128,10 @@ class HTTPContractTest(unittest.IsolatedAsyncioTestCase):
             patch.dict(os.environ, {"ANTHROPIC_API_KEY": "fixture"}, clear=True),
             patch.object(agent, "query", fail_query),
         ):
-            response = await self.post({"prompt": "synthetic"})
+            with self.assertRaises(RuntimeError) as raised:
+                await agent.run_claude("synthetic")
 
-        self.assertEqual(response.status_code, 502)
-        self.assertNotIn("private", response.text)
+        self.assertNotIn("private", str(raised.exception))
 
     async def test_unsuccessful_result_is_redacted(self):
         async def fail_query(**kwargs):
@@ -150,12 +141,12 @@ class HTTPContractTest(unittest.IsolatedAsyncioTestCase):
             patch.dict(os.environ, {"ANTHROPIC_API_KEY": "fixture"}, clear=True),
             patch.object(agent, "query", fail_query),
         ):
-            response = await self.post({"prompt": "synthetic"})
+            with self.assertRaises(RuntimeError) as raised:
+                await agent.run_claude("synthetic")
 
-        self.assertEqual(response.status_code, 502)
-        self.assertNotIn("private", response.text)
+        self.assertNotIn("private", str(raised.exception))
 
-    async def test_timeout_returns_504(self):
+    async def test_timeout(self):
         async def slow_query(**kwargs):
             await asyncio.sleep(60)
             yield
@@ -168,11 +159,10 @@ class HTTPContractTest(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(agent, "query", slow_query),
         ):
-            response = await self.post({"prompt": "synthetic"})
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                await agent.run_claude("synthetic")
 
-        self.assertEqual(response.status_code, 504)
-
-    async def test_invalid_timeout_returns_500(self):
+    async def test_invalid_timeout(self):
         with (
             patch.dict(
                 os.environ,
@@ -181,9 +171,9 @@ class HTTPContractTest(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(agent, "query") as query_mock,
         ):
-            response = await self.post({"prompt": "synthetic"})
+            with self.assertRaisesRegex(RuntimeError, "REQUEST_TIMEOUT_SECONDS"):
+                await agent.run_claude("synthetic")
 
-        self.assertEqual(response.status_code, 500)
         query_mock.assert_not_called()
 
     async def test_model_concurrency_is_bounded(self):
@@ -205,23 +195,63 @@ class HTTPContractTest(unittest.IsolatedAsyncioTestCase):
             patch.object(agent, "query", fake_query),
             patch.object(agent, "model_slots", asyncio.Semaphore(2)),
         ):
-            responses = await asyncio.gather(
-                *(self.post({"prompt": "synthetic"}) for _ in range(5))
+            results = await asyncio.gather(
+                *(agent.run_claude("synthetic") for _ in range(5))
             )
 
-        self.assertTrue(all(response.status_code == 200 for response in responses))
+        self.assertEqual(results, ["fixture answer"] * 5)
         self.assertEqual(max_active, 2)
 
-    async def test_ping_needs_no_model_configuration(self):
-        with patch.dict(os.environ, {}, clear=True):
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=agent.app),
-                base_url="http://agent.test",
-            ) as client:
-                response = await client.get("/ping")
+
+class AgentServerContractTest(unittest.IsolatedAsyncioTestCase):
+    def test_uses_agentkit_agent_server_app(self):
+        self.assertIsInstance(agent.agent_server_app, AgentkitAgentServerApp)
+
+    async def test_list_apps_uses_agentkit_protocol(self):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=agent.agent_server_app.app),
+            base_url="http://agent.test",
+        ) as client:
+            response = await client.get("/list-apps")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok"})
+        self.assertIn("claude_agent", response.json())
+
+    async def test_invoke_streams_adk_event(self):
+        async def fake_query(*, prompt, options):
+            self.assertEqual(prompt, "synthetic")
+            yield result_message()
+
+        with (
+            patch.dict(os.environ, {"ANTHROPIC_API_KEY": "fixture"}, clear=True),
+            patch.object(agent, "query", fake_query),
+        ):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=agent.agent_server_app.app),
+                base_url="http://agent.test",
+            ) as client:
+                response = await client.post(
+                    "/invoke",
+                    json={"prompt": "synthetic"},
+                    headers={"user_id": "fixture-user", "session_id": "invoke-session"},
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(
+            response.headers["content-type"].startswith("text/event-stream")
+        )
+        events = [
+            json.loads(line.removeprefix("data: "))
+            for line in response.text.splitlines()
+            if line.startswith("data: ")
+        ]
+        texts = [
+            part["text"]
+            for event in events
+            for part in (event.get("content") or {}).get("parts", [])
+            if part.get("text")
+        ]
+        self.assertIn("fixture answer", texts)
 
 
 if __name__ == "__main__":
