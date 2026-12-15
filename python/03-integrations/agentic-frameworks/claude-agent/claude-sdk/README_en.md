@@ -2,7 +2,7 @@
 
 ## Overview
 
-This sample follows AWS's [Claude Agent SDK on AgentCore Runtime](https://github.com/awslabs/agentcore-samples/tree/main/03-integrations/agentic-frameworks/claude-agent/claude-sdk). It preserves the native Python Claude Agent SDK execution model and hosts it on AgentKit Runtime through **`AgentkitAgentServerApp` from `agentkit-sdk-python`**.
+This sample uses the native Python Claude Agent SDK execution model and hosts it on AgentKit Runtime through **`AgentkitAgentServerApp` from `agentkit-sdk-python`**.
 
 A custom ADK `BaseAgent._run_async_impl()` delegates to Claude Agent SDK, while the AgentKit SDK owns HTTP, sessions, and event protocols. Application code does not directly create a FastAPI app, and no VeADK Agent or model replaces Claude Agent SDK.
 

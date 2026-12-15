@@ -2,7 +2,7 @@
 
 ## 概述
 
-本项目参考 AWS 的 [Claude Agent SDK on AgentCore Runtime](https://github.com/awslabs/agentcore-samples/tree/main/03-integrations/agentic-frameworks/claude-agent/claude-sdk)，保留 Python Claude Agent SDK 的原生执行方式，并使用 **`agentkit-sdk-python` 的 `AgentkitAgentServerApp`** 托管到 AgentKit Runtime。
+本项目使用 Python Claude Agent SDK 提供原生 Agent 执行能力，并通过 **`agentkit-sdk-python` 的 `AgentkitAgentServerApp`** 托管到 AgentKit Runtime。
 
 项目通过自定义 ADK `BaseAgent` 的 `_run_async_impl()` 调用 Claude Agent SDK，由 AgentKit SDK 负责 HTTP、会话和事件协议。业务代码不会直接创建 FastAPI 应用，也不需要用 VeADK Agent 或模型替换 Claude Agent SDK。
 
