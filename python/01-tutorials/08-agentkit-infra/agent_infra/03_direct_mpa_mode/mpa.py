@@ -52,6 +52,8 @@ from mpa_client import (  # noqa: E402
 from common.clients import HarnessInfraError  # noqa: E402
 from common.config import (  # noqa: E402
     DEFAULT_MODEL_BASE_URL,
+    _mapping,
+    _network_config,
     _read_yaml,
     validated_config,
 )
@@ -303,8 +305,22 @@ def load_mpa_settings(args: argparse.Namespace, config: Any) -> dict[str, Any]:
         ov_enabled = False
     elif enable_flag:
         ov_enabled = True
+    command = getattr(args, "command", None)
+    worker_vpc = None
+    if command in {"preflight", "create-mpa", "create-environment"}:
+        worker_vpc = _configured_vpc(raw, "environment")
+    egress_vpc = None
+    if command in {
+        "preflight",
+        "create-mpa",
+        "bootstrap-runtime",
+        "create-runtime-template",
+    }:
+        egress_vpc = _configured_vpc(raw, "runtime_template")
     return {
         "exclusive_gateway_id": gateway_id,
+        "runtime_egress_vpc": egress_vpc,
+        "worker_vpc": worker_vpc,
         "runtime_role_name": runtime_role_name,
         "name": name,
         "main_image": main_image,
@@ -427,12 +443,36 @@ def select_exclusive_gateway(
     return ready[0]
 
 
+def _configured_vpc(raw: dict[str, Any], section: str) -> dict[str, Any] | None:
+    """03 只按 VPC 和子网选择出口，忽略共享模板的入口开关。"""
+    label = f"{section}.network"
+    network = _mapping(raw[section].get("network", {}), label)
+    has_vpc = bool(network.get("vpc_id"))
+    has_subnets = bool(network.get("subnet_id") or network.get("subnet_ids"))
+    if has_vpc != has_subnets:
+        raise RuntimeError(
+            f"{label} 必须同时填写 vpc_id 和 subnet_id 或 subnet_ids，也可全部留空沿用专享网关"
+        )
+    if not has_vpc:
+        return None
+    parsed = _network_config(
+        {**network, "use_private_network": True}, label, allow_subnet_list=True
+    )
+    vpc = parsed["VpcConfiguration"]
+    return {
+        "VpcId": vpc["VpcId"],
+        "SubnetIds": vpc["SubnetIds"],
+        "EnableSharedInternetAccess": False,
+    }
+
+
 def verify_runtime_gateway(
     runtime: dict[str, Any],
     *,
     gateway_id: str,
     vpc_id: str,
     subnet_ids: list[str],
+    egress_vpc: dict[str, Any] | None = None,
 ) -> None:
     """核验 Main Runtime 的独享网关绑定、预期私网与 IM 环境变量。"""
     if (
@@ -458,6 +498,20 @@ def verify_runtime_gateway(
             f"（预期 VpcId={vpc_id}, SubnetIds={subnet_ids}；"
             f"实际 VpcId={actual_vpc_id}, SubnetIds={actual_subnet_ids}）"
         )
+    if egress_vpc:
+        egress = runtime.get("EgressNetworkConfiguration") or {}
+        actual_egress = egress.get("VpcConfiguration") or {}
+        if (
+            egress.get("EnablePrivateNetwork") is not True
+            or actual_egress.get("VpcId") != egress_vpc["VpcId"]
+            or sorted(actual_egress.get("SubnetIds") or [])
+            != sorted(egress_vpc["SubnetIds"])
+        ):
+            raise RuntimeError(
+                f"Runtime 出口网络与部署预期不一致（预期 VpcId={egress_vpc['VpcId']}, "
+                f"SubnetIds={egress_vpc['SubnetIds']}；实际 EnablePrivateNetwork={egress.get('EnablePrivateNetwork')}, "
+                f"VpcId={actual_egress.get('VpcId')}, SubnetIds={actual_egress.get('SubnetIds')}）"
+            )
     env = env_map(runtime)
     if (
         env.get("MPA_FEISHU_EXCLUSIVE_GATEWAY_ID") != gateway_id
@@ -967,19 +1021,25 @@ def step_create_environment(
             "MemoryMb": config.environment.resources.get("MemoryMb", 4096),
         },
     }
+    recorded_env = state["resources"].get("environment") or {}
+    eid = recorded_env.get("id")
+    # 已有或创建中的旧记录未保存网络，按原来的网关网络核验。
+    worker_vpc = recorded_env.get("vpc_configuration")
+    if not eid and not recorded_env.get("intent"):
+        worker_vpc = settings.get("worker_vpc")
+    if not worker_vpc:
+        worker_vpc = {
+            "VpcId": gateway["vpc_id"],
+            "SubnetIds": list(gateway["subnet_ids"]),
+            "EnableSharedInternetAccess": False,
+        }
     expected_agentkit = {
         "Networking": {
             "EnablePublicNetwork": True,
             "EnablePrivateNetwork": True,
-            "VpcConfiguration": {
-                "VpcId": gateway["vpc_id"],
-                "SubnetIds": list(gateway["subnet_ids"]),
-                "EnableSharedInternetAccess": False,
-            },
+            "VpcConfiguration": worker_vpc,
         },
     }
-    recorded_env = state["resources"].get("environment") or {}
-    eid = recorded_env.get("id")
     worker_role_name = recorded_env.get("runtime_role_name")
     if not eid:
         if recorded_env.get("intent"):
@@ -1011,6 +1071,7 @@ def step_create_environment(
                 {
                     "name": env_name,
                     "intent": True,
+                    "vpc_configuration": worker_vpc,
                     "runtime_role_name": worker_role_name,
                 },
             )
@@ -1054,10 +1115,22 @@ def step_create_environment(
         current_cfg = env.get("Config") or {}
         if not matches_fields(current_cfg, expected_cfg):
             raise RuntimeError("Worker Environment 配置与当前预期不一致")
-        if not matches_fields(current_cfg.get("AgentKit"), expected_agentkit):
+        actual = (current_cfg.get("AgentKit") or {}).get("Networking") or {}
+        actual_vpc = actual.get("VpcConfiguration") or {}
+        subnets = actual_vpc.get("SubnetIds")
+        if not (
+            actual.get("EnablePublicNetwork") is True
+            and actual.get("EnablePrivateNetwork") is True
+            and actual_vpc.get("EnableSharedInternetAccess") is False
+            and actual_vpc.get("VpcId") == worker_vpc["VpcId"]
+            and isinstance(subnets, list)
+            and sorted(subnets) == sorted(worker_vpc["SubnetIds"])
+        ):
             raise RuntimeError(
-                "Worker Environment 网络与专享网关配置不一致，"
-                "请新建使用该 VPC 和子网的 Worker Environment"
+                f"Worker Environment 网络与部署预期不一致（预期 VpcId={worker_vpc['VpcId']}, "
+                f"SubnetIds={worker_vpc['SubnetIds']}；实际 VpcId={actual_vpc.get('VpcId')}, "
+                f"SubnetIds={subnets}）。公私网须同时开启、共享公网出口须关闭。"
+                "如需切换网络，请新建 Worker Environment"
             )
         return env
 
@@ -2062,6 +2135,7 @@ def _reconcile_runtime_by_name(
     vpc_id: str,
     subnet_ids: list[str],
     session_store_id: str = "",
+    egress_vpc: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     seen_tokens: set[str] = set()
@@ -2099,7 +2173,11 @@ def _reconcile_runtime_by_name(
     ):
         raise RuntimeError("云端同名 Runtime 与本轮部署身份或配置不一致")
     verify_runtime_gateway(
-        runtime, gateway_id=gateway_id, vpc_id=vpc_id, subnet_ids=subnet_ids
+        runtime,
+        gateway_id=gateway_id,
+        vpc_id=vpc_id,
+        subnet_ids=subnet_ids,
+        egress_vpc=egress_vpc,
     )
     return runtime
 
@@ -2224,6 +2302,7 @@ def step_create_runtime_template(
     recorded_vpc = recorded_rt.get("vpc_configuration") or {}
     vpc_id = recorded_vpc.get("VpcId") or gateway["vpc_id"]
     subnet_ids = recorded_vpc.get("SubnetIds") or gateway["subnet_ids"]
+    egress_vpc = recorded_rt.get("egress_vpc_configuration")
     if not rid:
         if recorded_rt.get("intent"):
             reconciled = _reconcile_runtime_by_name(
@@ -2236,6 +2315,7 @@ def step_create_runtime_template(
                 vpc_id=vpc_id,
                 subnet_ids=subnet_ids,
                 session_store_id=session_store_id,
+                egress_vpc=egress_vpc,
             )
             rid = str(reconciled["RuntimeId"])
         else:
@@ -2245,6 +2325,7 @@ def step_create_runtime_template(
                 worker_image=settings["worker_image"],
                 save_fn=save_state,
             )
+            egress_vpc = settings.get("runtime_egress_vpc")
             update_resource(
                 state,
                 "runtime",
@@ -2252,6 +2333,7 @@ def step_create_runtime_template(
                     "name": runtime_name,
                     "project_name": runtime_project,
                     "vpc_configuration": {"VpcId": vpc_id, "SubnetIds": subnet_ids},
+                    "egress_vpc_configuration": egress_vpc,
                     "intent": True,
                 },
             )
@@ -2291,6 +2373,11 @@ def step_create_runtime_template(
                 "Tags": MPA_RUNTIME_TAGS,
                 "Envs": bootstrap_envs,
             }
+            if egress_vpc:
+                request_body["EgressNetworkConfiguration"] = {
+                    "EnablePrivateNetwork": True,
+                    "VpcConfiguration": egress_vpc,
+                }
             with wait_progress("调用 CreateRuntimeTemplate", json_output=json_output):
                 created = client.call_agentkit(
                     "CreateRuntimeTemplate",
@@ -2333,6 +2420,7 @@ def step_create_runtime_template(
         gateway_id=gateway["id"],
         vpc_id=vpc_id,
         subnet_ids=subnet_ids,
+        egress_vpc=egress_vpc,
     )
     if (
         runtime.get("RuntimeId") != rid
@@ -2467,6 +2555,7 @@ def step_create_runtime_template(
         gateway_id=gateway["id"],
         vpc_id=vpc_id,
         subnet_ids=subnet_ids,
+        egress_vpc=egress_vpc,
     )
 
     trn = f"trn:agentkit:{client.control.region}:{account_id}:runtime/{rid}"
@@ -3257,6 +3346,7 @@ def execute(argv: list[str] | None = None) -> None:
         require_model_key_name=False,
         require_credentials=True,
         use_runtime_template_network=False,
+        use_environment_network=False,
     )
     settings = load_mpa_settings(args, config)
     client = VolcServiceClient(config.control)

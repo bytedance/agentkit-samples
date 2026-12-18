@@ -80,7 +80,24 @@ python run.py create-mpa --bind-feishu
 | 7 | `python run.py create-runtime-template` | 对同一个 Main Runtime 调用 `UpdateRuntime`，发布 Agent、SkillSpace 和完整环境变量，再检查 `/health` |
 | 8 | `python run.py bind-feishu` | （可选）确认网关 IM 通道 `RUNNING` 后生成二维码。部署身份未读到原生绑定记录时，同一 App 的 Main 路由诊断通过即可完成回验 |
 
-新建 Worker 时复用步骤 1 读取的专享网关 VPC 和子网，并关闭共享公网出口。已有 Cloud Environment 的网络在创建时确定。需要将公网 Worker 接入 VPC 时，从新部署创建 Worker Environment。
+### 指定 Worker 网络（可选）
+
+默认情况下，Worker 使用专享网关的 VPC 和全部子网。若要单独指定 Worker 网络，在首次执行 `create-mpa` 或 `create-environment` 前，修改 `config.yaml` 中的 `environment.network`。
+
+```yaml
+environment:
+  network:
+    vpc_id: "vpc-xxx"
+    subnet_ids:
+      - "subnet-xxx"
+      - "subnet-yyy"
+```
+
+- 单个子网也可写成 `subnet_id: "subnet-xxx"`。与 `subnet_ids` 二选一，子网须属于所填 VPC。只填 VPC 或只填子网会在创建前报错。
+- 03 填齐 VPC 和子网即生效，无需设置 `use_private_network`。Worker 同时开启公私网，关闭共享公网出口。访问外部服务时，请确认所选子网有相应的出口路由。
+- Worker 网络独立于 `runtime_template.network`。续跑按首次创建记录核验，旧记录默认按专享网关网络核验。修改 YAML 不会切换已有 Worker 的网络，换网需新建 Worker Environment。
+
+### 复用 Agent 和 SkillSpace
 
 也可以跳过步骤 5（`create-agent`），在步骤 6 和步骤 7 复用已有 Agent 和 SkillSpace，或在 `config.yaml` 中配置 `mpa.agent_id` 和 `mpa.skill_space_id`：
 
@@ -111,7 +128,19 @@ python run.py run-sse --prompt "请帮我在沙箱执行 uname -s 并返回结�
 
 Main Runtime 的安全组由平台配置。
 
-新建 Main Runtime 和 Worker 时使用步骤 1 回读的专享网关 VPC 和全部子网；03 无需填写 `runtime_template.network`。
+Main Runtime 入口使用步骤 1 回读的专享网关 VPC 和全部子网。Main Runtime 出口默认沿用该网络。若要单独指定出口，在首次执行 `create-mpa` 或 `bootstrap-runtime` 前，修改 `config.yaml` 中的 `runtime_template.network`。
+
+```yaml
+runtime_template:
+  network:
+    vpc_id: "vpc-替换为实际ID"
+    subnet_ids:
+      - "subnet-替换为实际ID"
+```
+
+- 03 同时填入 `vpc_id` 和子网就会使用自定义出口，即使示例中的 `use_private_network` 保持 `false`。单子网可用 `subnet_id`，与 `subnet_ids` 二选一。请确保出口能访问私网 Session Store。
+- VPC 和子网都留空时，脚本省略 `EgressNetworkConfiguration`，由平台继承网关网络。只填其中一项会在创建前报错。
+- 自定义出口时，脚本通过 `GetRuntime.EgressNetworkConfiguration` 核验 VPC 和子网。续跑按首次创建记录核验，修改 YAML 不会切换已有 Runtime 的出口。
 
 步骤 2 使用同一专享网关的 VPC 和第一个子网创建私网 Session Store。账号需已授权 AIDAP 服务关联角色 `ServiceRoleForAIDAP`。新建 Main Runtime 和 Worker 时均设置 `EnableSharedInternetAccess: false`。Main Runtime 创建时绑定 `SessionStoreId`，平台注入 `DATABASE_POSTGRESQL_*`。新部署需选择支持这组变量的 MPA 镜像，可通过 `--main-image` 或 `mpa.main_image` 指定。
 

@@ -634,7 +634,10 @@ def _route_config(raw: dict[str, Any]) -> RouteConfig:
 
 
 def _environment_config(
-    raw: dict[str, Any], *, environment_type: str = ""
+    raw: dict[str, Any],
+    *,
+    environment_type: str = "",
+    use_environment_network: bool = True,
 ) -> EnvironmentConfig:
     environment = _mapping(raw.get("environment"), "environment")
     api_key = _mapping(environment.get("env_api_key"), "environment.env_api_key")
@@ -686,7 +689,7 @@ def _environment_config(
         env_vars=dict(env_vars),
         networking=(
             _network_config(environment.get("network", {}), "environment.network")
-            if environment_type == "Cloud"
+            if environment_type == "Cloud" and use_environment_network
             else {}
         ),
         endpoint_id=_string(
@@ -719,6 +722,7 @@ def validated_config(
     require_credentials: bool = True,
     environment_type: str = "",
     use_runtime_template_network: bool = True,
+    use_environment_network: bool = True,
 ) -> ExampleConfig:
     """读取 config.yaml，并让显式 CLI 参数覆盖对应 YAML 字段。"""
 
@@ -738,7 +742,11 @@ def validated_config(
         runtime_template=_runtime_template_config(
             raw, use_runtime_template_network=use_runtime_template_network
         ),
-        environment=_environment_config(raw, environment_type=environment_type),
+        environment=_environment_config(
+            raw,
+            environment_type=environment_type,
+            use_environment_network=use_environment_network,
+        ),
     )
 
 

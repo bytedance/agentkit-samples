@@ -137,7 +137,7 @@ runtime_template:
 `subnet_id` 会发送为 `VpcConfiguration.SubnetIds: [subnet_id]`。
 私网 Runtime 对外部模型或 MCP 的访问取决于实际网络出口配置。
 
-`environment.network` 使用相同的网络开关与 VPC 字段，写入
+01/02 的 `environment.network` 使用相同的网络开关与 VPC 字段，写入
 `CreateEnvironment.Config.AgentKit.Networking`，仅作用于 Cloud Environment 创建的 Sandbox/Tool。
 默认使用公网，启用私网时必须填写真实的 VPC 和子网 ID，安全组可选；
 私网默认关闭公网，可通过 `use_public_network: true` 同时开启公网。
@@ -145,6 +145,8 @@ SelfHosted 的网络由自托管部署配置。这组配置只在新建 Environm
 复用已有 Environment 不会更新其网络。配置示例见 [Direct 创建 Environment](01_direct_mode/README.md#2-createenvironmentcloud)。
 `security_group_ids` 由 Environment 保存；当前 Tool 服务端实际使用平台托管安全组，
 会覆盖调用方声明的安全组 ID。
+
+[03 Direct MPA 的 Worker](03_direct_mpa_mode/README.md) 默认使用专享网关的 VPC 和全部子网。可在 `environment.network` 同时指定 `vpc_id` 和 `subnet_id` 或 `subnet_ids`，无需设置私网开关。
 
 ## 目录结构说明
 

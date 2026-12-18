@@ -832,8 +832,8 @@ class DirectMpaModeTests(unittest.TestCase):
         agentkit.assert_not_called()
         resolve_model_key.assert_not_called()
 
-    def test_direct_mpa_ignores_incomplete_runtime_template_network(self):
-        self.raw_yaml["runtime_template"]["network"] = {"use_private_network": True}
+    def test_only_runtime_commands_require_complete_private_network(self):
+        self.raw_yaml["runtime_template"]["network"] = {"subnet_id": "subnet-c"}
         self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
         with (
             patch.object(mpa, "init_or_load_state", return_value={}),
@@ -841,6 +841,70 @@ class DirectMpaModeTests(unittest.TestCase):
         ):
             mpa.execute(["create-database"])
         create_database.assert_called_once()
+        for command in (
+            "create-mpa",
+            "bootstrap-runtime",
+            "create-runtime-template",
+            "preflight",
+        ):
+            with (
+                self.subTest(command=command),
+                self.assertRaisesRegex(RuntimeError, "必须同时填写"),
+            ):
+                mpa.execute([command])
+        self.raw_yaml["runtime_template"]["network"] = {"vpc_id": "vpc-out"}
+        self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "必须同时填写"):
+            mpa.execute(["create-mpa"])
+
+    def test_runtime_egress_from_yaml(self):
+        network = self.raw_yaml["runtime_template"]["network"]
+        for options, expected in (
+            ({}, None),
+            ({"use_private_network": False, "vpc_id": "", "subnet_id": ""}, None),
+            (
+                {
+                    "use_private_network": False,
+                    "vpc_id": "vpc-out",
+                    "subnet_id": "subnet-c",
+                },
+                ["subnet-c"],
+            ),
+            (
+                {
+                    "vpc_id": "vpc-out",
+                    "subnet_id": "subnet-c",
+                },
+                ["subnet-c"],
+            ),
+            (
+                {
+                    "vpc_id": "vpc-out",
+                    "subnet_ids": ["subnet-c", "subnet-d"],
+                },
+                ["subnet-c", "subnet-d"],
+            ),
+        ):
+            network.clear()
+            network.update(options)
+            self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
+            with (
+                self.subTest(options=options),
+                patch.object(mpa, "init_or_load_state", return_value={}),
+                patch.object(mpa, "step_create_runtime_template") as create,
+            ):
+                mpa.execute(["bootstrap-runtime"])
+                settings = create.call_args.args[3]
+                self.assertEqual(
+                    settings["runtime_egress_vpc"],
+                    {
+                        "VpcId": "vpc-out",
+                        "SubnetIds": expected,
+                        "EnableSharedInternetAccess": False,
+                    }
+                    if expected
+                    else None,
+                )
 
     def test_create_runtime_template_payload_and_reserved_env_filtering(self) -> None:
         """验证 CreateRuntimeTemplate 字段适配、保留 env 过滤、二阶段发布与去除 O11Y 变量。"""
@@ -849,15 +913,13 @@ class DirectMpaModeTests(unittest.TestCase):
         env_val = _rand_val("env")
         mcp_val = _rand_val("mcp")
         rt_val = _rand_val("rt")
-        config = _fake_config(
-            explicit_model_val=model_val,
-            runtime_network={
-                "use_private_network": False,
-                "vpc_id": "vpc-configured",
-                "subnet_id": "subnet-configured",
-                "security_group_ids": ["sg-mpa-a", "sg-mpa-b"],
-            },
+        config = _fake_config(explicit_model_val=model_val)
+        self.raw_yaml["runtime_template"]["network"].update(
+            vpc_id="vpc-configured",
+            subnet_ids=["subnet-c", "subnet-d"],
+            security_group_ids=["sg-mpa-a", "sg-mpa-b"],
         )
+        self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
         state["resources"].update(
@@ -895,6 +957,13 @@ class DirectMpaModeTests(unittest.TestCase):
             "VpcId": "vpc-gw-1",
             "SubnetIds": ["subnet-a", "subnet-b"],
         }
+        egress = {
+            "EnablePrivateNetwork": True,
+            "VpcConfiguration": {
+                "VpcId": "vpc-configured",
+                "SubnetIds": ["subnet-d", "subnet-c"],
+            },
+        }
 
         def fake_agentkit(action, body=None, *, project_name="", **_kw):
             if action == "CreateRuntimeTemplate":
@@ -904,6 +973,7 @@ class DirectMpaModeTests(unittest.TestCase):
             if action == "GetRuntime":
                 updated = "update_body" in captured
                 base_rt = {
+                    "EgressNetworkConfiguration": egress,
                     "RuntimeId": "rt-1",
                     "SessionStoreId": "ss-pg",
                     "Name": "mpa-demo-main",
@@ -980,6 +1050,9 @@ class DirectMpaModeTests(unittest.TestCase):
         health_resp = Mock(status_code=200, content=b'{"status":"healthy"}')
         health_resp.json.return_value = {"status": "healthy"}
         settings = {
+            **mpa.load_mpa_settings(
+                SimpleNamespace(command="create-mpa", disable_openviking=True), config
+            ),
             "main_image": "registry.example/mpa:v1",
             "worker_image": "registry.example/worker:v1",
             "model": "doubao-seed-evolving",
@@ -1051,6 +1124,7 @@ class DirectMpaModeTests(unittest.TestCase):
                 ],
             )
             runtime_image = "registry.example/mpa:v2"
+            settings.pop("runtime_egress_vpc")
             agentkit.reset_mock()
             with patch.object(mpa, "pin_images") as pin_images:
                 resumed = mpa.step_create_runtime_template(
@@ -1062,6 +1136,30 @@ class DirectMpaModeTests(unittest.TestCase):
                 [invocation.args[0] for invocation in agentkit.call_args_list],
                 ["GetRuntime", "GetRuntime"],
             )
+            for wrong in (
+                {},
+                {"EnablePrivateNetwork": True, "VpcConfiguration": runtime_network},
+                {
+                    "EnablePrivateNetwork": True,
+                    "VpcConfiguration": {
+                        "VpcId": "vpc-configured",
+                        "SubnetIds": ["subnet-c"],
+                    },
+                },
+            ):
+                with (
+                    patch.dict(egress, wrong, clear=True),
+                    self.assertRaisesRegex(
+                        RuntimeError, "Runtime 出口.*vpc-configured"
+                    ),
+                ):
+                    mpa.step_create_runtime_template(
+                        client,
+                        state,
+                        _fake_config(explicit_model_val=model_val),
+                        settings,
+                        bootstrap_only=True,
+                    )
             runtime_network.update(VpcId="vpc-other")
             agentkit.reset_mock()
             with self.assertRaisesRegex(
@@ -1086,6 +1184,18 @@ class DirectMpaModeTests(unittest.TestCase):
         )
         self.assertEqual(create_body["GatewayMode"], "Exclusive")
         self.assertEqual(create_body["GatewayInstanceId"], "g-test-1")
+        self.assertEqual(
+            create_body["EgressNetworkConfiguration"],
+            {
+                "EnablePrivateNetwork": True,
+                "VpcConfiguration": {
+                    "VpcId": "vpc-configured",
+                    "SubnetIds": ["subnet-c", "subnet-d"],
+                    "EnableSharedInternetAccess": False,
+                },
+            },
+        )
+        self.assertNotIn("EgressNetworkConfiguration", captured["update_body"])
         self.assertEqual(create_body["Command"], "bash /app/run-runtime.sh")
         vpc = create_body["NetworkConfiguration"]["VpcConfiguration"]
         self.assertEqual(vpc["VpcId"], "vpc-gw-1")
@@ -1295,8 +1405,85 @@ class DirectMpaModeTests(unittest.TestCase):
                 with self.assertRaisesRegex(error, pattern):
                     mpa_client.verify_existing_mpa_runtime_role(client, "210001", name)
 
+    def test_create_mpa_keeps_worker_and_runtime_vpcs_independent(self):
+        self.raw_yaml["environment"]["network"] = {
+            "vpc_id": "vpc-worker",
+            "subnet_ids": ["subnet-c", "subnet-d"],
+        }
+        self.raw_yaml["runtime_template"]["network"] = {
+            "vpc_id": "vpc-main",
+            "subnet_id": "subnet-main",
+        }
+        self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
+        settings = mpa.load_mpa_settings(
+            SimpleNamespace(command="create-mpa"), _fake_config()
+        )
+        self.assertEqual(settings["worker_vpc"]["VpcId"], "vpc-worker")
+        self.assertEqual(settings["runtime_egress_vpc"]["VpcId"], "vpc-main")
+
+    def test_worker_network_validation_is_scoped_to_worker_commands(self):
+        for network in (
+            {"vpc_id": "vpc-worker"},
+            {"subnet_id": "subnet-c"},
+            {
+                "vpc_id": "vpc-worker",
+                "subnet_id": "subnet-c",
+                "subnet_ids": ["subnet-d"],
+            },
+            {"vpc_id": "vpc-worker", "subnet_ids": "subnet-c"},
+            {"vpc_id": "vpc-worker", "subnet_ids": [""]},
+        ):
+            self.raw_yaml["environment"]["network"] = network
+            self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
+            for command in ("create-mpa", "create-environment", "preflight"):
+                with (
+                    self.subTest(command=command, network=network),
+                    patch.object(mpa, "VolcServiceClient") as client,
+                    self.assertRaisesRegex(
+                        (RuntimeError, TypeError), "environment.network"
+                    ),
+                ):
+                    mpa.execute([command])
+                client.assert_not_called()
+        with (
+            patch.object(mpa, "init_or_load_state", return_value={}),
+            patch.object(mpa, "step_create_runtime_template") as bootstrap,
+        ):
+            mpa.execute(["bootstrap-runtime"])
+        bootstrap.assert_called_once()
+
     def test_create_worker_in_gateway_vpc_and_update_tool(self) -> None:
-        """新建 Worker 沿用 Main 角色、网关公私网，开启 APM 并保留端口配置。"""
+        self._check_worker_creation({}, "vpc-gw-1", ["subnet-a", "subnet-b"])
+
+    def test_create_worker_in_configured_vpc(self) -> None:
+        self._check_worker_creation(
+            {
+                "use_private_network": False,
+                "vpc_id": "vpc-worker",
+                "subnet_id": "subnet-c",
+            },
+            "vpc-worker",
+            ["subnet-c"],
+        )
+        self._check_worker_creation(
+            {"vpc_id": "vpc-worker", "subnet_ids": ["subnet-c", "subnet-d"]},
+            "vpc-worker",
+            ["subnet-c", "subnet-d"],
+        )
+
+    def _check_worker_creation(self, network, vpc_id, subnet_ids):
+        """从 CLI 核对 Worker 创建、状态记录、回读及 Tool 配置。"""
+        self.raw_yaml["runtime_template"]["network"] = {
+            "vpc_id": "vpc-main",
+            "subnet_id": "subnet-main",
+        }
+        self.raw_yaml["environment"]["network"] = network
+        self.raw_yaml["mpa"].update(
+            main_image="registry.example/mpa:v1",
+            worker_image="registry.example/worker:v1",
+            runtime_role_name="DirectMpaMainRuntime",
+        )
+        self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
         config = _fake_config()
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
@@ -1315,12 +1502,14 @@ class DirectMpaModeTests(unittest.TestCase):
                 "EnablePublicNetwork": True,
                 "EnablePrivateNetwork": True,
                 "VpcConfiguration": {
-                    "VpcId": "vpc-gw-1",
-                    "SubnetIds": ["subnet-a", "subnet-b"],
+                    "VpcId": vpc_id,
+                    "SubnetIds": subnet_ids,
                     "EnableSharedInternetAccess": False,
                 },
             },
         }
+        returned = deepcopy(expected_agentkit)
+        returned["Networking"]["VpcConfiguration"]["SubnetIds"].reverse()
         created_cfg: dict = {}
         updated_tool: dict = {}
         key_id = _rand_val("ak")
@@ -1332,6 +1521,10 @@ class DirectMpaModeTests(unittest.TestCase):
                 self.assertEqual(saved["runtime_role"]["id"], role_name)
                 self.assertEqual(saved["environment"]["runtime_role_name"], role_name)
                 self.assertTrue(saved["environment"]["intent"])
+                self.assertEqual(
+                    saved["environment"]["vpc_configuration"],
+                    expected_agentkit["Networking"]["VpcConfiguration"],
+                )
                 created_cfg.update(body["Config"])
                 return {"EnvironmentId": "env-1"}
             if action == "GetEnvironment":
@@ -1343,7 +1536,7 @@ class DirectMpaModeTests(unittest.TestCase):
                     "Config": {
                         "Type": "Cloud",
                         "ImageUrl": "registry.example/worker:v1",
-                        "AgentKit": {**expected_agentkit, "Tool": {"Port": 8000}},
+                        "AgentKit": {**returned, "Tool": {"Port": 8000}},
                         "Resources": {
                             "CpuMilli": 2000,
                             "MemoryMb": 4096,
@@ -1372,17 +1565,10 @@ class DirectMpaModeTests(unittest.TestCase):
             patch.object(client, "call", return_value={"AccountId": "210001"}),
             patch.object(client, "call_agentkit", side_effect=fake_agentkit),
             patch.object(mpa, "verify_existing_mpa_runtime_role") as verify_role,
+            patch.object(mpa, "VolcServiceClient", return_value=client),
+            patch.object(mpa, "init_or_load_state", return_value=state),
         ):
-            mpa.step_create_environment(
-                client,
-                state,
-                config,
-                {
-                    "main_image": "registry.example/mpa:v1",
-                    "worker_image": "registry.example/worker:v1",
-                    "runtime_role_name": role_name,
-                },
-            )
+            mpa.execute(["create-environment"])
 
         verify_role.assert_called_once_with(client, "210001", role_name)
         self.assertEqual(mpa._runtime_role_name(state, {}), role_name)
@@ -1398,9 +1584,26 @@ class DirectMpaModeTests(unittest.TestCase):
 
     def test_resume_worker_keeps_original_role_and_observability_contract(self) -> None:
         role_name = mpa.SHARED_MPA_ROLE_NAME
+        custom = {
+            "VpcId": "vpc-worker",
+            "SubnetIds": ["subnet-c"],
+            "EnableSharedInternetAccess": False,
+        }
+        gateway_vpc = {
+            "VpcId": "vpc-gw-1",
+            "SubnetIds": ["subnet-a", "subnet-b"],
+            "EnableSharedInternetAccess": False,
+        }
         cases = (
             ("legacy known", False, False, {}, None),
             ("legacy recovered", True, False, {}, None),
+            (
+                "custom known",
+                False,
+                True,
+                {"RoleName": role_name, "ApmplusEnable": True},
+                None,
+            ),
             ("new known wrong role", False, True, {"ApmplusEnable": True}, "执行角色"),
             ("new recovered no APM", True, True, {"RoleName": role_name}, "未开启 APM"),
             (
@@ -1420,6 +1623,7 @@ class DirectMpaModeTests(unittest.TestCase):
                 env_record = {"intent": True} if in_flight else {"id": "env-1"}
                 if managed:
                     env_record["runtime_role_name"] = role_name
+                    env_record["vpc_configuration"] = custom
                 state["resources"].update(
                     endpoint={"id": "ep-1"},
                     exclusive_gateway=mpa._validate_gateway_row(client, _gateway_row()),
@@ -1441,11 +1645,7 @@ class DirectMpaModeTests(unittest.TestCase):
                             "Networking": {
                                 "EnablePublicNetwork": True,
                                 "EnablePrivateNetwork": True,
-                                "VpcConfiguration": {
-                                    "VpcId": "vpc-gw-1",
-                                    "SubnetIds": ["subnet-a", "subnet-b"],
-                                    "EnableSharedInternetAccess": False,
-                                },
+                                "VpcConfiguration": custom if managed else gateway_vpc,
                             }
                         },
                     },
@@ -1490,6 +1690,7 @@ class DirectMpaModeTests(unittest.TestCase):
                         {
                             "main_image": "registry.example/mpa:v1",
                             "worker_image": "registry.example/worker:v1",
+                            "worker_vpc": gateway_vpc if managed else custom,
                         },
                         json_output=True,
                     )
@@ -1502,7 +1703,7 @@ class DirectMpaModeTests(unittest.TestCase):
                 )
                 self.assertEqual(state["resources"]["environment"]["id"], "env-1")
 
-    def test_resume_rejects_existing_worker_without_private_network(self) -> None:
+    def test_resume_rejects_worker_network_drift(self) -> None:
         config = _fake_config()
         client = mpa_client.VolcServiceClient(config.control)
         state = self._new_state(client)
@@ -1511,7 +1712,13 @@ class DirectMpaModeTests(unittest.TestCase):
             exclusive_gateway=mpa._validate_gateway_row(client, _gateway_row()),
             environment={"id": "env-1", "status": "Active"},
         )
-        public_worker = {
+        original = {
+            "VpcId": "vpc-worker",
+            "SubnetIds": ["subnet-c"],
+            "EnableSharedInternetAccess": False,
+        }
+        state["resources"]["environment"]["vpc_configuration"] = original
+        worker = {
             "EnvironmentId": "env-1",
             "Name": "mpa-demo-worker",
             "Status": "Active",
@@ -1523,25 +1730,38 @@ class DirectMpaModeTests(unittest.TestCase):
                 "AgentKit": {"Networking": {"EnablePublicNetwork": True}},
             },
         }
-        with (
-            patch.object(client, "call", return_value={"AccountId": "210001"}),
-            patch.object(
-                client, "call_agentkit", return_value=public_worker
-            ) as agentkit,
-            self.assertRaisesRegex(
-                RuntimeError, "Worker Environment 网络与专享网关配置不一致"
-            ),
+        for change in (
+            None,
+            {"VpcId": "vpc-other"},
+            {"SubnetIds": ["subnet-d"]},
+            {"EnableSharedInternetAccess": True},
         ):
-            mpa.step_create_environment(
-                client,
-                state,
-                config,
-                {
-                    "main_image": "registry.example/mpa:v1",
-                    "worker_image": "registry.example/worker:v1",
-                },
+            if change:
+                worker["Config"]["AgentKit"]["Networking"] = {
+                    "EnablePublicNetwork": True,
+                    "EnablePrivateNetwork": True,
+                    "VpcConfiguration": {**original, **change},
+                }
+            with (
+                self.subTest(change=change),
+                patch.object(client, "call", return_value={"AccountId": "210001"}),
+                patch.object(client, "call_agentkit", return_value=worker) as agentkit,
+                self.assertRaisesRegex(
+                    RuntimeError, "预期 VpcId=vpc-worker.*subnet-c.*实际"
+                ),
+            ):
+                mpa.step_create_environment(
+                    client,
+                    state,
+                    config,
+                    {
+                        "main_image": "registry.example/mpa:v1",
+                        "worker_image": "registry.example/worker:v1",
+                    },
+                )
+            agentkit.assert_called_once_with(
+                "GetEnvironment", {"EnvironmentId": "env-1"}
             )
-        agentkit.assert_called_once_with("GetEnvironment", {"EnvironmentId": "env-1"})
 
     def test_create_mpa_default_skips_feishu_and_opt_in_runs_it(self) -> None:
         """create-mpa 默认开启 OpenViking 且不执行飞书绑定；支持 --disable-openviking 与 --bind-feishu。"""
@@ -2855,6 +3075,7 @@ class DirectMpaModeTests(unittest.TestCase):
         def fake_agentkit(action, body=None, project_name=""):
             if action == "CreateRuntimeTemplate":
                 captured["create_envs"] = body["Envs"]
+                self.assertNotIn("EgressNetworkConfiguration", body)
                 self.assertEqual(
                     body["NetworkConfiguration"]["VpcConfiguration"]["SubnetIds"],
                     ["subnet-a", "subnet-b"],
