@@ -36,7 +36,7 @@ test -f config.yaml || install -m 600 config.yaml.example config.yaml
 2. （可选）在 `agent.model[0].apiKey` 或 `runtime_template.envs.MODEL_API_KEY`（支持 `${ENV_VAR}`）填写显式模型 Key；留空则自动通过 Ark API 创建并探测。
 3. （可选）如果账号下有多个可用独享网关，填写 `mpa.exclusive_gateway_id`（只有 1 个可用网关时会自动发现）。
 4. （可选）如需复用账号下已有的 Active Agent 或 SkillSpace，可在 `mpa.agent_id` / `mpa.skill_space_id` 填写，或运行命令时直接传入 `--agent-id` / `--skill-space-id`。
-5. 默认角色 `IDRoleForArkClawShareAgent` 使用 [18 项最小权限策略](runtime-policy.exclusive.json)。使用已有独立执行角色时，在 `mpa.runtime_role_name` 填写角色名称。[授权与验收步骤](least-privilege.md)
+5. 留空 `mpa.runtime_role_name` 时，脚本仅在默认共享角色 `IDRoleForArkClawShareAgent` 不存在时创建它，并绑定 [19 项执行权限](runtime-policy.exclusive.json) 和系统策略 `APMPlusServerDataExportRolePolicy`。已有角色和显式指定的角色均直接复用，不校验或修改策略。[授权与验收步骤](least-privilege.md)
 
 进入本目录执行后续命令：
 
@@ -72,13 +72,15 @@ python run.py create-mpa --bind-feishu
 | 预检 | `python run.py preflight` | 只读检查账号身份、独享网关、公私网及 VPC/子网，探测 Endpoint 读取权限 |
 | 1 | `python run.py create-route` | 选定独享网关并复用/创建 Account Endpoint（`CreateRoute`） |
 | 2 | `python run.py create-database` | 创建本轮专属 AgentKit `SERVERLESS_PG` Session Store 并等待 Ready |
-| 3 | `python run.py create-environment` | 锁定 Worker 镜像，创建同时开启公私网的 Cloud Environment。新模板开启 APM 并绑定 Main 执行角色，回读确认后配置 Tool 8000 并签发 Worker API Key |
+| 3 | `python run.py create-environment` | 锁定 Worker 镜像，创建同时开启公私网的 Cloud Environment。新模板绑定 Main 执行角色，回读确认后配置 Tool 8000 并签发 Worker API Key |
 | 4 | `python run.py bootstrap-runtime` | 准备执行角色，调用 `CreateRuntimeTemplate`，回读并保存本轮 Main `RuntimeId` |
 | 5 | `python run.py create-agent` | 准备模型 Key，将本轮 `RuntimeId` 和 Worker `EnvironmentId` 随 Agent Payload 一起提交，然后准备 SkillSpace。模型未显式配置 `apiKey` 或 `apiKeyName` 时，将自动签发的 Ark Key 写入首个模型。可用 `--agent-id` 与 `--skill-space-id` 只读复用已有资源 |
 | 5b | `python run.py update-agent` | （可选）对比并更新本轮自建 Agent 的完整 Payload，沿用本轮自动签发的 Ark Key，显式配置优先 |
 | 6 | `python run.py create-openviking` | （默认开启）调用 `vikingdb:CreateOpenVikingCollection` 建库并获取数据面 API Key（可用 `--disable-openviking` 跳过） |
 | 7 | `python run.py create-runtime-template` | 对同一个 Main Runtime 调用 `UpdateRuntime`，发布 Agent、SkillSpace 和完整环境变量，再检查 `/health` |
 | 8 | `python run.py bind-feishu` | （可选）确认网关 IM 通道 `RUNNING` 后生成二维码。部署身份未读到原生绑定记录时，同一 App 的 Main 路由诊断通过即可完成回验 |
+
+新建 Worker 直接设置 `Config.AgentKit.ApmplusEnable=false`，由 Main Runtime 下发 OTLP 直连配置。Main 的 APM 保持开启，可在 Main 服务名下查询 `codex.worker.turn`。
 
 ### 指定 Worker 网络（可选）
 

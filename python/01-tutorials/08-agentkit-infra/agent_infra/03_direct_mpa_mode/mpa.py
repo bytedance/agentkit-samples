@@ -153,7 +153,7 @@ DRY_RUN_PLANS = {
     "create-route": "选择/自动发现独享 Runtime 网关 → ListEndpoints → 按需 CreateRoute（含 409 回读）",
     "create-database": "AgentKit CreateSessionStore(SERVERLESS_PG) → GetSessionStore Ready",
     "create-environment": (
-        "锁定 Worker 镜像 → 复用 Main 执行角色并开启观测 → CreateEnvironment(Cloud, 公私网) → GetTool Ready → "
+        "锁定 Worker 镜像 → 复用 Main 执行角色并关闭 Worker APM 自动注入 → CreateEnvironment(Cloud, 公私网) → GetTool Ready → "
         "UpdateTool(Port=8000, MPA_AGENT_ID, CLAW_SPACE_ID) → CreateAPIKey"
     ),
     "bootstrap-runtime": (
@@ -600,7 +600,7 @@ def init_or_load_state(
         prefix="mpa",
         model_id=settings["model"],
         model_base_url=config.model_base_url,
-        role_name=settings.get("runtime_role_name") or SHARED_MPA_ROLE_NAME,
+        role_name=settings.get("runtime_role_name") or "",
         agent_loop=config.harness.agent_loop,
         environment_type="Cloud",
     )
@@ -636,7 +636,7 @@ def step_preflight(
     gateway = select_exclusive_gateway(client, settings["exclusive_gateway_id"])
     role_name = settings.get("runtime_role_name")
     probes: list[dict[str, Any]] = []
-    if role_name and role_name != SHARED_MPA_ROLE_NAME:
+    if role_name:
         verify_existing_mpa_runtime_role(client, account_id, role_name)
         probes.append({"action": "iam:GetRole", "status": "passed"})
     client.call("agentkit", "ListEndpoints", {"MaxResults": 1})
@@ -952,12 +952,8 @@ def _runtime_role_name(state: dict[str, Any], settings: dict[str, Any]) -> str:
     recorded = (state["resources"].get("runtime_role") or {}).get("id")
     if requested and recorded not in (None, requested):
         raise RuntimeError("指定的 Runtime IAM 角色与本轮已记录角色不一致")
-    return (
-        requested
-        or recorded
-        or state["config"].get("role_name")
-        or SHARED_MPA_ROLE_NAME
-    )
+    # 仅在未指定且未记录角色时，才允许自动创建默认角色。
+    return requested or recorded or state["config"].get("role_name") or ""
 
 
 def _prepare_runtime_role(
@@ -968,9 +964,8 @@ def _prepare_runtime_role(
     *,
     json_output: bool,
 ) -> str:
-    use_existing_role = role_name != SHARED_MPA_ROLE_NAME
     with wait_progress("准备 Main Runtime 执行角色", json_output=json_output):
-        if use_existing_role:
+        if role_name:
             verify_existing_mpa_runtime_role(client, account_id, role_name)
             role_reused = True
         else:
@@ -983,7 +978,7 @@ def _prepare_runtime_role(
             "id": role_name,
             "name": role_name,
             "status": "reused" if role_reused else "created",
-            "shared": not use_existing_role,
+            "shared": role_name == SHARED_MPA_ROLE_NAME,
             "owned": False,
         },
     )
@@ -1085,7 +1080,7 @@ def step_create_environment(
                         "ClientToken": state["tokens"]["environment_create"],
                         "Config": {
                             **expected_cfg,
-                            "AgentKit": {**expected_agentkit, "ApmplusEnable": True},
+                            "AgentKit": {**expected_agentkit, "ApmplusEnable": False},
                             "Iam": {
                                 "RoleArn": f"arn:iam::{account_id}:role/{worker_role_name}"
                             },
@@ -1165,12 +1160,8 @@ def step_create_environment(
         json_output=json_output,
         report_result=False,
     )
-    # 已提交的旧创建请求可能没有角色和观测配置。
-    if worker_role_name:
-        if tool.get("RoleName") != worker_role_name:
-            raise RuntimeError("Worker Tool 执行角色与 Main Runtime 不一致")
-        if tool.get("ApmplusEnable") is not True:
-            raise RuntimeError("Worker Tool 未开启 APM 观测")
+    if worker_role_name and tool.get("RoleName") != worker_role_name:
+        raise RuntimeError("Worker Tool 执行角色与 Main Runtime 不一致")
     desired_tool_env = {
         **env_map(tool),
         "MPA_AGENT_ID": mpa_agent_id,
@@ -3274,7 +3265,7 @@ def execute(argv: list[str] | None = None) -> None:
     )
     cli.add_argument(
         "--runtime-role-name",
-        help="指定已有独立 IAM 角色（留空时准备默认共享角色）",
+        help="只读复用指定的已有 IAM 角色，留空时仅在默认共享角色不存在时创建",
     )
     cli.add_argument("--name", help="指定部署名称 [a-z][a-z0-9-]{3,39}")
     cli.add_argument("--main-image", help="覆盖 Main Runtime 镜像")

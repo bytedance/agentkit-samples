@@ -1,6 +1,6 @@
 # Direct MPA 已有专享网关的最小权限策略
 
-[runtime-policy.exclusive.json](runtime-policy.exclusive.json) 是 Main Runtime 的 18 项执行权限。适用于已经就绪的独享网关、显式模型 API Key、空的 AgentKit SkillSpace、默认的 Worker Session 生命周期，以及启动后的 OpenViking 使用和飞书绑定。策略基于源码和共享角色审计记录，独立角色的云端验收待执行。
+Main Runtime 和 Worker 共用执行角色。该角色需要 [19 项自定义执行权限](runtime-policy.exclusive.json) 和系统策略 `APMPlusServerDataExportRolePolicy`。适用于已经就绪的独享网关、显式模型 API Key、空的 AgentKit SkillSpace、默认的 Worker Session 生命周期，以及启动后的 OpenViking 使用和飞书绑定。策略基于源码和共享角色审计记录，独立角色的云端验收待执行。
 
 ## 部署身份与运行时身份
 
@@ -15,6 +15,7 @@
 | 部署资源 | 部署身份 | 初始化 PG、Worker Environment、Tool、Worker API Key、Agent 和 SkillSpace。使用显式模型 Key 可跳过脚本签发 Ark Key。 |
 | 发布 Runtime | 部署身份 | `iam:GetRole` 读专用角色，AgentKit `CreateRuntimeTemplate` 绑定该角色，随后 `GetRuntime`、`UpdateRuntime`、按需 `ReleaseRuntime` 和 `tag:TagResources`。部署账号需有使用指定角色创建 Runtime 的权限。 |
 | OpenViking 建库 | 部署身份 | 创建库、轮询 `READY` 并取得默认用户的数据面 Key。 |
+| APMPlus | 执行角色 | 自定义策略中的 `apmplus_server:GetAppKey` 用于读取 AppKey。另行绑定系统策略 `APMPlusServerDataExportRolePolicy`，授予监控数据上报等权限。 |
 | 自身检查与调度 | Main Runtime | `agentkit:GetRuntime` 回读自身项目、网关和 KeyAuth，`agentkit:ListRuntimeInstances` 检查调度器归属。 |
 | AKX Agent 配置 | Main Runtime | `agentkit:ListAgents` 验证项目内 Active Agent，`agentkit:GetAgent` 按 ID 和版本读取 Payload。 |
 | Cloud Worker | Main Runtime 或使用该凭证的 Worker | `agentkit:CreateSession`、`GetSession`、`ListSessions`、`DeleteSession` 支撑会话创建、复用和清理。`PauseSession`、`ResumeSession`、`SetSessionTtl`、`CreateSessionSnapshot` 支撑默认开启的生命周期管理。`ListSkillsBySpaceId` 用于查询 SkillSpace。 |
@@ -24,11 +25,17 @@
 
 仓库入口见 [Direct MPA 部署步骤](README.md#方式-b按子步骤逐步执行)。
 
-## 使用默认共享角色
+## 选择执行角色
 
-留空 `mpa.runtime_role_name` 或指定 `IDRoleForArkClawShareAgent` 时，脚本管理这个共享角色。创建角色时使用 `vefaas` 和 `apig` 信任主体，将 [18 项策略 JSON](runtime-policy.exclusive.json) 创建为自定义策略 `VeADKMPARuntimeExclusiveAccessV1`，并通过 `iam:AttachRolePolicy` 绑定。已有合规的项目级绑定会被复用。
+默认共享角色为 `IDRoleForArkClawShareAgent`。可通过 `--runtime-role-name` 或 `mpa.runtime_role_name` 指定角色。
 
-复用同名角色时，脚本保留已有策略，并校验信任关系与 Direct MPA 自定义策略的内容。角色缺少该自定义策略的绑定时，脚本会补上。需要限制 Runtime 的有效权限时，使用下文的独立角色流程。自动创建默认角色所需的部署身份权限见 [部署 AK/SK 说明](deploy-credentials.md#按需追加)。
+| 场景 | 脚本行为 |
+| --- | --- |
+| 未指定角色，默认共享角色不存在 | 自动创建，信任 `vefaas` 和 `apig`，绑定包含 [19 项权限](runtime-policy.exclusive.json) 的自定义策略 `VeADKMPARuntimeExclusiveAccessV1` 和系统策略 `APMPlusServerDataExportRolePolicy`。 |
+| 未指定角色，默认共享角色已存在 | 直接复用，不校验策略内容，不修改权限。 |
+| 显式指定角色，包括同名默认角色 | 只读复用，不修改权限。指定的角色必须已存在。 |
+
+复用时只通过 `iam:GetRole` 检查账号和信任关系。旧角色缺少 `apmplus_server:GetAppKey` 或 APM 导出权限时，脚本不会自动补齐，需要角色所有者授权。新建默认角色所需的部署权限见 [部署 AK/SK 说明](deploy-credentials.md#按需追加)。
 
 ## 配置独立执行角色
 
@@ -46,7 +53,7 @@
    }
    ```
 
-2. 用 [策略 JSON](runtime-policy.exclusive.json) 新建自定义策略。将网关、Runtime、Agent 和 Worker Tool 放在同一专用 AgentKit 项目。自动创建的 SkillSpace 固定在 `default`，使用专用项目时应事先创建同项目的 SkillSpace 并通过 `mpa.skill_space_id` 复用。将 OpenViking 的两个动作授权到库所在项目。用 API 时调用 `AttachPolicyInProject` 并将 `PrincipalType` 设为 `Role`。`Resource: ["*"]` 表示语句匹配的资源，IAM 项目授权进一步限制生效范围。每个 Action 与项目绑定的兼容性需要逐项验收。[项目内绑定 IAM 策略](https://docs.volcengine.com/docs/IAM/AttachPolicyInProject-Bindingpolicieswithinaproject?lang=zh)
+2. 用 [策略 JSON](runtime-policy.exclusive.json) 新建自定义策略并绑定到角色，然后另行绑定系统策略 `APMPlusServerDataExportRolePolicy`。使用旧版自定义策略时，请确保补齐 `apmplus_server:GetAppKey`。将网关、Runtime、Agent 和 Worker Tool 放在同一专用 AgentKit 项目。自动创建的 SkillSpace 固定在 `default`，使用专用项目时应事先创建同项目的 SkillSpace 并通过 `mpa.skill_space_id` 复用。将 OpenViking 的两个动作授权到库所在项目。用 API 时调用 `AttachPolicyInProject` 并将 `PrincipalType` 设为 `Role`。`Resource: ["*"]` 表示语句匹配的资源，IAM 项目授权进一步限制生效范围。每个 Action 与项目绑定的兼容性需要逐项验收。[项目内绑定 IAM 策略](https://docs.volcengine.com/docs/IAM/AttachPolicyInProject-Bindingpolicieswithinaproject?lang=zh)
 3. 在部署目录的 `config.yaml` 中配置同一项目和已建好的网关。将 `agent.model[0].apiKey` 指向当前 shell 中的 `ARK_API_KEY` 环境变量，将 `apiKeyName` 留空。将示例的 `agent.tools`、`agent.skills` 和 `agent.mcpServers` 设为 `[]`，再在当前 shell 加载 Ark Key 和 TSP 临时凭证。
 
    ```yaml
@@ -68,12 +75,11 @@
    python 03_direct_mpa_mode/run.py verify-worker --json
    ```
 
-5. 核对 Runtime 为 `Ready`，`GetRuntime.RoleName` 为专用角色，咖啡问答收到 `final`，Worker 实际命令回执包含 `9193` 和 `Linux`。扫码绑定并确认飞书收发，再用首次访问的用户验证 OpenViking 注册和知识库读写。Session 生命周期、跨项目访问拒绝和其他低频操作要独立验收。若有 `AccessDenied`，按请求 ID 查审计记录里的身份、Action 和项目后再调整。
+5. 核对 Runtime 为 `Ready`，`GetRuntime.RoleName` 为专用角色，咖啡问答收到 `final`，Worker 实际命令回执包含 `9193` 和 `Linux`。扫码绑定并确认飞书收发，再用首次访问的用户验证 OpenViking 注册和知识库读写。在 Main 服务名下查询本次任务的 Main Trace 和 `codex.worker.turn`，单独核验监控指标。Session 生命周期、跨项目访问拒绝和其他低频操作要独立验收。若有 `AccessDenied`，按请求 ID 查审计记录里的身份、Action 和项目后再调整。
 
 ## 可选能力的追加权限
 
 - **私有 Skill**按下载路径核对 SkillSpace 归属、版本读取和包下载。公共 URL 示例不需要 TOS 管理权限。
-- **APMPlus**单独验证 AppKey 和遥测写入。审计中观察到 `apmplus_server:GetAppKey`。基础验收范围为 Runtime、问答与 Worker，遥测交付作为独立验收项。
 - **Ark Key 管理**由部署身份承担。模型按名称查 Key 和运行时刷新 Key 需要另外评估权限。
 
 ## 核对依据

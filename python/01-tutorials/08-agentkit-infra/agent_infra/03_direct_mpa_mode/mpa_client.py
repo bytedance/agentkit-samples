@@ -51,6 +51,7 @@ _LATEST_CR_RE = re.compile(
 
 SHARED_MPA_ROLE_NAME = "IDRoleForArkClawShareAgent"
 MPA_RUNTIME_POLICY_NAME = "VeADKMPARuntimeExclusiveAccessV1"
+MPA_APM_EXPORT_POLICY_NAME = "APMPlusServerDataExportRolePolicy"
 MPA_TRUST_POLICY = {
     "Statement": [
         {
@@ -697,10 +698,7 @@ def ensure_mpa_runtime_role(
     client: VolcServiceClient,
     account_id: str,
 ) -> tuple[str, bool]:
-    """准备默认角色并确保已绑定 Direct MPA 最小权限策略。"""
-    policy_path = Path(__file__).with_name("runtime-policy.exclusive.json")
-    policy_doc = json.loads(policy_path.read_text(encoding="utf-8"))
-    policy_binding = (MPA_RUNTIME_POLICY_NAME, "Custom")
+    """复用已有默认角色，仅为本次新建的角色初始化权限。"""
 
     def _wait_ready(read_fn: Any, check_fn: Any, message: str) -> Any:
         deadline = time.monotonic() + 120
@@ -734,7 +732,7 @@ def ensure_mpa_runtime_role(
                 return None
             raise
 
-    def _policy_attached() -> bool:
+    def _missing_bindings() -> list[tuple[str, str]]:
         res = client.call(
             "iam", "ListAttachedRolePolicies", {"RoleName": SHARED_MPA_ROLE_NAME}
         )
@@ -742,12 +740,12 @@ def ensure_mpa_runtime_role(
             (item["PolicyName"], item["PolicyType"])
             for item in (res.get("AttachedPolicyMetadata") or [])
         }
-        if not reused and (extra := bindings - {policy_binding}):
+        if extra := bindings.difference(required):
             names = ", ".join(f"{name} ({kind})" for name, kind in sorted(extra))
             raise RuntimeError(
                 f"新建共享角色 {SHARED_MPA_ROLE_NAME} 出现预期外的策略：{names}"
             )
-        return policy_binding in bindings
+        return [binding for binding in required if binding not in bindings]
 
     role = _get_role()
     reused = role is not None
@@ -769,7 +767,17 @@ def ensure_mpa_runtime_role(
         role = _wait_ready(_get_role, bool, "等待共享 MPA Role 可读超时")
     _validate_mpa_role_trust(role, account_id)
 
-    already_attached = _policy_attached()
+    if reused:
+        return SHARED_MPA_ROLE_NAME, True
+
+    policy_path = Path(__file__).with_name("runtime-policy.exclusive.json")
+    policy_doc = json.loads(policy_path.read_text(encoding="utf-8"))
+    required = (
+        (MPA_RUNTIME_POLICY_NAME, "Custom"),
+        (MPA_APM_EXPORT_POLICY_NAME, "System"),
+    )
+
+    missing = _missing_bindings()
     policy = _get_policy()
     if policy is None:
         try:
@@ -794,22 +802,26 @@ def ensure_mpa_runtime_role(
     ):
         raise RuntimeError(f"自定义策略 {MPA_RUNTIME_POLICY_NAME} 内容与预期冲突")
 
-    if not already_attached:
+    for name, kind in missing:
         try:
             client.call(
                 "iam",
                 "AttachRolePolicy",
                 {
                     "RoleName": SHARED_MPA_ROLE_NAME,
-                    "PolicyName": MPA_RUNTIME_POLICY_NAME,
-                    "PolicyType": "Custom",
+                    "PolicyName": name,
+                    "PolicyType": kind,
                 },
             )
         except HarnessInfraError as exc:
             if exc.code != "PolicyAttachConflict" and exc.status_code != 409:
                 raise
-    _wait_ready(_policy_attached, bool, "等待共享 MPA 角色策略绑定生效超时")
-    return SHARED_MPA_ROLE_NAME, reused
+    _wait_ready(
+        _missing_bindings,
+        lambda pending: not pending,
+        "等待共享 MPA 角色策略绑定生效超时",
+    )
+    return SHARED_MPA_ROLE_NAME, False
 
 
 def _field(obj: dict[str, Any], *names: str) -> Any:

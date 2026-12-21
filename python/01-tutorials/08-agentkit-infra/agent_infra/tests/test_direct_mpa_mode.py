@@ -92,6 +92,15 @@ class SharedMpaRoleTests(unittest.TestCase):
             }
         }
         self.expected_binding = {"PolicyName": self.policy_name, "PolicyType": "Custom"}
+        self.export_binding = {
+            "PolicyName": "APMPlusServerDataExportRolePolicy",
+            "PolicyType": "System",
+        }
+        self.attach_export = call(
+            "iam",
+            "AttachRolePolicy",
+            {"RoleName": self.role_name, **self.export_binding},
+        )
         self.legacy_binding = {
             "PolicyName": "VikingdbFullAccess",
             "PolicyType": "System",
@@ -103,53 +112,110 @@ class SharedMpaRoleTests(unittest.TestCase):
         )
         self.get_policy = call("iam", "GetPolicy", self.expected_binding)
 
-    def test_create_shared_role_attaches_only_the_exclusive_policy(self) -> None:
+    def test_runtime_apm_grants_are_separate_from_deployment_permissions(self):
+        self.assertEqual(self.policy_name, "VeADKMPARuntimeExclusiveAccessV1")
+        actions = [
+            action
+            for statement in self.policy_doc["Statement"]
+            for action in statement["Action"]
+        ]
+        self.assertEqual(len(set(actions)), 19)
+        self.assertIn("apmplus_server:GetAppKey", actions)
+        self.assertNotIn(self.export_binding["PolicyName"], actions)
+        deploy = json.loads((MPA_DIR / "deploy-policy.exclusive.json").read_text())
+        self.assertNotIn("apmplus_server:GetAppKey", str(deploy))
+
+    def test_existing_default_role_only_reads_role(self) -> None:
+        self.client.call.return_value = self.role
+        self.assertEqual(
+            mpa_client.ensure_mpa_runtime_role(self.client, self.account_id),
+            (self.role_name, True),
+        )
+        self.assertEqual(self.client.call.call_args_list, [self.get_role])
+
+    def test_existing_default_role_still_checks_trust(self) -> None:
+        self.role["Role"]["TrustPolicyDocument"] = {"Statement": []}
+        self.client.call.return_value = self.role
+        with self.assertRaisesRegex(RuntimeError, "信任策略"):
+            mpa_client.ensure_mpa_runtime_role(self.client, self.account_id)
+        self.assertEqual(self.client.call.call_args_list, [self.get_role])
+
+    def test_concurrent_role_creation_is_read_only_after_conflict(self) -> None:
+        self.client.call.side_effect = [
+            HarnessInfraError("GetRole", "RoleNotFound", "", status_code=404),
+            HarnessInfraError("CreateRole", "AlreadyExists", "", status_code=409),
+            self.role,
+        ]
+        self.assertEqual(
+            mpa_client.ensure_mpa_runtime_role(self.client, self.account_id),
+            (self.role_name, True),
+        )
+        self.assertEqual(
+            self.client.call.call_args_list,
+            [self.get_role, call("iam", "CreateRole", ANY), self.get_role],
+        )
+
+    def test_create_role_denied_is_not_reuse(self) -> None:
+        self.client.call.side_effect = [
+            HarnessInfraError("GetRole", "RoleNotFound", "", status_code=404),
+            HarnessInfraError("CreateRole", "AccessDenied", "", status_code=403),
+        ]
+        with self.assertRaises(HarnessInfraError):
+            mpa_client.ensure_mpa_runtime_role(self.client, self.account_id)
+
+    def test_create_shared_role_attaches_only_required_policies(self) -> None:
         for concurrent in (False, True):
             with self.subTest(concurrent=concurrent):
                 self.client.reset_mock()
-                conflict = HarnessInfraError(
-                    "iam", "AlreadyExists", "", status_code=409
-                )
-                attachment_conflict = HarnessInfraError(
-                    "iam", "PolicyAttachConflict", "", status_code=409
-                )
-                previous_bindings = [self.legacy_binding] if concurrent else []
-                final_bindings = {
-                    "AttachedPolicyMetadata": [
-                        *previous_bindings,
-                        self.expected_binding,
-                    ]
-                }
                 self.client.call.side_effect = [
                     HarnessInfraError("GetRole", "RoleNotFound", "", status_code=404),
-                    conflict if concurrent else {},
+                    {},
                     self.role,
-                    {"AttachedPolicyMetadata": previous_bindings},
+                    {"AttachedPolicyMetadata": []},
                     HarnessInfraError(
                         "GetPolicy", "PolicyNotFound", "", status_code=404
                     ),
-                    conflict if concurrent else {},
+                    HarnessInfraError(
+                        "CreatePolicy", "AlreadyExists", "", status_code=409
+                    )
+                    if concurrent
+                    else {},
                     {"Policy": {"PolicyDocument": json.dumps(self.policy_doc)}},
-                    attachment_conflict if concurrent else {},
-                    final_bindings,
+                    HarnessInfraError(
+                        "AttachRolePolicy", "PolicyAttachConflict", "", status_code=409
+                    )
+                    if concurrent
+                    else {},
+                    {},
+                    {
+                        "AttachedPolicyMetadata": [
+                            self.expected_binding,
+                            self.export_binding,
+                        ]
+                    },
                 ]
                 self.assertEqual(
                     mpa_client.ensure_mpa_runtime_role(self.client, self.account_id),
-                    (self.role_name, concurrent),
+                    (self.role_name, False),
                 )
                 calls = self.client.call.call_args_list
                 self.assertEqual(
-                    [args.args[1] for args in calls],
+                    calls,
                     [
-                        "GetRole",
-                        "CreateRole",
-                        "GetRole",
-                        "ListAttachedRolePolicies",
-                        "GetPolicy",
-                        "CreatePolicy",
-                        "GetPolicy",
-                        "AttachRolePolicy",
-                        "ListAttachedRolePolicies",
+                        self.get_role,
+                        call("iam", "CreateRole", ANY),
+                        self.get_role,
+                        self.get_bindings,
+                        self.get_policy,
+                        call("iam", "CreatePolicy", ANY),
+                        self.get_policy,
+                        call(
+                            "iam",
+                            "AttachRolePolicy",
+                            {"RoleName": self.role_name, **self.expected_binding},
+                        ),
+                        self.attach_export,
+                        self.get_bindings,
                     ],
                 )
                 self.assertEqual(calls[1].args[2]["RoleName"], self.role_name)
@@ -157,69 +223,39 @@ class SharedMpaRoleTests(unittest.TestCase):
                 self.assertEqual(
                     json.loads(calls[5].args[2]["PolicyDocument"]), self.policy_doc
                 )
-                self.assertEqual(
-                    calls[7],
-                    call(
-                        "iam",
-                        "AttachRolePolicy",
-                        {"RoleName": self.role_name, **self.expected_binding},
-                    ),
-                )
 
-    def test_reuse_correct_policy_and_legacy_policy_without_rebinding(self) -> None:
-        policy = {"Statement": list(reversed(self.policy_doc["Statement"]))}
-        project_binding = {
-            "AttachedPolicyMetadata": [
-                {
-                    **self.expected_binding,
-                    "PolicyScope": [{"PolicyScopeType": "Project"}],
-                },
-                self.legacy_binding,
-            ]
-        }
+    @patch.object(mpa_client.time, "sleep")
+    def test_new_role_waits_for_both_bindings(self, sleep):
+        partial = {"AttachedPolicyMetadata": [self.expected_binding]}
         self.client.call.side_effect = [
+            HarnessInfraError("GetRole", "RoleNotFound", "", status_code=404),
+            {},
             self.role,
-            project_binding,
-            {"PolicyDocument": policy},
-            project_binding,
-        ]
-        self.assertEqual(
-            mpa_client.ensure_mpa_runtime_role(self.client, self.account_id),
-            (self.role_name, True),
-        )
-        self.assertEqual(
-            self.client.call.call_args_list,
-            [self.get_role, self.get_bindings, self.get_policy, self.get_bindings],
-        )
-
-    def test_existing_shared_role_keeps_legacy_policy_when_binding_required_policy(
-        self,
-    ) -> None:
-        self.client.call.side_effect = [
-            self.role,
-            {"AttachedPolicyMetadata": [self.legacy_binding]},
+            partial,
             {"PolicyDocument": self.policy_doc},
             {},
-            {"AttachedPolicyMetadata": [self.legacy_binding, self.expected_binding]},
+            partial,
+            {"AttachedPolicyMetadata": [self.expected_binding, self.export_binding]},
         ]
+        mpa_client.ensure_mpa_runtime_role(self.client, self.account_id)
         self.assertEqual(
-            mpa_client.ensure_mpa_runtime_role(self.client, self.account_id),
-            (self.role_name, True),
+            self.client.call.call_args_list[5:],
+            [self.attach_export, self.get_bindings, self.get_bindings],
         )
-        self.assertEqual(
-            self.client.call.call_args_list,
-            [
-                self.get_role,
-                self.get_bindings,
-                self.get_policy,
-                call(
-                    "iam",
-                    "AttachRolePolicy",
-                    {"RoleName": self.role_name, **self.expected_binding},
-                ),
-                self.get_bindings,
-            ],
-        )
+        sleep.assert_called_once_with(2)
+
+    def test_export_policy_denied_is_not_ignored(self):
+        self.client.call.side_effect = [
+            HarnessInfraError("GetRole", "RoleNotFound", "", status_code=404),
+            {},
+            self.role,
+            {"AttachedPolicyMetadata": [self.expected_binding]},
+            {"PolicyDocument": self.policy_doc},
+            HarnessInfraError("AttachRolePolicy", "AccessDenied", "", status_code=403),
+        ]
+        with self.assertRaises(HarnessInfraError):
+            mpa_client.ensure_mpa_runtime_role(self.client, self.account_id)
+        self.assertEqual(self.client.call.call_args_list[-1], self.attach_export)
 
     def test_new_shared_role_rejects_unexpected_policy(self) -> None:
         self.client.call.side_effect = [
@@ -239,6 +275,8 @@ class SharedMpaRoleTests(unittest.TestCase):
         self,
     ) -> None:
         self.client.call.side_effect = [
+            HarnessInfraError("GetRole", "RoleNotFound", "", status_code=404),
+            {},
             self.role,
             {"AttachedPolicyMetadata": []},
             {
@@ -253,7 +291,13 @@ class SharedMpaRoleTests(unittest.TestCase):
             mpa_client.ensure_mpa_runtime_role(self.client, self.account_id)
         self.assertEqual(
             self.client.call.call_args_list,
-            [self.get_role, self.get_bindings, self.get_policy],
+            [
+                self.get_role,
+                call("iam", "CreateRole", ANY),
+                self.get_role,
+                self.get_bindings,
+                self.get_policy,
+            ],
         )
 
 
@@ -1172,6 +1216,7 @@ class DirectMpaModeTests(unittest.TestCase):
 
         self.assertEqual(captured["create_project"], "gw-project")
         create_body = captured["create_body"]
+        self.assertIs(create_body["ApmplusEnable"], True)
         self.assertEqual(create_body["RoleName"], role_name)
         self.assertEqual(state["config"]["role_name"], role_name)
         self.assertFalse(state["resources"]["runtime_role"]["shared"])
@@ -1220,6 +1265,7 @@ class DirectMpaModeTests(unittest.TestCase):
             self.assertNotIn(key.upper(), mpa.RESERVED_ENV_KEYS)
 
         update_body = captured["update_body"]
+        self.assertIs(update_body["ApmplusEnable"], True)
         self.assertTrue(update_body["ReleaseEnable"])
         self.assertEqual(update_body["SessionStoreId"], "ss-pg")
         self.assertIsInstance(update_body["Envs"], list)
@@ -1374,6 +1420,58 @@ class DirectMpaModeTests(unittest.TestCase):
             "agentkit", "ListEndpoints", {"MaxResults": 1}
         )
 
+    def test_preflight_without_explicit_role_skips_iam(self) -> None:
+        client = Mock(control=_fake_config().control)
+        with (
+            patch.object(mpa, "ensure_account_id", return_value="210001"),
+            patch.object(mpa, "select_exclusive_gateway", return_value={}),
+        ):
+            mpa.step_preflight(client, {"exclusive_gateway_id": "g-example"})
+        client.call.assert_called_once_with(
+            "agentkit", "ListEndpoints", {"MaxResults": 1}
+        )
+
+    def test_explicit_default_role_is_never_created(self):
+        name = mpa.SHARED_MPA_ROLE_NAME
+        client = mpa_client.VolcServiceClient(_fake_config().control)
+        for via_cli in (True, False):
+            with self.subTest(via_cli=via_cli):
+                self.raw_yaml["mpa"]["runtime_role_name"] = "" if via_cli else name
+                self.config_file.write_text(
+                    yaml.safe_dump(self.raw_yaml), encoding="utf-8"
+                )
+                argv = ["preflight"] + (
+                    ["--runtime-role-name", name] if via_cli else []
+                )
+                missing = HarnessInfraError(
+                    "GetRole", "RoleNotFound", "", status_code=404
+                )
+                with (
+                    patch.object(mpa, "VolcServiceClient", return_value=client),
+                    patch.object(mpa, "ensure_account_id", return_value="210001"),
+                    patch.object(mpa, "select_exclusive_gateway", return_value={}),
+                    patch.object(client, "call", side_effect=missing) as read,
+                    self.assertRaises(HarnessInfraError),
+                ):
+                    mpa.execute(argv)
+                read.assert_called_once_with("iam", "GetRole", {"RoleName": name})
+
+    def test_explicit_default_and_resume_use_read_only_role_path(self):
+        client = mpa_client.VolcServiceClient(_fake_config().control)
+        name = mpa.SHARED_MPA_ROLE_NAME
+        state = self._new_state(client)
+        with (
+            patch.object(mpa, "verify_existing_mpa_runtime_role") as verify,
+            patch.object(mpa, "ensure_mpa_runtime_role") as create,
+        ):
+            for settings in ({"runtime_role_name": name}, {}):
+                role = mpa._runtime_role_name(state, settings)
+                mpa._prepare_runtime_role(
+                    client, state, "210001", role, json_output=True
+                )
+            self.assertEqual(verify.call_args_list, [call(client, "210001", name)] * 2)
+            create.assert_not_called()
+
     def test_existing_runtime_role_requires_matching_account_and_trust(self) -> None:
         name = "DirectMpaMainRuntime"
         trn = f"trn:iam::210001:role/{name}"
@@ -1497,7 +1595,7 @@ class DirectMpaModeTests(unittest.TestCase):
         )
         role_name = "DirectMpaMainRuntime"
         expected_agentkit = {
-            "ApmplusEnable": True,
+            "ApmplusEnable": False,
             "Networking": {
                 "EnablePublicNetwork": True,
                 "EnablePrivateNetwork": True,
@@ -1582,7 +1680,7 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertTrue(tool_env_map["MPA_AGENT_ID"].startswith("mi-"))
         self.assertNotIn("O11YAGENT_ATTR_CLAW_SPACE_ID", tool_env_map)
 
-    def test_resume_worker_keeps_original_role_and_observability_contract(self) -> None:
+    def test_resume_worker_checks_original_role(self) -> None:
         role_name = mpa.SHARED_MPA_ROLE_NAME
         custom = {
             "VpcId": "vpc-worker",
@@ -1605,7 +1703,7 @@ class DirectMpaModeTests(unittest.TestCase):
                 None,
             ),
             ("new known wrong role", False, True, {"ApmplusEnable": True}, "执行角色"),
-            ("new recovered no APM", True, True, {"RoleName": role_name}, "未开启 APM"),
+            ("new recovered no APM", True, True, {"RoleName": role_name}, None),
             (
                 "new recovered ready",
                 True,

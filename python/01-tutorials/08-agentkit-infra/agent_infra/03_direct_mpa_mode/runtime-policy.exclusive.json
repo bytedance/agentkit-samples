@@ -35,6 +35,11 @@
         "agentkit:BindRuntimeIMChannel"
       ],
       "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["apmplus_server:GetAppKey"],
+      "Resource": ["*"]
     }
   ]
 }

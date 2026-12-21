@@ -1,6 +1,6 @@
 # Direct MPA 部署 AK/SK 最小权限
 
-[部署策略模板](deploy-policy.exclusive.json) 授权给签名调用部署脚本的 IAM 身份，覆盖专享网关及网络准备、Direct MPA 部署、OpenViking 自动建库和飞书扫码绑定。部署使用已有 Account Endpoint、已有 Main 执行角色和显式 Ark Key。Main 执行角色使用 [运行时策略](runtime-policy.exclusive.json)。
+[部署策略模板](deploy-policy.exclusive.json) 授权给签名调用部署脚本的 IAM 身份，覆盖专享网关及网络准备、Direct MPA 部署、OpenViking 自动建库和飞书扫码绑定。部署使用已有 Account Endpoint、已有 Main 执行角色和显式 Ark Key。Main 执行角色需要 [运行时自定义策略](runtime-policy.exclusive.json) 和系统策略 `APMPlusServerDataExportRolePolicy`。
 
 ## 授权范围
 
@@ -43,7 +43,7 @@ Direct MPA 样例从已就绪的专享网关开始。新建网关时，先准备
 
 | 开启的部署步骤 | 额外动作 |
 | --- | --- |
-| 由脚本准备默认共享角色 `IDRoleForArkClawShareAgent` | `iam:CreateRole`、`iam:GetPolicy`、`iam:CreatePolicy`、`iam:ListAttachedRolePolicies`、`iam:AttachRolePolicy`。该路径创建并校验 `VeADKMPARuntimeExclusiveAccessV1`；复用已有角色和策略时走查询路径。 |
+| 未指定角色且需新建默认共享角色 `IDRoleForArkClawShareAgent` | `iam:CreateRole`、`iam:GetPolicy`、`iam:CreatePolicy`、`iam:ListAttachedRolePolicies`、`iam:AttachRolePolicy`。仅新建时校验自定义策略并绑定两项策略。复用已有角色只需上文的 `iam:GetRole`。 |
 | 账号还没有 Account Endpoint | AgentKit `CreateRoute`。仍复用已建好的专享网关。 |
 | 脚本自动签发 Ark Key | `ark:CreateApiKey`、`ark:GetRawApiKey`。 |
 | 回收本轮资源 | AgentKit `DeleteRuntime`、`DeleteAPIKey`、`ListSessions`、`DeleteSession`、`ArchiveAgent`、`DeleteEnvironment`、`DeleteTool`、`DeleteSkillSpace`、`GetSkillSpace`、`DeleteSessionStore` 和 `GetSessionStore`。历史 AIDAP 部署使用 AIDAP `DescribeWorkspaceDetail`、`DeleteWorkspace`，以及存在删除保护时的 `ModifyWorkspaceDeletionProtectionPolicy`。可临时将这组授予回收用身份。 |
