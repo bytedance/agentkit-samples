@@ -48,6 +48,7 @@ data_analysis_with_datalake/
 ├── prompts.py
 ├── requirements.txt
 ├── settings.txt
+├── data/bundled/          # 随示例发布的 LanceDB 表
 └── tools/
     ├── catalog_discovery.py
     ├── duckdb_sql_execution.py
@@ -60,7 +61,7 @@ data_analysis_with_datalake/
 
 ## 数据集说明
 
-本项目使用 IMDB 数据集，包含以下两个主要组成部分：
+两张 IMDb LanceDB 表随示例存放在 `data/bundled/`。查询直接读取本地数据，无需下载数据或配置对象存储。
 
 ### 1. 元数据表
 
@@ -98,15 +99,22 @@ streamlit run web/app.py
 
 ## AgentKit 部署
 
-### 配置文件设置
+### 模型和部署凭证
 
-编辑 `data_analysis_with_datalake/settings.txt` 文件，可选配置以下 or export these env variable instead.
+模型推理和向量化需要方舟 API Key。请通过环境变量提供：
 
-```text
-MODEL_AGENT_API_KEY=your_api_key_here
-VOLCENGINE_ACCESS_KEY=your_ak
-VOLCENGINE_SECRET_KEY=your_sk
+```bash
+export MODEL_AGENT_API_KEY=your_api_key_here
 ```
+
+部署到火山引擎 AgentKit 时，在运行部署命令的终端中提供 AK/SK：
+
+```bash
+export VOLCENGINE_ACCESS_KEY=your_ak
+export VOLCENGINE_SECRET_KEY=your_sk
+```
+
+两张 LanceDB 表随示例提供。本地读取数据无需 AK/SK，也无需配置 TOS。
 
 ### 使用命令行部署
 
@@ -124,7 +132,7 @@ adk run data_analysis_with_datalake
 veadk web
 
 # 在agentkit上运行
-agentkit config --tos_bucket <your bucket name>
+agentkit config
 agentkit launch
 ```
 

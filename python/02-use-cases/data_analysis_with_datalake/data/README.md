@@ -1,46 +1,27 @@
 # IMDb LanceDB Dataset
 
-This directory contains the local LanceDB dataset for the
-`data_analysis_with_datalake` sample.
+The sample opens both tables directly from `bundled/`:
 
-The source CSV and generated `imdb_top_1000` table contain 1,000 movies.
-Top-N analyses should select their subset at query time, for example by sorting
-non-null `gross` values in descending order and applying `LIMIT 100`.
+- `imdb_top_1000.lance/`: 1,000 movies and their poster embeddings.
+- `metadata_table.lance/`: column descriptions and their embeddings.
 
-## Upload to TOS
-
-Upload the contents of `lance_catalog/` while preserving all directory names.
-For a bucket named `<bucket>`, the resulting objects must have these prefixes:
-
-```text
-lance_catalog/default/imdb_top_1000.lance/
-lance_catalog/default/metadata_table.lance/
-```
-
-Do not rename or omit the `_versions`, `_transactions`, or `data` directories.
-When replacing an earlier build, delete the two existing `.lance` directories
-from TOS first, then upload the newly generated directories. This prevents stale
-manifest and data objects from being mixed with the new build.
-
-Configure the runtime with table names without the `.lance` suffix:
-
-```text
-LANCEDB_URI=s3://<bucket>/lance_catalog/default/imdb_top_1000
-LANCEDB_METADATA_URI=s3://<bucket>/lance_catalog/default/metadata_table
-TOS_REGION=cn-beijing
-```
-
-The `source/` directory and `poster_embeddings.jsonl` checkpoint are not needed
-by the runtime and do not need to be uploaded.
+Keep the full directory structure of each LanceDB table. To run a top-N analysis,
+sort the rows and use `LIMIT` in the query rather than truncating the dataset.
 
 ## Rebuild
 
-From the sample directory:
+From the sample directory, after installing its dependencies and configuring
+`MODEL_AGENT_API_KEY`:
 
 ```bash
-source .venv/bin/activate
-python build_imdb_dataset.py
+python data/build_imdb_dataset.py
 ```
+
+The script builds and verifies both tables under `data/lance_catalog/default/`.
+To refresh the published snapshot, review the generated data and replace both
+table directories in `bundled/` together. Do not merge directories from different
+builds. The source CSV, embedding checkpoint and build manifest are not runtime
+inputs and should stay out of the published snapshot.
 
 Use `--force-download` to download the source CSV again, or
 `--force-embeddings` to regenerate all poster embeddings.

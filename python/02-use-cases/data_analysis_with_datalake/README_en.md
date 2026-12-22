@@ -48,6 +48,7 @@ data_analysis_with_datalake/
 ├── prompts.py
 ├── requirements.txt
 ├── settings.txt
+├── data/bundled/          # Bundled LanceDB tables
 └── tools/
     ├── catalog_discovery.py
     ├── duckdb_sql_execution.py
@@ -60,7 +61,7 @@ data_analysis_with_datalake/
 
 ## Dataset Description
 
-This project uses the IMDB dataset, which consists of two main components:
+Both IMDb LanceDB tables ship in `data/bundled/`. Queries read them locally, with no dataset download or object storage configuration.
 
 ### 1. Metadata Table
 
@@ -98,9 +99,9 @@ streamlit run web/app.py
 
 ## AgentKit Deployment
 
-### Configuration File Settings
+### Model and Deployment Credentials
 
-Edit the `data_analysis_with_datalake/settings.txt` file and optionally configure the following, or export these environment variables instead.
+Set `MODEL_AGENT_API_KEY` for model inference and embeddings. For BytePlus ModelArk, set the following environment variables:
 
 ```text
 CLOUD_PROVIDER=byteplus
@@ -109,13 +110,17 @@ MODEL_AGENT_API_KEY=your_api_key_here
 ARK_BASE_URL=https://ark.ap-southeast.bytepluses.com/api/v3
 ARK_TEXT_EMBEDDING_MODEL=skylark-embedding-vision-251215
 ARK_MULTIMODAL_EMBEDDING_MODEL=skylark-embedding-vision-251215
-BYTEPLUS_ACCESS_KEY=your_ak
-BYTEPLUS_SECRET_KEY=your_sk
 ```
 
-The `VOLCENGINE_*` credentials above are only used by this hybrid example to
-access its existing Volcengine TOS dataset. Model inference uses BytePlus
-ModelArk according to `CLOUD_PROVIDER` and `BYTEPLUS_REGION`.
+To deploy to BytePlus AgentKit, set the deployment credentials in the shell
+where you run the deployment commands:
+
+```bash
+export BYTEPLUS_ACCESS_KEY=your_ak
+export BYTEPLUS_SECRET_KEY=your_sk
+```
+
+The bundled LanceDB tables can be read locally without AK/SK or TOS configuration.
 
 ### Deploying via Command Line
 
@@ -133,7 +138,7 @@ adk run data_analysis_with_datalake
 veadk web
 
 # Run on AgentKit
-agentkit config --tos_bucket <your bucket name>
+agentkit config
 agentkit launch
 ```
 

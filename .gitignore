@@ -157,6 +157,8 @@ python/02-use-cases/data_analysis_with_datalake/data/lance_catalog/
 python/02-use-cases/data_analysis_with_datalake/data/source/
 python/02-use-cases/data_analysis_with_datalake/data/poster_embeddings.jsonl
 python/02-use-cases/data_analysis_with_datalake/data/manifest.json
+# The bundled LanceDB tables need their version manifests at runtime.
+!python/02-use-cases/data_analysis_with_datalake/data/bundled/*.lance/_versions/*.manifest
 
 # Spyder project settings
 .spyderproject
