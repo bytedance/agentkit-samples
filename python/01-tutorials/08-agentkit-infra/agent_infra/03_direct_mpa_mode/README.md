@@ -82,6 +82,19 @@ python run.py create-mpa --bind-feishu
 
 新建 Worker 直接设置 `Config.AgentKit.ApmplusEnable=false`，由 Main Runtime 下发 OTLP 直连配置。Main 的 APM 保持开启，可在 Main 服务名下查询 `codex.worker.turn`。
 
+### 绑定多个飞书 Bot（可选）
+
+同一个 Main Runtime 可以绑定多个飞书 Bot，每个 Bot 单独选择绑定类型。新绑定默认共享（`shared`）。选择私有（`private`）后，扫码人可在私聊中授权个人飞书身份。部署时也可以使用 `python run.py create-mpa --bind-feishu --binding-type private`。
+
+```bash
+python run.py bind-feishu                               # 首次绑定共享 Bot
+python run.py bind-feishu --new --binding-type private  # 追加私有 Bot
+python run.py bind-feishu --new                         # 再追加共享 Bot
+python run.py status                                    # 查看本轮绑定记录
+```
+
+每次追加请扫码授权不同的飞书应用。扫码中断后重新执行命令会继续当前绑定，沿用原类型。绑定成功后，普通 `bind-feishu` 复验最近一次绑定，不改变已有 Bot 的类型。`cleanup` 会逐个尝试解绑。私有 Bot 的原生解绑需要 Main Runtime 角色具备 `agentkit:DeleteRuntimeIMChannel` 权限。
+
 ### 指定 Worker 网络（可选）
 
 默认情况下，Worker 使用专享网关的 VPC 和全部子网。若要单独指定 Worker 网络，在首次执行 `create-mpa` 或 `create-environment` 前，修改 `config.yaml` 中的 `environment.network`。

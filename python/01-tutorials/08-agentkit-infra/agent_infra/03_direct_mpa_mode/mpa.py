@@ -2601,10 +2601,20 @@ def _get_ready_runtime(
     return runtime
 
 
+def _feishu_bindings(resources: dict[str, Any]) -> list[dict[str, Any]]:
+    bindings = list(resources.get("previous_feishu_bindings", {}).values())
+    current = resources.get("feishu_binding")
+    if current:
+        bindings.append(current)
+    return bindings
+
+
 def step_bind_feishu(
     client: VolcServiceClient,
     state: dict[str, Any],
     *,
+    new: bool = False,
+    binding_type: str | None = None,
     json_output: bool = False,
 ) -> None:
     """步骤 8（可选）：通过二维码绑定飞书，并校验云端绑定与 Main 路由诊断。"""
@@ -2627,30 +2637,59 @@ def step_bind_feishu(
     app_id = ""
     binding_id = ""
 
+    resources = state["resources"]
+    last = resources.get("feishu_binding") or {}
+    if last.get("status") == "PENDING" or (last.get("status") == "BOUND" and not new):
+        previous_type = last.get("binding_type") or "shared"
+        if binding_type and binding_type != previous_type:
+            if last["status"] == "BOUND":
+                raise RuntimeError(
+                    "已有 Bot 的绑定类型不同，请用 bind-feishu --new 追加"
+                )
+            raise RuntimeError(f"请先完成当前 {previous_type} 类型的飞书扫码绑定")
+        binding_type = previous_type
+    binding_type = binding_type or "shared"
     for attempt in range(3):
-        recorded = state["resources"].get("feishu_binding") or {}
-        if recorded.get("id") and recorded.get("status") != "EXPIRED":
+        recorded = resources.get("feishu_binding") or {}
+        start_new = new and recorded.get("status") == "BOUND"
+        if start_new and not recorded.get("app_id"):
+            raise RuntimeError("已有飞书绑定缺少 app_id，请先执行 bind-feishu 回读")
+        if (
+            recorded.get("id")
+            and recorded.get("status") not in {"EXPIRED", "FAILED"}
+            and not start_new
+        ):
             binding_id = str(recorded["id"])
         else:
             created = mpa_http.request(
                 "POST",
                 "/api/v1/channels/feishu/bindings",
-                {"domain": "feishu", "bindingType": "shared"},
+                {"domain": "feishu", "bindingType": binding_type},
             )
             binding_id = str(created.get("id") or "")
             if not binding_id:
                 raise RuntimeError("创建飞书绑定未返回 id")
-            update_resource(
-                state,
-                "feishu_binding",
-                {"id": binding_id, "status": "PENDING", "owned": True},
-            )
+            if start_new:
+                previous = resources.setdefault("previous_feishu_bindings", {})
+                previous[recorded["app_id"]] = recorded
+            resources["feishu_binding"] = {
+                "id": binding_id,
+                "status": "PENDING",
+                "binding_type": binding_type,
+                "owned": True,
+            }
+            save_state(state)
 
         def _read_binding(target_id: str = binding_id) -> dict[str, Any]:
             res = mpa_http.request(
                 "GET", f"/api/v1/channels/feishu/bindings/{target_id}"
             )
             status = res.get("status")
+            if (
+                status == "FAILED"
+                and resources["feishu_binding"].get("status") == "PENDING"
+            ):
+                update_resource(state, "feishu_binding", {"status": "FAILED"})
             if status not in {
                 "PENDING",
                 "SCANNED",
@@ -2696,10 +2735,17 @@ def step_bind_feishu(
             app_id = str(current.get("appId") or "")
             if not app_id:
                 raise RuntimeError("飞书绑定状态已为 BOUND，但缺少 appId")
+            resources.get("previous_feishu_bindings", {}).pop(app_id, None)
             update_resource(
                 state,
                 "feishu_binding",
-                {"id": binding_id, "app_id": app_id, "status": "BOUND", "owned": True},
+                {
+                    "id": binding_id,
+                    "app_id": app_id,
+                    "status": "BOUND",
+                    "owned": True,
+                    "binding_type": current.get("bindingType") or binding_type,
+                },
             )
             break
         if attempt == 2:
@@ -2739,7 +2785,13 @@ def step_bind_feishu(
         or not matches[0].get("IMChannelResourceId")
     ):
         raise RuntimeError("GetRuntimeIMChannelConfig 返回的飞书原生绑定不完整或重复")
-    if not matches:
+    if matches:
+        update_resource(
+            state,
+            "feishu_binding",
+            {"account_resource": matches[0]["IMChannelResourceId"]},
+        )
+    else:
         emit(
             "warning",
             "部署身份未读到飞书原生记录，已通过 Main 路由校验",
@@ -2896,12 +2948,12 @@ def step_status(state: dict[str, Any] | None, *, json_output: bool = False) -> N
         "openviking",
         "runtime_role",
         "runtime",
-        "feishu_binding",
         "session",
     )
     summary = []
+    resources = state.get("resources") or {}
     for k in keys:
-        rec = (state.get("resources") or {}).get(k) or {}
+        rec = resources.get(k) or {}
         if rec:
             summary.append(
                 {
@@ -2911,6 +2963,19 @@ def step_status(state: dict[str, Any] | None, *, json_output: bool = False) -> N
                     "owned": rec.get("owned"),
                 }
             )
+    for binding in _feishu_bindings(resources):
+        binding_type = binding.get("binding_type") or "shared"
+        summary.append(
+            {
+                "resource": "feishu_binding",
+                "name": binding.get("app_id"),
+                "binding_type": binding_type,
+                "title": "私有 Bot" if binding_type == "private" else "共享 Bot",
+                "id": binding.get("id") or "-",
+                "status": binding.get("status"),
+                "owned": binding.get("owned"),
+            }
+        )
     emit(
         "status",
         f"当前部署：{state.get('deployment_name')}",
@@ -2953,6 +3018,29 @@ def _delete_and_wait_absent(
                 raise RuntimeError(f"删除 {description} 失败：{observed.get('Status')}")
             time.sleep(5)
         raise TimeoutError(f"等待 {description} 删除超时")
+
+
+def _unbind_feishu(
+    client: VolcServiceClient, runtime_id: str, binding: dict[str, Any]
+) -> None:
+    runtime = client.call_agentkit("GetRuntime", {"RuntimeId": runtime_id})
+    http = MpaRuntimeClient(runtime)
+    params = {"channel": "feishu", "appId": binding["app_id"]}
+    if binding.get("binding_type") == "private":
+        resource = binding.get("account_resource")
+        if not resource:
+            accounts = http.request("GET", "/api/v1/channels")
+            for row in accounts.get("channels") or []:
+                if (
+                    row.get("channel") == "feishu"
+                    and row.get("appId") == binding["app_id"]
+                ):
+                    resource = row.get("imGatewayUuid")
+                    break
+        if not resource:
+            raise RuntimeError("未找到飞书私有 Bot 的网关资源 ID")
+        params["accountResource"] = resource
+    http.request("DELETE", "/api/v1/channels?" + urlencode(params), allowed=(404,))
 
 
 def step_cleanup(
@@ -3018,26 +3106,22 @@ def step_cleanup(
 
     emit("step", "清理 Runtime 与可选飞书绑定", json_output=json_output, step=1)
     rt = resources.get("runtime") or {}
-    binding = resources.get("feishu_binding") or {}
     if rt.get("id") and rt.get("status") != "deleted":
-        if binding.get("app_id") and binding.get("status") == "BOUND":
-
-            def unbind_feishu() -> None:
-                live_rt = client.call_agentkit("GetRuntime", {"RuntimeId": rt["id"]})
-                MpaRuntimeClient(live_rt).request(
-                    "DELETE",
-                    "/api/v1/channels?"
-                    + urlencode({"channel": "feishu", "appId": binding["app_id"]}),
-                    allowed=(404,),
-                )
-
+        for binding in _feishu_bindings(resources):
+            if (
+                not binding.get("app_id")
+                or binding.get("status") != "BOUND"
+                or binding.get("owned") is False
+            ):
+                continue
             if attempt(
-                "解绑飞书（失败后请在飞书侧确认）",
-                unbind_feishu,
+                f"解绑飞书 {binding['app_id']}（失败后请在飞书侧确认）",
+                lambda record=binding: _unbind_feishu(client, rt["id"], record),
                 missing_ok=True,
                 retryable=False,
             ):
-                update_resource(state, "feishu_binding", {"status": "deleted"})
+                binding["status"] = "deleted"
+                save_state(state)
         delete_resource(
             "runtime",
             "DeleteRuntime",
@@ -3281,6 +3365,16 @@ def execute(argv: list[str] | None = None) -> None:
     )
     cli.add_argument("--prompt", help="run-sse 发送的用户消息")
     cli.add_argument(
+        "--new",
+        action="store_true",
+        help="bind-feishu 时追加一个 Bot，未完成的扫码会继续本次绑定",
+    )
+    cli.add_argument(
+        "--binding-type",
+        choices=("shared", "private"),
+        help="新飞书 Bot 的绑定类型，默认 shared（共享），可选 private（私有）",
+    )
+    cli.add_argument(
         "--bind-feishu",
         action="store_true",
         help="create-mpa 时额外执行飞书二维码绑定（默认不绑定）",
@@ -3311,6 +3405,13 @@ def execute(argv: list[str] | None = None) -> None:
         help="兼容旧命令；原生记录不可读时默认使用 Main 路由复验",
     )
     args = cli.parse_args(argv)
+    if args.new and args.command != "bind-feishu":
+        cli.error("--new 仅适用于 bind-feishu")
+    if args.binding_type and not (
+        args.command == "bind-feishu"
+        or (args.command == "create-mpa" and args.bind_feishu)
+    ):
+        cli.error("--binding-type 仅适用于 bind-feishu 或 create-mpa --bind-feishu")
     config_file = configure_paths()
 
     if args.dry_run:
@@ -3418,7 +3519,13 @@ def execute(argv: list[str] | None = None) -> None:
                 json_output=args.json_output,
             )
         elif args.command == "bind-feishu":
-            step_bind_feishu(client, state, json_output=args.json_output)
+            step_bind_feishu(
+                client,
+                state,
+                new=args.new,
+                binding_type=args.binding_type,
+                json_output=args.json_output,
+            )
         elif args.command == "verify-worker":
             step_verify_worker(client, state, json_output=args.json_output)
         elif args.command == "create-session":
@@ -3468,7 +3575,12 @@ def execute(argv: list[str] | None = None) -> None:
                 json_output=args.json_output,
             )
             if args.bind_feishu:
-                step_bind_feishu(client, state, json_output=args.json_output)
+                step_bind_feishu(
+                    client,
+                    state,
+                    binding_type=args.binding_type,
+                    json_output=args.json_output,
+                )
             if not args.skip_verify:
                 step_verify_worker(client, state, json_output=args.json_output)
             emit(

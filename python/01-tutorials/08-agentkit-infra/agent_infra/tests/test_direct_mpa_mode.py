@@ -539,6 +539,14 @@ class DirectMpaModeTests(unittest.TestCase):
             ]
             mpa.step_bind_feishu(client, state)
         self.assertEqual(
+            http.return_value.request.call_args_list[0],
+            call(
+                "POST",
+                "/api/v1/channels/feishu/bindings",
+                {"domain": "feishu", "bindingType": "shared"},
+            ),
+        )
+        self.assertEqual(
             agentkit.call_args_list,
             [
                 call("GetRuntime", {"RuntimeId": "rt-1"}),
@@ -547,6 +555,153 @@ class DirectMpaModeTests(unittest.TestCase):
             ],
         )
         self.assertEqual(state["resources"]["feishu_binding"]["status"], "BOUND")
+
+    def test_feishu_add_bot_resumes_pending_and_lists_each_app_once(self) -> None:
+        client = mpa_client.VolcServiceClient(_fake_config().control)
+        state = self._new_state(client)
+        state["resources"].update(
+            runtime={"id": "rt-1", "status": "Ready"},
+            feishu_binding={"id": "qr-1", "app_id": "app-1", "status": "BOUND"},
+        )
+        runtime = {"RuntimeId": "rt-1", "Status": "Ready", "GatewayInstanceId": "g-1"}
+        im = {"Status": "RUNNING", "IMGatewayId": "im-1"}
+        native = {
+            "RuntimeId": "rt-1",
+            "IMChannels": [
+                {
+                    "ChannelType": "Feishu",
+                    "ChannelConfig": {"Feishu": {"AppId": app_id}},
+                    "BindingId": "binding-" + app_id,
+                    "IMChannelResourceId": "im-" + app_id,
+                }
+                for app_id in ("app-1", "app-2")
+            ],
+        }
+        bound = {"status": "BOUND", "appId": "app-2", "bindingType": "private"}
+        diag = {
+            "appId": "app-2",
+            "gatewayConfigured": True,
+            "routeConfigured": True,
+            "missingConfiguration": [],
+        }
+        with (
+            patch.object(
+                client,
+                "call_agentkit",
+                side_effect=[runtime, im] + [runtime, im, native] * 4,
+            ),
+            patch.object(mpa, "MpaRuntimeClient") as http,
+            patch.object(mpa.webbrowser, "open") as opened,
+            patch.object(mpa, "emit") as emit,
+        ):
+            request = http.return_value.request
+            request.side_effect = [
+                {"id": "qr-2"},
+                TimeoutError("连接中断"),
+                {"status": "PENDING", "qrCodeImage": "data:image/png;base64,AA=="},
+                bound,
+                diag,
+                bound,
+                diag,
+                {"id": "qr-3"},
+                bound,
+                diag,
+                {"id": "qr-4"},
+                {"status": "BOUND", "appId": "app-3", "bindingType": "shared"},
+                {**diag, "appId": "app-3"},
+            ]
+            with self.assertRaises(TimeoutError):
+                mpa.step_bind_feishu(client, state, new=True, binding_type="private")
+            saved = mpa.load_state()
+            self.assertNotIn("app_id", saved["resources"]["feishu_binding"])
+            self.assertEqual(
+                saved["resources"]["feishu_binding"]["binding_type"], "private"
+            )
+            mpa.step_bind_feishu(client, saved, new=True)
+            qr_path = mpa.STATE_DIR / "feishu-bind.html"
+            opened.assert_called_once_with(qr_path.as_uri())
+            self.assertFalse(qr_path.exists())
+            mpa.step_bind_feishu(client, mpa.load_state())
+            self.assertEqual(
+                request.call_args_list.count(
+                    call("GET", "/api/v1/channels/feishu/bindings/qr-2")
+                ),
+                4,
+            )
+            mpa.step_bind_feishu(
+                client, mpa.load_state(), new=True, binding_type="private"
+            )
+            saved = mpa.load_state()
+            self.assertEqual(
+                saved["resources"]["feishu_binding"]["account_resource"], "im-app-2"
+            )
+            mpa.step_bind_feishu(client, saved, new=True)
+            self.assertEqual(
+                [
+                    c.args[2]["bindingType"]
+                    for c in request.call_args_list
+                    if c.args[0] == "POST"
+                ],
+                ["private", "private", "shared"],
+            )
+            mpa.step_status(mpa.load_state(), json_output=True)
+            bots = [
+                row
+                for row in emit.call_args.kwargs["resources"]
+                if row["resource"] == "feishu_binding"
+            ]
+            self.assertEqual(
+                [(row["name"], row["id"], row["binding_type"]) for row in bots],
+                [
+                    ("app-1", "qr-1", "shared"),
+                    ("app-2", "qr-3", "private"),
+                    ("app-3", "qr-4", "shared"),
+                ],
+            )
+
+    def test_feishu_new_preserves_previous_bot_on_failure_and_expiration(self) -> None:
+        client = mpa_client.VolcServiceClient(_fake_config().control)
+        state = self._new_state(client)
+        state["resources"]["runtime"] = {"id": "rt-1"}
+        first = {"id": "qr-1", "status": "BOUND"}
+        state["resources"]["feishu_binding"] = first
+        with (
+            patch.object(
+                mpa, "_get_ready_runtime", return_value={"GatewayInstanceId": "g-1"}
+            ),
+            patch.object(
+                client,
+                "call_agentkit",
+                return_value={"Status": "RUNNING", "IMGatewayId": "im-1"},
+            ),
+            patch.object(mpa, "MpaRuntimeClient") as http,
+        ):
+            request = http.return_value.request
+            with self.assertRaisesRegex(RuntimeError, "缺少 app_id"):
+                mpa.step_bind_feishu(client, state, new=True)
+            request.assert_not_called()
+            first["app_id"] = "app-1"
+            with self.assertRaisesRegex(RuntimeError, "--new"):
+                mpa.step_bind_feishu(client, state, binding_type="private")
+            request.side_effect = [
+                {"id": "qr-2"},
+                {"status": "FAILED"},
+                {"id": "qr-3"},
+                {"status": "EXPIRED"},
+                {"id": "qr-4"},
+                TimeoutError("连接中断"),
+            ]
+            with self.assertRaisesRegex(RuntimeError, "FAILED"):
+                mpa.step_bind_feishu(client, state, new=True)
+            with self.assertRaises(TimeoutError):
+                mpa.step_bind_feishu(client, mpa.load_state())
+            resources = mpa.load_state()["resources"]
+            self.assertEqual(resources["previous_feishu_bindings"], {"app-1": first})
+            self.assertEqual(resources["feishu_binding"]["id"], "qr-4")
+            with self.assertRaisesRegex(RuntimeError, "请先完成当前 shared"):
+                mpa.step_bind_feishu(
+                    client, mpa.load_state(), new=True, binding_type="private"
+                )
 
     def test_feishu_binding_uses_main_when_native_record_is_unavailable(self) -> None:
         client = Mock()
@@ -1913,20 +2068,43 @@ class DirectMpaModeTests(unittest.TestCase):
                     "create-mpa",
                     "--disable-openviking",
                     "--bind-feishu",
+                    "--binding-type",
+                    "private",
                     "--allow-main-diagnostics-fallback",
                     "--skip-verify",
                 ]
             )
             ov_mock.assert_called_once()
             self.assertFalse(ov_mock.call_args.args[3]["openviking_enabled"])
-            bind_mock.assert_called_once()
+            bind_mock.assert_called_once_with(
+                ANY, state_mock.return_value, binding_type="private", json_output=False
+            )
             verify_mock.assert_not_called()
 
             bind_mock.reset_mock()
             mpa.execute(["bind-feishu"])
             bind_mock.assert_called_once_with(
-                ANY, state_mock.return_value, json_output=False
+                ANY,
+                state_mock.return_value,
+                new=False,
+                binding_type=None,
+                json_output=False,
             )
+            bind_mock.reset_mock()
+            mpa.execute(["bind-feishu", "--new", "--binding-type", "private"])
+            bind_mock.assert_called_once_with(
+                ANY,
+                state_mock.return_value,
+                new=True,
+                binding_type="private",
+                json_output=False,
+            )
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                mpa.execute(["cleanup", "--new"])
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                mpa.execute(["create-mpa", "--binding-type", "private"])
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                mpa.execute(["bind-feishu", "--binding-type", "invalid"])
 
     def test_session_store_create_and_resume_without_connection_secrets(self):
         config = _fake_config()
@@ -2676,6 +2854,63 @@ class DirectMpaModeTests(unittest.TestCase):
         delete_pg.assert_called_once_with("ws-1")
         self.assertTrue(mpa.load_state()["cleaned"])
         self.assertFalse(mpa.secrets_store().path.exists())
+
+    def test_cleanup_unbinds_each_owned_feishu_bot_before_runtime_deletion(
+        self,
+    ) -> None:
+        client = mpa_client.VolcServiceClient(_fake_config().control)
+        state = self._new_state(client)
+        private = {"status": "BOUND", "owned": True, "binding_type": "private"}
+        state["resources"].update(
+            runtime={"id": "rt-1", "status": "Ready"},
+            previous_feishu_bindings={
+                "one": {**private, "app_id": "one", "account_resource": "im-1"},
+                "external": {**private, "app_id": "external", "owned": False},
+                "gone": {**private, "app_id": "gone"},
+            },
+            feishu_binding={**private, "app_id": "two"},
+        )
+        with (
+            patch.object(client, "call_agentkit", return_value={"Status": "Deleted"}),
+            patch.object(mpa, "MpaRuntimeClient") as http,
+            patch.object(mpa, "emit") as events,
+        ):
+            request = http.return_value.request
+            request.side_effect = [
+                RuntimeError("解绑超时"),
+                {"channels": []},
+                {
+                    "channels": [
+                        {"channel": "feishu", "appId": "one", "imGatewayUuid": "im-1"},
+                        {"channel": "feishu", "appId": "two", "imGatewayUuid": "im-2"},
+                    ]
+                },
+                {},
+            ]
+            mpa.step_cleanup(client, state)
+            self.assertEqual(
+                request.call_args_list,
+                [
+                    call(
+                        "DELETE",
+                        "/api/v1/channels?channel=feishu&appId=one&accountResource=im-1",
+                        allowed=(404,),
+                    ),
+                    call("GET", "/api/v1/channels"),
+                    call("GET", "/api/v1/channels"),
+                    call(
+                        "DELETE",
+                        "/api/v1/channels?channel=feishu&appId=two&accountResource=im-2",
+                        allowed=(404,),
+                    ),
+                ],
+            )
+            self.assertEqual(
+                sum(c.args[0] == "warning" for c in events.call_args_list), 2
+            )
+        resources = mpa.load_state()["resources"]
+        self.assertEqual(resources["feishu_binding"]["status"], "deleted")
+        self.assertEqual(resources["runtime"]["status"], "deleted")
 
     def test_cleanup_continues_after_feishu_unbind_warning(self) -> None:
         for error in (None, RuntimeError("解绑请求超时")):
