@@ -1,0 +1,4 @@
+interface:
+  display_name: "BytePlus Messaging"
+  short_description: "Prepare your first international SMS with guided setup"
+  default_prompt: "Use $byted-byteplus-messaging-assistant to help me prepare my first international SMS and explain what I need to finish before sending."

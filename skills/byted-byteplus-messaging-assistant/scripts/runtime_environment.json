@@ -1,0 +1,53 @@
+{
+  "environment": "prod",
+  "api_endpoint": "sms.byteplusapi.com",
+  "service": "volcSMS",
+  "region": "ap-singapore-1",
+  "console_url": "https://console.byteplus.com/sms",
+  "onboarding_document": "https://docs.byteplus.com/en/docs/byteplus-sms/docs-activating-byteplus-sms",
+  "signin_endpoint": "https://signin.byteplus.com",
+  "login_region": "ap-southeast-1",
+  "sts_endpoint": "sts.ap-southeast-1.byteplusapi.com",
+  "sts_region": "ap-southeast-1",
+  "onboarding_console_url": "https://console.byteplus.com/sms/setting/",
+  "common_buy_urls": {
+    "all": "https://console.byteplus.com/common-buy/sms_intl%7C%7Cct99abfog65trua9i360",
+    "sms": "https://console.byteplus.com/common-buy/sms_intl%7C%7C7291580783171539244",
+    "whatsapp": "https://console.byteplus.com/common-buy/Whatsapp_SMS%7C%7C7291580783171539244"
+  },
+  "action_versions": {
+    "CheckForeignPhoneNum": "2026-01-01",
+    "GetSmsSendLogDetail": "2026-01-01",
+    "GetSmsMsgCount": "2026-01-01",
+    "GetSubAccountListForAgent": "2026-01-01",
+    "GetSubAccountDetail": "2026-01-01",
+    "SendSms": "2026-01-01",
+    "ListAllSmsProduct": "2026-01-01",
+    "ActivateSmsProductInOneStep": "2026-01-01",
+    "GetWabaAccountList": "2026-01-01",
+    "GetSubAccountWaFromNumberList": "2026-01-01",
+    "GetChannelTemplateList": "2026-01-01",
+    "ListSmsSendLogForAgent": "2026-01-01",
+    "GetWhatsappSendLog": "2026-01-01",
+    "GetTotalSendCountStat": "2026-01-01",
+    "GetWhatsappStatistic": "2026-01-01",
+    "GetChannelTemplateDetail": "2026-01-01",
+    "GetTemplateLanguageList": "2026-01-01",
+    "CheckChannelTemplateLanguageDup": "2026-01-01",
+    "ApplyChannelTemplate": "2026-01-01",
+    "EditChannelTemplate": "2026-01-01",
+    "GetBatchTaskList": "2026-01-01",
+    "GetBatchTaskDetail": "2026-01-01",
+    "SetBatchTask":
+      "2026-01-01",
+    "ConsentBatchTask":
+      "2026-01-01",
+    "DeleteBatchTask":
+      "2026-01-01",
+    "TemplateUploadDemo": "2026-01-01",
+    "UploadFile": "2026-01-01",
+    "GetFilePublicTosURL": "2026-01-01"
+  },
+  "language": "en",
+  "api_verification": "All 28 business actions target 2026-01-01. See references/interface-status.md for dated live-test coverage, current limitations and the distinction between API acceptance, review and delivery. No fallback to older versions."
+}

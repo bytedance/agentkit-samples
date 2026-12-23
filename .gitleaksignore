@@ -1,0 +1,23 @@
+# BytePlus 消息助手的 WhatsApp 预览使用 Marked 解析 Markdown。
+# 下列指纹对应源码及两份发布文件中的同一解析方法，更新前端产物时需重新核对行号。
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_template.js:token-transformer-id-pattern:1
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_template.js:token-transformer-id-pattern:29
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_template.js:token-transformer-id-pattern:30
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_template.js:token-transformer-id-pattern:31
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_template.js:token-transformer-id-pattern:33
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_template.js:token-transformer-id-pattern:35
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_template.js:token-transformer-id-pattern:37
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_template.js:token-transformer-id-pattern:39
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_template.js:token-transformer-id-pattern:58
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_template.js:token-transformer-id-pattern:83
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_text.jsx:token-transformer-id-pattern:17
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_view.js:token-transformer-id-pattern:1
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_view.js:token-transformer-id-pattern:29
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_view.js:token-transformer-id-pattern:30
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_view.js:token-transformer-id-pattern:31
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_view.js:token-transformer-id-pattern:33
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_view.js:token-transformer-id-pattern:35
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_view.js:token-transformer-id-pattern:37
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_view.js:token-transformer-id-pattern:39
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_view.js:token-transformer-id-pattern:58
+skills/byted-byteplus-messaging-assistant/assets/whatsapp_view.js:token-transformer-id-pattern:69

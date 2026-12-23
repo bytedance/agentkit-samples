@@ -1,0 +1,38 @@
+:root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;color:#1d2129;background:#f7f8fa}
+body{margin:0}.sms-page{max-width:1120px;margin:32px auto;padding:28px 32px;background:#fff;border:1px solid #e5e6eb;border-radius:12px}
+.sms-brand{color:#1664ff;font-size:13px;font-weight:600;margin:0 0 8px}.sms-page h1{font-size:22px;font-weight:600;margin:0 0 8px}
+.sms-header-bar{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:12px}
+.sms-header-bar .sms-brand{margin:0}.sms-header-bar .arco-radio-group{flex-shrink:0}
+.sms-subtitle,.sms-account{font-size:13px;color:#86909c;line-height:1.7}.sms-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:48px;margin-top:24px}
+.sms-page .arco-form-item-label-col>label{font-size:14px}.sms-page .arco-form-item{margin-bottom:24px}.sms-page .arco-form-message{color:#f53f3f}
+.sms-note{font-size:12px;color:#86909c;line-height:1.8;margin:8px 0;overflow-wrap:anywhere}
+.sms-tips{padding-left:18px;font-size:12px;color:#86909c;line-height:1.9}.sms-tips li{padding-left:4px;margin:6px 0}.sms-tips li::marker{color:#1664ff}
+.sms-preview{position:sticky;top:24px;align-self:start}.sms-preview h2{font-size:14px;font-weight:500;margin:0 0 16px;color:#4e5969}
+.sms-phone{border:7px solid #e5e6eb;border-radius:32px;min-height:410px;background:#f7f8fa;padding:24px 16px}
+.sms-contact{text-align:center;font-size:13px;color:#86909c;border-bottom:1px solid #e5e6eb;padding:10px 0 20px;margin-bottom:24px}
+.sms-bubble{white-space:pre-wrap;overflow-wrap:anywhere;background:#fff;border:1px solid #e5e6eb;border-radius:12px;padding:14px;line-height:1.8;font-size:13px}
+.sms-actions{display:flex;gap:12px;margin-top:24px}
+.template-result{max-width:720px;margin:32px auto 8px;border:1px solid #e5e6eb;border-radius:12px;overflow:hidden}
+.template-result-heading{display:flex;align-items:flex-start;gap:18px;padding:28px;background:#f4f8ff;border-bottom:1px solid #e5e6eb}
+.template-result-icon{display:grid;place-items:center;width:44px;height:44px;flex-shrink:0;border-radius:50%;background:#1664ff;color:white;font-size:24px}
+.template-result-heading h2{font-size:20px;line-height:1.5;margin:0 0 6px}
+.template-result-heading p,.template-result-next p{margin:0;font-size:13px;line-height:1.8;color:#4e5969}
+.template-result-fields{padding:12px 28px;margin:0}
+.template-result dl>div{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;padding:12px 0}
+.template-result dt{font-size:13px;color:#86909c}
+.template-result dd{font-size:14px;line-height:1.6;margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.template-result-status{display:inline-block;background:#f2f3f5;border-radius:4px;padding:2px 8px;font-size:12px;color:#4e5969}
+.template-result-next{margin:0 28px 24px;padding:16px;background:#f7f8fa;border-radius:8px}
+.template-result-next strong{display:block;font-size:13px;margin-bottom:4px}
+.template-result-details{border-top:1px solid #e5e6eb;padding:16px 28px;color:#4e5969}
+.template-result-details summary{cursor:pointer;font-size:13px;width:fit-content}
+.template-result-details summary:focus-visible{outline:2px solid #1664ff;outline-offset:4px}
+.template-result-details dl{margin:12px 0}
+.template-result-details dd{font-family:ui-monospace,monospace;font-size:12px}
+.template-result-copy{margin-left:12px;font-size:12px}
+.template-result-footer{display:flex;align-items:center;gap:16px;padding:20px 28px;border-top:1px solid #e5e6eb}
+.template-result-footer span{color:#86909c;font-size:12px;line-height:1.6}
+.template-result.is-unknown .template-result-heading{background:#fff8eb}
+.template-result.is-unknown .template-result-icon{background:#d48806}
+@media(max-width:520px){.template-result{margin-top:24px}.template-result-heading{padding:20px;gap:12px}.template-result-heading h2{font-size:18px}.template-result-fields,.template-result-details{padding:12px 20px}.template-result dl>div{grid-template-columns:1fr;gap:4px}.template-result-next{margin:0 20px 20px}.template-result-footer{padding:20px;align-items:flex-start}}
+@media(max-width:760px){.sms-page{margin:0;padding:20px;border:0;border-radius:0}.sms-layout{grid-template-columns:1fr;gap:24px}.sms-preview{position:static}.sms-phone{min-height:180px}}

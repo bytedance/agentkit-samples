@@ -1,0 +1,12 @@
+.batch-page .sms-layout{grid-template-columns:minmax(0,1fr) 300px;gap:40px}
+.batch-inline{display:flex;gap:12px;align-items:center}.batch-inline>.arco-input-wrapper{flex:1}
+.batch-upload{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.batch-upload-extra p{margin:0;text-align:left;line-height:1.8;overflow-wrap:anywhere}
+.batch-schedule{display:grid;grid-template-columns:130px minmax(0,1fr);gap:12px}
+.batch-page h2{font-size:16px;font-weight:600;margin:24px 0 20px}
+.batch-page .sms-preview h2{font-size:14px;font-weight:500;margin:0 0 16px}
+.batch-logs{margin:12px 0;padding:16px;background:#f7f8fa;border-radius:8px;font-size:12px;line-height:1.9;overflow-wrap:anywhere}
+.batch-logs dl{display:grid;grid-template-columns:120px 1fr;gap:8px;margin:12px 0 0}
+.batch-logs dt,.batch-logs dd{margin:0}.batch-logs dt{color:#86909c}.batch-logs dd{white-space:pre-wrap}
+.batch-sample{margin:12px 0}.batch-notice{margin:16px 0}.batch-file-note{color:#4e5969}
+@media(max-width:760px){.batch-page .sms-layout{grid-template-columns:1fr}.batch-schedule{grid-template-columns:120px minmax(0,1fr)}}

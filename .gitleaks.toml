@@ -21,6 +21,17 @@ id = "token-transformer-id-pattern"
 description = "Tokenizer/Transformer/Token ID patterns"
 regex = '''(tokenizer|transformer|token_id|tokenid|attention_head).{0,20}'''
 
+    [[rules.allowlists]]
+    description = "BytePlus 消息助手的 21 条 Marked 误报指纹声明"
+    condition = "AND"
+    paths = ['''^\.gitleaksignore$''']
+    regexTarget = "line"
+    regexes = [
+        '''(?m)^skills/byted-byteplus-messaging-assistant/assets/whatsapp_template\.js:token-transformer-id-pattern:(1|29|30|31|33|35|37|39|58|83)$''',
+        '''(?m)^skills/byted-byteplus-messaging-assistant/assets/whatsapp_view\.js:token-transformer-id-pattern:(1|29|30|31|33|35|37|39|58|69)$''',
+        '''(?m)^skills/byted-byteplus-messaging-assistant/assets/whatsapp_text\.jsx:token-transformer-id-pattern:17$''',
+    ]
+
 [[rules]]
 id = "aws-style-key-pattern"
 description = "AWS-style key pattern"

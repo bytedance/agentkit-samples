@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BytePlus Messaging</title><link rel="stylesheet" href="/form.css"><script src="/i18n.js" defer></script><script src="/form.js" defer></script></head>
+<body><main><header><p class="brand">BytePlus Messaging</p><h1 id="title">Loading private form</h1>
+<p>Choose your resources, enter the details, and review before submitting.</p><p id="account"></p>
+<label for="page-locale">Language / 语言</label>
+<select id="page-locale"><option value="zh-CN">中文</option><option value="en" selected>English</option></select></header>
+<form id="editor"><div id="fields"></div><div id="file-section" hidden><label for="recipients">Recipient CSV</label>
+<input type="file" id="recipients" accept=".csv,text/csv" hidden><div class="file-picker"><button id="choose-file" type="button" class="secondary">Choose CSV file</button><span id="file-name">No file selected</span></div><p>Use the current template's CSV example. Include country codes in E.164 format, such as +14155550123.</p></div>
+<div class="actions"><button id="review" type="submit" disabled>Review</button><button id="cancel" type="button" class="secondary">Cancel</button></div></form>
+<p id="status" role="status"></p><section id="preview-section" hidden><h2>Private preview</h2>
+<div id="preview"></div>
+<label class="confirmation"><input type="checkbox" id="confirmed"> I confirm the recipients, content, resources, and timing shown above.</label>
+<button id="submit" type="button" disabled>Confirm and submit</button></section><pre id="result" hidden></pre>
+</main></body></html>
