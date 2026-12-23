@@ -11,7 +11,7 @@ byted-supabase-cli ai-gateway status --workspace-id <workspace-id>
 byted-supabase-cli ai-gateway models list --workspace-id <workspace-id> -o json
 ```
 
-调用类命令需要 Bearer Token，可以使用 `--token`、`--token-env`，或环境变量 `AI_GATEWAY_TOKEN`。也支持 `SUPABASE_SERVICE_ROLE_KEY` 和 `SUPABASE_ACCESS_TOKEN`。模型列表可能变化，接入前应以 `models list` 返回结果为准。
+调用类命令需要 Bearer Token，可以使用 `--token`、`--token-env`，或环境变量 `AI_GATEWAY_TOKEN`。也支持 `SUPABASE_PAT`、`SUPABASE_SERVICE_ROLE_KEY` 和 `SUPABASE_ACCESS_TOKEN`（按这个顺序取第一个非空的）；用户提供的是 PAT 时设置 `SUPABASE_PAT` 即可，read_only 的 PAT 只能查看状态、模型、配额和用量，不能调用模型。模型列表可能变化，接入前应以 `models list` 返回结果为准。
 
 常用环境变量：
 

@@ -70,26 +70,20 @@ byted-supabase-cli projects api-keys \
   -o json
 ```
 
-把 `SUPABASE_ANON_KEY`、`SUPABASE_EMAIL` 和 `SUPABASE_PASSWORD` 写入 `.env`。示例会自动执行 `注册 → 登录 → 创建 Sandbox`。如果项目开启了邮箱确认，请先在 Auth 中确认这个测试账号。
+在当前 shell 中设置 `SUPABASE_ANON_KEY`、`SUPABASE_EMAIL` 和 `SUPABASE_PASSWORD`。示例会自动执行 `注册 → 登录 → 创建 Sandbox`。如果项目开启了邮箱确认，请先在 Auth 中确认这个测试账号。
 
-如果调用方已经有用户 session，也可以只设置 `SUPABASE_ACCESS_TOKEN`，跳过注册和登录；此时不需要邮箱密码。不要提交 `.env`、打印 access token 或将 token 发送到聊天中。
+如果调用方已经有用户 session，也可以只设置 `SUPABASE_ACCESS_TOKEN`，跳过注册和登录；此时不需要邮箱密码。不要打印 access token 或将 token 发送到聊天中。
 
-### 4. 写入 `.env`
+### 4. 设置环境变量
 
 ```bash
 cd skills/byted-supabase/examples/hello-world-python
-cp .env.example .env
+export SUPABASE_ANON_KEY="<anon-key>"
+export SUPABASE_EMAIL="<test-email>"
+export SUPABASE_PASSWORD="<test-password>"
 ```
 
-把 `.env` 中的两个占位符替换为上面得到的值，然后加载：
-
-```bash
-set -a
-source .env
-set +a
-```
-
-`.env` 只用于本地测试，不能提交到 Git。
+如果已有用户 session，也可以改为设置 `SUPABASE_ACCESS_TOKEN`，不再设置邮箱和密码。
 
 ## 安装
 
@@ -108,11 +102,6 @@ python -m pip install -e .
 ## 配置并运行
 
 ```bash
-cp .env.example .env
-# 编辑 .env，填入真实值
-set -a
-source .env
-set +a
 python main.py
 ```
 

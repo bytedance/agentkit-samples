@@ -52,7 +52,7 @@ metadata:
 暂停后的实例**无法靠客户 IO / 访问流量自动唤醒**（这与分支休眠的「访问即唤醒」**本质不同**）——整个 workspace 及其下**所有分支**停服，REST / Auth / Storage / 直连 DB **全部不可达**，必须由人**手动** `projects start` 才能恢复。因此执行 `projects stop` 前**必须**：
 > 1. **向用户明确复述影响并取得二次确认**——「这会停掉整个 workspace `<ref>`，期间客户业务完全不可用、且不会自动恢复，确认吗？」
 > 2. **核对目标 `ref` 无误**，绝不停错 workspace；
-> 3. **绝不**把它当作「重启 / 休眠 / 省资源」的手段——workspace 休眠/唤醒用 `projects sleep`/`projects wake`，算力重启/自动休眠配置用 `computes restart`/`projects settings`，二者都**不会**等同于 workspace 暂停。
+> 3. **绝不**把它当作「重启 / 休眠 / 省资源」的手段——workspace 休眠/唤醒用 `projects sleep`/`projects wake`，算力重启/默认自动休眠配置用 `branches restart`/`projects settings default-compute`，二者都**不会**等同于 workspace 暂停。
 >
 > （`projects delete` 同属不可逆高危操作，同样需先确认。）
 
@@ -114,6 +114,8 @@ byted-supabase-cli <command> --help  # 任何子命令都可加 --help 看参数
 
 **方式 1 · CLI 配置 / 登录（推荐）**
 
+> **计费提示**。引导用户登录或配置火山账号前，先告知用户，开通并使用 Supabase 服务（通用算力、数据库、存储、大模型等）后，将按实际用量对其火山账户扣费。向用户提供 [Supabase 计费项及价格](https://docs.volcengine.com/docs/aidap/billing-items-and-prices?lang=zh)。
+
 ```bash
 byted-supabase-cli login --region cn-beijing   # 1a. 浏览器 OAuth 登录（最省事，缓存临时 STS 凭据）；其他地域替换 cn-beijing
 byted-supabase-cli configure set --access-key <AK> --secret-key <SK>   # 1b. 或用 AK/SK 写入默认 profile，可选 [--region <region>]
@@ -139,6 +141,26 @@ export VOLCENGINE_SESSION_TOKEN=<token>    # 可选：使用临时凭据时才�
 
 **鉴权自检**：能成功跑通 `byted-supabase-cli projects list` 即说明凭据 + region 可用。
 
+**用 PAT 访问分支（可选）**
+
+PAT 是分支的个人访问令牌，以 `sbp_` 开头，只在创建它的分支上有效，能做什么取决于创建时选的权限。用户提供 PAT 时按下面两种情况使用，不要再索要 service-role key：
+
+- **已有火山账号登录态**：设置环境变量 `SUPABASE_PAT`，命令照常带 `--workspace-id`（必要时 `--branch-id`）。CLI 仍用火山凭据定位 workspace 和分支，访问分支的数据面命令（`db query`、`gen types`、`functions`、`storage`、`secrets`、`auth` 等）改用 PAT，不再读取该分支的 service-role key。`projects`、`branches`、`computes` 等管理命令不受影响。
+
+  ```bash
+  SUPABASE_PAT=<pat> byted-supabase-cli db query "select 1" --workspace-id ws-...
+  ```
+
+- **只有分支 URL 和 PAT、没有火山账号**：用 `byted-supabase-cli link --supabase-url <url> --personal-access-token <pat>` 绑定分支，之后按分支 URL + Key 方式操作；这时管理命令不可用。
+
+使用规则：
+
+- PAT 按 service-role key 同级保管：不回显、不写入日志、仓库和前端代码；前端仍然使用 anon key。
+- 不以 `sbp_` 开头的值会被 CLI 在本地拒绝。
+- `scoped_access_token_*` 错误都与 PAT 有关，CLI 会附带提示：401 `..._invalid`（不属于这个分支或已删除）、401 `..._expired`（已过期）、403 `..._forbidden`（权限不包含这次操作）、503 `..._policy_not_ready`（分支还在加载，等几秒重试）。
+- 403 时向用户说明哪条命令被拒绝，由用户换一个权限足够的 PAT 或去掉 `SUPABASE_PAT` 改用账号权限；不要自行绕过。
+- PAT 不能用来创建、查看或删除 PAT。
+
 > ⛔ **权限被拒（`AccessDenied` / 无权限）**：多为 IAM 授权不足（非 AK/SK/region 问题，别重配凭据），**切勿编造策略名/权限项/控制台 URL**；主账号 vs 子账号分流、授权路径与官方文档见 [`references/iam-permission-guide.md`](references/iam-permission-guide.md)。
 
 ## 目标定位（workspace / branch）
@@ -153,7 +175,7 @@ export VOLCENGINE_SESSION_TOKEN=<token>    # 可选：使用临时凭据时才�
 
 1. 先执行 `byted-supabase-cli link status -o json`，读 `type` 字段确认当前是火山账号方式（`management`）还是分支 URL + Key 方式（`solo`）。
 2. **Workspace 模式**：确认 `workspace_id`（必要时 `branch_id`），优先执行只读查询（如 `projects list`、`db query "select ..."`）。
-3. **分支 URL + Key 方式**：确认已 link 的 Supabase URL；根据操作需要确认 anon key、service-role key 或 database URL 是否已配置，优先执行只读查询（如 `storage buckets list`、`functions list`、`auth config get`）。
+3. **分支 URL + Key 方式**：确认已 link 的 Supabase URL；根据操作需要确认 anon key、service-role key（或 PAT，`pat_configured`）或 database URL 是否已配置，优先执行只读查询（如 `storage buckets list`、`functions list`、`auth config get`）。
 4. 需要变更时再执行写操作；破坏性操作（删除/停机）在非交互环境需加 `--yes`，**执行前向用户确认**。⛔ 尤其 Workspace 模式的 `projects stop`（暂停 workspace）属高危红线——客户业务会彻底停服且无法靠 IO 自动唤醒，务必先二次确认（见[核心原则 5](#核心原则)）。
 5. 变更后**再次查询**确认结果已生效（对应[核心原则 2](#核心原则)）。
 
@@ -167,8 +189,7 @@ export VOLCENGINE_SESSION_TOKEN=<token>    # 可选：使用临时凭据时才�
 |------|------|
 | 列出 workspace | `projects list` |
 | workspace 详情 / 概览 | `projects list --workspace-id ws-... --detail` ／ `projects overview` |
-| 创建 workspace | `projects create <name>`（region 走全局/env/profile）。**创建成功后必须主动说明休眠超时并非阻塞询问**，见下方「💤 休眠超时」 |
-| 配置算力自动休眠 | `projects settings compute <ref> --min-cu <n> --max-cu <n> [--suspend-timeout-seconds <秒>]`（底层 ModifyComputeSettings；**设置算力自动休眠超时用 `--service-type Supabase --min-cu 0.5`**，见下方💤）。该命令只修改配置，不会立即让 workspace 或 compute 进入休眠。 |
+| 创建 workspace | `projects create <name> --suspend-timeout-seconds <秒> -o json`（region 走全局/env/profile）。按用户选择显式传入休眠时间。创建成功后转述 CLI 返回的费用及休眠提示 |
 | 立即休眠整个 workspace | `projects sleep --workspace-id <workspace-id> --yes`（底层 SuspendWorkspace；这是 workspace 休眠，不是暂停） |
 | 唤醒休眠 workspace | `projects wake --workspace-id <workspace-id> --yes`（先调用 DescribeWorkspaceEndpoint 获取 `AddressDomain`，再访问一次 Supabase 实例触发唤醒） |
 | ⛔ 暂停 / 恢复**整个 workspace**（停机/开机，**高危**，见[核心原则 5](#核心原则)） | `projects stop --workspace-id <workspace-id>` ／ `projects start --workspace-id <workspace-id>` |
@@ -176,11 +197,40 @@ export VOLCENGINE_SESSION_TOKEN=<token>    # 可选：使用临时凭据时才�
 | 获取 API Keys | `projects api-keys --workspace-id ws-...` |
 | 获取访问地址 / 连接串 | `endpoints list --workspace-id ws-...` ／ `db connection-string --workspace-id ws-...` |
 
-> **💤 休眠超时（SuspendTimeoutSeconds）—— 创建后务必主动说明、非阻塞询问。**
+### 算力配置与运行分支规格
+
+按用户意图区分 workspace 默认/初始配置和已有分支的实际算力。初始配置不需要 branch；运行分支必须明确 workspace 和 branch。服务由命令路径固定，ComputeId 由 CLI 内部解析。
+
+| 用户意图 | CLI 命令 | 主要 OpenAPI | 作用对象 |
+| --- | --- | --- | --- |
+| 查询 Supabase 默认/初始算力 | `projects settings default-compute supabase get` | DescribeWorkspaceDetail | Workspace 的 BaasComputeSettings |
+| 设置 Supabase 默认/初始算力 | `projects settings default-compute supabase set` | ModifyComputeSettings | Workspace 默认 CU 范围，已有分支的 CU 通过 resize 修改 |
+| 查询 Database 默认/初始算力 | `projects settings default-compute database get` | DescribeWorkspaceDetail | Workspace 的 ComputeSettings |
+| 设置 Database 默认/初始算力 | `projects settings default-compute database set` | ModifyComputeSettings | 关联数据库 workspace 的初始配置 |
+| 查询已有分支的 Supabase 算力 | `branches compute supabase get` | DescribeComputes（唯一查询接口） | 指定分支的唯一 Supabase 服务 compute |
+| 扩容/缩容已有分支的 Supabase 算力 | `branches compute supabase resize` | ModifyComputeSpec；另用 get 查询 | 指定分支的 Supabase 服务 compute |
+| 查询已有分支的 Database 算力 | `branches compute database get` | DescribeComputes（唯一查询接口） | 指定分支的唯一数据库 compute |
+| 扩容/缩容已有分支的 Database 算力 | `branches compute database resize` | ModifyComputeSpec；另用 get 查询 | 指定分支的数据库 compute |
+| 重启整个分支 | `branches restart <branch-id>` | RestartBranch | 同时重启该分支的 Supabase 和 Database |
+
+- 默认配置 `get/set` 传 `--workspace-id <ref>`；分支 `get/resize` 还必须传 `--branch-id <br>`，不隐式选择默认分支。
+- `set/resize` 必带 `--min-cu <min> --max-cu <max>`；非交互写入带 `--yes`，预览带 `--dry-run`。Supabase min CU 至少 0.5，Database 至少 0.25；详细范围和请求参数见 [tool-reference](references/tool-reference.md)。
+- 调整 Supabase 默认休眠配置时，按下方步骤查询、修改并回查同一服务。立即休眠使用 `projects sleep`。
+- 运行分支每种服务只有一个 compute；缺失或多个匹配直接报错，不接受 `--compute-id` 选择。`get` 只调用 DescribeComputes，不能将默认配置当作运行规格。
+- `resize` 请求携带从 workspace 读取的 ProjectName、WorkspaceId、解析出的 ComputeId 和两个 CU 参数，输出 ModifyComputeSpec 的 Result；使用同一分支、同一服务的 get 独立核验。`branches restart` 会影响两种服务，不提供服务级 restart。
+
+> **Agent 算力意图路由**：用户说“默认配置”，使用 `projects settings default-compute`；用户说“给 main/生产分支扩容或缩容”，使用 `branches compute ... resize`。只说“给 Supabase 扩容”而服务/分支不明确时，先只读查询并定位目标，不得直接修改默认值代替实际分支扩容。默认 `get` 直接输出对应的官方配置对象：Supabase 取 `Workspace.BaasComputeSettings`，Database 取 `Workspace.ComputeSettings`。分支 `get` 返回 DescribeComputes 响应，从 `Computes` 中读取经校验的唯一服务 compute。`set/resize` 的成功输出对应修改接口的 `Result`，保留其中的官方资源模型及 JSON 字段名。外层请求元数据留在 SDK 层。修改接口成功只表示请求成功，异步变更需要用相同目标的 get 验证范围和服务状态，不能凭退出码 0 声称扩容完成，也不能盲目重复写入。只有 `--dry-run` 返回本地 Preview，包含目标、before/requested 和 API 名称，不调用修改接口。旧 `projects defaults compute`、`projects settings compute` 和顶层 `computes` 已删除，没有兼容入口。
+
+> **重启边界**：只提供 `branches restart <branch-id> --workspace-id <ref> --yes`，重启该分支的 Supabase 服务和数据库服务。没有服务级 restart 或 compute 选择参数。
+
+> **💤 休眠超时（SuspendTimeoutSeconds）**
 > - **含义**：分支算力**无流量自动休眠（scale-to-zero）前的空闲等待秒数**。到点自动休眠，下次访问 exposeURL（或任意请求）即**自动唤醒**（冷启动）——这是「休眠」而**非**「暂停 workspace」（区别见[下方辨析](#分支branch)与[核心原则 5](#核心原则)）。
-> - **取值语义**：`-1` = 显式关闭自动休眠（算力常驻 / 永不休眠）；`0` = 未设置的平台默认（行为上等同常驻）；`300`–`604800` 秒（5 分钟–7 天）= 启用，空闲到点休眠。**新建 workspace 默认不休眠**（`projects list --detail` 显示为 `0`）。想**关闭**已开启的自动休眠就传 `-1`（不是 `0`）。
-> - **修改方式**：`projects settings compute <ref> --service-type Supabase --min-cu 0.5 --max-cu 2 --suspend-timeout-seconds <秒> --yes`。⚠️ 必带 `--yes` + `--min-cu`/`--max-cu`，且 Supabase 服务 min CU 下限 0.5——这几个坑照抄即可，细节见 [tool-reference 的「💤 休眠超时」](references/tool-reference.md)。
-> - **创建后协议（非阻塞）**：`projects create` 成功后，**主动向用户解释**上面的含义并**非阻塞地**提示是否设置休眠超时，可直接用这段话：「关于空闲休眠：当前算力常驻、不会自动休眠—稳定但更耗资源。如果想节省算力，可配置空闲自动休眠时间（再次访问无需手动操作，Supabase 自动唤醒），推荐 1 小时。」**推荐 1 小时（`--suspend-timeout-seconds 3600`）**；用户没回应或表示不需要就保持默认不休眠，**不要因此卡住或阻塞**后续流程。
+> - **创建前告知计费**：向用户说明开通并使用 Supabase 服务后，将按实际用量对火山账户扣费，并提供 [Supabase 计费项及价格](https://docs.volcengine.com/docs/aidap/billing-items-and-prices?lang=zh)。
+> - **创建时必传**：每次执行或重试 `projects create` 前，检查实际命令包含 `--suspend-timeout-seconds`。用户未指定时传 `3600`，空闲满 1 小时后自动休眠。用户指定其他空闲时长时，传对应的 `300`–`604800` 秒。
+> - **算力常驻需确认**：用户要求常驻时，说明即使没有请求，算力也会持续运行并按实际用量扣费，展示计费链接。等用户明确确认后，才使用 `--suspend-timeout-seconds -1` 创建实例。用户未确认时暂停这次创建。
+> - **直接使用 CLI 的默认行为**：省略参数时，CLI 仅为个人版或企业版 Agent Plan 的 Small / Medium 套餐传入 `3600` 秒。普通项目、Agent Plan Large / Max 或套餐规格查询失败时，CLI 将休眠超时留给平台决定。显式传入的值优先。
+> - **修改方式**：先用 `projects settings default-compute supabase get --workspace-id <ref> -o json` 读取当前默认 CU，再用 `projects settings default-compute supabase set --workspace-id <ref> --min-cu <当前最小CU> --max-cu <当前最大CU> --suspend-timeout-seconds <秒> --yes` 修改休眠。只调整休眠时沿用同一服务的 CU。修改后用原 `get` 回查，详见[算力配置与运行分支规格](references/tool-reference.md#算力配置与运行分支规格)。
+> - **创建后提示**：用 `projects create <name> --suspend-timeout-seconds <秒> -o json` 创建成功后，向用户转述 `BillingNotice` 中的计费说明及链接。有 `AutoSuspendBillingNotice` 时一并转述。说明已确认的休眠配置，例如配置为 `3600` 秒时，空闲满 1 小时后自动休眠，再次访问时自动唤醒。用户要求调整休眠设置时再执行修改。
 
 ### AI Gateway
 
@@ -213,10 +263,10 @@ AI Gateway 提供 Workspace 分支的大模型访问、图片生成、Seedance �
 |------|------|
 | 列出 / 创建 / 删除分支 | `branches list` ／ `branches create <name>` ／ `branches delete <branch-id>` |
 | 查看 / 设默认分支 | `branches get <id>` ／ `branches get-default` ／ `branches set-default <id>` |
-| **重启**分支算力（reboot）/ 时间点恢复 | `computes restart <branch-id> [--compute-id <compute-id>]` ／ `branches restore <id> --restore-time <ts>` |
+| **重启**分支算力（reboot）/ 时间点恢复 | `branches restart <branch-id>` ／ `branches restore <id> --restore-time <ts>` |
 
 > **⚠️ 暂停 / 重启 / 休眠 三者别混淆**（最常见的误判）：
-> - **重启**分支算力（"重启""reboot""重启算力"）→ `computes restart <id> [--compute-id <compute-id>]`，底层 `RestartBranch`；**切勿**用 `projects stop` + `projects start` 模拟（那是整个 workspace 停机再开机）。
+> - **重启**分支算力（"重启""reboot""重启算力"）→ `branches restart <id>`，底层 `RestartBranch`；**切勿**用 `projects stop` + `projects start` 模拟（那是整个 workspace 停机再开机）。
 > - **workspace 休眠** = `projects sleep`，调用 `SuspendWorkspace`，让整个 workspace 进入休眠；**不要**用 `projects stop` 代替。
 > - **workspace 唤醒** = `projects wake`，先通过 `DescribeWorkspaceEndpoint` 获取 `AddressDomain`，再访问 Supabase 实例一次触发唤醒；不要用 `projects start`，后者对应显式暂停后的恢复。
 > - **算力自动休眠** = 通过 `projects settings` 设置 `SuspendTimeoutSeconds`，由平台按空闲时间自动执行；这不是算力重启，也不是立即 workspace 休眠。

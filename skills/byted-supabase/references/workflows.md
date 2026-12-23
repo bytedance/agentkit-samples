@@ -15,21 +15,24 @@ byted-supabase-cli projects api-keys --workspace-id ws-xxxx -o json       #    �
 
 ## 1.5 创建 workspace 并按需设置休眠超时
 
+1. 创建前向用户说明 Supabase 服务按实际用量计费，并提供 [Supabase 计费项及价格](https://docs.volcengine.com/docs/aidap/billing-items-and-prices?lang=zh)。执行或重试创建命令时，必须显式传入休眠时间。用户未指定时传 `3600`，分支算力空闲满 1 小时后自动休眠，再次访问时自动唤醒。用户要求算力常驻时，说明即使没有请求也会持续按量扣费，提供计费链接，等用户明确确认后再传 `--suspend-timeout-seconds -1`。用户未确认时暂停创建。
+
 ```bash
-byted-supabase-cli projects create my-project -o json   # 1. 创建（region 走 profile/env，无需重复 --region；默认不休眠，算力常驻）
+byted-supabase-cli projects create my-project --suspend-timeout-seconds 3600 -o json
 ```
 
 > 💡 region **默认走 `login`/`configure` 时写进 profile 的地域**（缺省 `cn-beijing`）。用户没特别指定地域时**不要画蛇添足加 `--region`**；只有用户明确要建到其他地域（如 `cn-shanghai`）才显式加 `--region cn-shanghai`。其余命令同理。
 
-2. **创建成功后**：主动向用户解释 **SuspendTimeoutSeconds（休眠超时）**并**非阻塞地**询问是否设置，可直接用这段话：「关于空时休眠：当前为 0，即算力常驻、不会自动休眠—稳定但更耗资源。如果想节省算力，可配置空闲自动休眠时间（再次访问无需手动操作，Supabase 自动唤醒），推荐 1 小时。」用户没回应或不需要就保持默认，别卡流程。
-3. 用户要设置时（以 1 小时为例）：
+2. **创建成功后**：向用户转述 JSON 中的 `BillingNotice`，保留费用文档链接。有 `AutoSuspendBillingNotice` 时一并转述，并说明已确认的休眠配置。用户未要求调整时保持当前设置并继续。
+3. 用户要求调整已有 workspace 的 Supabase 默认休眠时长时，先读取同一服务的默认算力配置。用返回的两项 CU 提交修改，再执行原查询回查。下例把空闲超时设为 30 分钟。要关闭休眠，使用 `-1`。
 
 ```bash
-# ⚠️ 三个必带项：① --yes（projects settings 是变更操作，非交互/agent 模式缺它直接报
-#    "missing required flag: --yes"）；② --service-type Supabase（休眠作用于用户面的 Supabase 服务）；
-#    ③ --min-cu/--max-cu：Supabase 服务的 min CU 下限是 0.5，必须 ≥0.5（用 0.5/2 即可；
-#    千万别用 `projects list --detail` 查到的 0.25 回填——那是 Database 服务的值，<0.5 会被拒为 InvalidParameter）。
-byted-supabase-cli projects settings ws-xxxx --service-type Supabase --min-cu 0.5 --max-cu 2 --suspend-timeout-seconds 3600 --yes
+byted-supabase-cli projects settings default-compute supabase get --workspace-id ws-xxxx -o json
+# 将 min_cu 和 max_cu 设为上一步返回的 AutoScalingLimitMinCU 和 AutoScalingLimitMaxCU。
+byted-supabase-cli projects settings default-compute supabase set \
+  --workspace-id ws-xxxx --min-cu "$min_cu" --max-cu "$max_cu" \
+  --suspend-timeout-seconds 1800 --yes
+byted-supabase-cli projects settings default-compute supabase get --workspace-id ws-xxxx -o json
 ```
 
 如果用户要求**立即休眠整个 workspace**，使用独立的 `SuspendWorkspace` 动作，不要调用 `projects stop`：

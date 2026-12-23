@@ -1,153 +1,201 @@
 # 命令速查（byted-supabase-cli）
 
-本 Skill 通过 `byted-supabase-cli` 实现全部能力。本文给出**动作 → CLI 命令**的完整映射，以及若干没有专用子命令、需用 `db query` 跑 SQL 实现的能力的等价 SQL。
-
-> 命令名统一写作 `byted-supabase-cli`；若已别名为 `supabase` 则等价。任何子命令加 `--help` 可查看完整参数。
->
-> 📖 命令/参数随版本变化，不确定时先查火山在线文档（[新功能发布记录](https://www.volcengine.com/docs/87275/2105759?lang=zh)、[API 列表](https://www.volcengine.com/docs/87275/2105871?lang=zh)）或 `--help`，不要凭记忆猜。完整文档链接见 SKILL.md「在线文档」。
+本 Skill 通过 `byted-supabase-cli` 执行操作。下表按用户场景列出当前命令、关键参数和作用范围；完整参数以对应命令的 `--help` 为准。
 
 ## 目录
 
-- 鉴权（优先 CLI 配置 / 登录）
-- 目标定位规则
-- 工作区与分支动作
-- 数据库动作
-- Edge Functions 动作
-- Storage 动作
-- Pages 动作
+- [鉴权](#鉴权优先-cli-配置--登录)
+- [目标定位规则](#目标定位规则)
+- [工作区与分支动作](#工作区与分支动作)
+- [算力配置与运行分支规格](#算力配置与运行分支规格)
+- [Sandbox](#sandbox隔离执行)
+- [数据库动作](#数据库动作)
+- [Edge Functions](#edge-functions-动作)
+- [Storage](#storage-动作)
+- [Pages](#pages-动作)
 
 ## 鉴权（优先 CLI 配置 / 登录）
 
-- **推荐**：`byted-supabase-cli login --region cn-beijing`（OAuth 交互式登录），或 `byted-supabase-cli configure set --access-key <AK> --secret-key <SK>`（AK/SK）。凭据写入 `~/.volcengine/config.json`，一次配置长期复用。
-- **次要（headless / CI）**：环境变量 `VOLCENGINE_ACCESS_KEY` / `VOLCENGINE_SECRET_KEY`（临时凭据再加 `VOLCENGINE_SESSION_TOKEN`）。
-- **region 可缺省**，不指定时默认 `cn-beijing`；需指定到其他地域（如 `cn-shanghai`）时加 `--region`（或环境变量 `VOLCENGINE_REGION`）。
+| 场景 | 命令 / 配置 | 说明 |
+| --- | --- | --- |
+| 火山账号登录 | `byted-supabase-cli login --region <region>` | OAuth 登录；地域使用用户选择的值，不自动替用户决定 |
+| 配置 AK/SK | `byted-supabase-cli configure set --access-key <AK> --secret-key <SK>` | 保存到 `~/.volcengine/config.json`，凭据不回显或写入仓库 |
+| 查询 / 切换 profile | `byted-supabase-cli configure list`；`configure get`；`configure profile <name>` | 复用已有配置，管理命令也可用全局 `--profile <name>` |
+| Headless / CI 凭据 | `VOLCENGINE_ACCESS_KEY`、`VOLCENGINE_SECRET_KEY`、可选 `VOLCENGINE_SESSION_TOKEN` | 环境变量方式，不把凭据作为示例实值 |
+| 已登录时使用 PAT | 设置 `SUPABASE_PAT=<pat>` | PAT 以 `sbp_` 开头；只替换分支数据面凭据，不替代管理 API 鉴权 |
+| 只有分支 URL 和 PAT | `byted-supabase-cli link --supabase-url <url> --personal-access-token <pat>` | 分支 URL 模式；不能使用 workspace 管理命令 |
+| 选择 API 地域 | 全局 `--region <region>`，或 `VOLCENGINE_REGION` / profile | 后续 API 的地域可从配置解析；不确定参数时先执行对应 `--help` |
+
+在线参考：[新功能发布记录](https://www.volcengine.com/docs/87275/2105759?lang=zh)、[API 列表](https://www.volcengine.com/docs/87275/2105871?lang=zh)。
 
 ## 目标定位规则
 
-- `--workspace-id ws-...`（别名 `--project-ref`）指定工作区；`--branch-id br-...` 指定分支，不传落到默认分支。
-- 数据面命令（`db query` / `functions` / `storage` / `gen types` 等）默认 `--linked=true`：可先 `byted-supabase-cli link --workspace-id ws-... --region <region>` 设默认，之后用 `--linked`；否则每次显式传 `--workspace-id`。
-- 管理类命令加 `-o json` 便于解析；`db query` 默认输出 JSON。
-- 破坏性操作（delete / stop）在非交互环境加 `--yes`。
-- **list 命令优先分页**：返回列表的命令（`projects list` / `branches list` / `projects operations`）支持 `--limit`（1-100）+ `--offset` 翻页。**推荐显式分页拉取，避免一次性取回过多数据**（既省 token、也省接口压力）：**默认每页 `--limit 10`**，需要看更多再按页递增 `--offset`（第 2 页 `--offset 10`、第 3 页 `--offset 20`，以此类推）。注意缺省值不一致：`projects list` 缺省最多 100、`projects operations` 缺省 10，而 **`branches list` 缺省（省略 `--limit` 或 `--limit 0`）会返回全部**——所以这几个都建议统一显式带上 `--limit 10`；分支多时还可优先用 `--search` 关键字过滤。其余 list 命令（`endpoints list` / `functions list` / `storage buckets list`）暂无分页参数。
-
----
+| 目标 / 参数 | 使用方式 | 规则 |
+| --- | --- | --- |
+| Workspace | `--workspace-id <workspace-id>`，别名 `--project-ref` | 当前算力命令必须明确 workspace；两种标志一起传时必须相同 |
+| 分支 | `--branch-id <branch-id>` | 普通数据面命令可解析默认分支；`branches compute ... get/resize` 必须明确传入，不隐式选默认分支 |
+| 初始配置 | `projects settings default-compute ... get/set` | 只操作 workspace 默认/初始值，不接受 branch / compute 选择参数 |
+| 分支运行规格 | `branches compute supabase/database get/resize` | 每种服务只有一个 compute，CLI 内部解析 ID；缺失或多个匹配直接报错 |
+| 绑定数据面目标 | `byted-supabase-cli link --workspace-id <workspace-id> --region <region>` | 数据面命令可使用已 link 目标；显式 workspace 仍优先，冲突参数遵循各命令校验 |
+| 管理 API 输出 | `-o json` | 便于读取结构化结果；算力输出由统一编码器处理 |
+| 确认写操作 | `--yes` | 非交互的 set/resize 等写操作需要确认；破坏性动作核对目标和影响 |
+| 列表分页 | `--limit 10 --offset <offset>` | projects list、branches list、projects operations 默认页大小 10，范围 1–100；projects/branches list 可用 `--limit 0` 取全量 |
+| 其他列表 | endpoints list、functions list、storage buckets list | 这些命令不使用上面的分页参数 |
 
 ## 工作区与分支动作
 
-| 旧动作（已废弃） | 新 CLI 命令 |
-|---|---|
-| `list-workspaces` | `byted-supabase-cli projects list -o json`（支持分页 `--limit`(1-100，缺省 100) / `--offset`，**建议每页 `--limit 10`** 翻页） |
-| `describe-workspace` | `byted-supabase-cli projects list --workspace-id ws-... --detail -o json`（或 `projects overview`） |
-| `create-workspace` | `byted-supabase-cli projects create <name>`（region 走 `--region`/env/profile；`--volc-project-name` 可指定火山项目名）。**默认不休眠**；创建成功后须主动说明休眠超时并非阻塞询问（见下方「💤 休眠超时」）。Agent Plan 渠道场景另见下方「🔌 Agent Plan 实例」（可选，普通用户无需关心） |
-| `sleep-workspace`（workspace 休眠） | `byted-supabase-cli projects sleep --workspace-id <workspace-id> --yes` |
-| `wake-workspace`（唤醒 workspace） | `byted-supabase-cli projects wake --workspace-id <workspace-id> --yes`（DescribeWorkspaceEndpoint → AddressDomain → 访问 Supabase） |
-| `pause-workspace`（⛔ **高危**，见下方辨析） | `byted-supabase-cli projects stop --workspace-id <workspace-id> --yes` |
-| `restore-workspace` | `byted-supabase-cli projects start --workspace-id <workspace-id> --yes` |
-| `get-workspace-url` | `byted-supabase-cli endpoints list --workspace-id ws-... -o json`（访问地址）；`byted-supabase-cli db connection-string --workspace-id ws-...`（Postgres 连接串） |
-| `get-keys` | `byted-supabase-cli projects api-keys --workspace-id ws-... -o json`（返回 anon / service_role 等） |
-| `list-branches` | `byted-supabase-cli branches list --workspace-id ws-... -o json`（⚠️ 缺省返回全部；**建议显式 `--limit 10`** 配合 `--offset` 翻页，或用 `--search <kw>` 过滤） |
-| `create-branch` | `byted-supabase-cli branches create <name> --workspace-id ws-... [--parent-id br-... | --parent-time <RFC3339>]` |
-| `delete-branch` | `byted-supabase-cli branches delete <branch-id> --workspace-id ws-...` |
+### Workspace 操作
 
-补充分支命令：`branches get <id>`、`branches get-default`、`branches set-default <id>`、`computes restart <id> [--compute-id <compute-id>]`（重启分支算力）、`branches restore <id> --restore-time <RFC3339>`（时间点恢复）、`branches restorable --restore-time <ts>`、`branches restore-window <id>`、`branches update <id> --name <new>`。
+| 用户场景 | 当前 CLI 命令 | 行为 / 关键参数 |
+| --- | --- | --- |
+| 列出 workspace | `byted-supabase-cli projects list --limit 10 --offset 0 -o json` | 可分页；不带 workspace-id 时不是单项目详情 |
+| 查询 workspace 详情 | `byted-supabase-cli projects list --workspace-id <ws> --detail -o json` | 显式传入 workspace ID 即查询单条详情，`--detail` 可选。算力字段表示默认配置 |
+| 查询项目概览 | `byted-supabase-cli projects overview --workspace-id <ws> -o json` | 当前实现同样查询项目详情 |
+| 创建 workspace | `byted-supabase-cli projects create <name> --suspend-timeout-seconds <秒> [--volc-project-name <project>] -o json` | 先展示计费链接，再执行。未指定休眠时间时传 `3600`。创建成功后转述 `BillingNotice`，如有 `AutoSuspendBillingNotice` 也一并转述 |
+| 修改名称 | `byted-supabase-cli projects settings rename --workspace-id <ws> --name <name> --yes` | 使用 settings 下的 rename，不使用旧的 projects rename 位置参数形式 |
+| 修改历史保留时间 | `byted-supabase-cli projects settings retention --workspace-id <ws> --history-retention-hours <hours> --yes` | Workspace 配置 |
+| 设置删除保护 | `byted-supabase-cli projects settings deletion-protection --workspace-id <ws> --enable --yes` | 关闭使用 `--disable` |
+| 修改网络配置 | `byted-supabase-cli projects settings network --workspace-id <ws> --vpc-id <vpc> --subnet-id <subnet> [--branch-id <br>] [--internet-protocol IPv4]` | 网络协议可为 IPv4 或 DualStack，先核对网络目标 |
+| 修改私有 DNS | `byted-supabase-cli projects settings private-dns --workspace-id <ws> --enabled=<true或false>` | 配置私有 DNS 可见性 |
+| 添加标签 | `byted-supabase-cli projects create-tags --workspace-id <ws> --tag <key=value>` | `--tag` 可重复；按实际提示确认 |
+| 删除标签 | `byted-supabase-cli projects delete-tags --workspace-id <ws> --key <key>` | 支持多个 tag key |
+| 立即休眠 | `byted-supabase-cli projects sleep --workspace-id <ws> --yes` | SuspendWorkspace；别名 suspend；不修改 CU 范围 |
+| 唤醒 workspace | `byted-supabase-cli projects wake --workspace-id <ws> --yes` | 必要时查询 endpoint 并访问 Supabase，触发唤醒 |
+| 停止整个 workspace | `byted-supabase-cli projects stop --workspace-id <ws> --yes` | 所有分支业务停止，不会靠业务流量恢复；先复述影响并取得明确确认 |
+| 恢复整个 workspace | `byted-supabase-cli projects start --workspace-id <ws> --yes` | StartWorkspace；不是分支重启或普通休眠唤醒 |
+| 删除 workspace | `byted-supabase-cli projects delete --workspace-id <ws> --yes` | 不可逆资源删除；核对目标和确认 |
+| 查询访问端点 | `byted-supabase-cli endpoints list --workspace-id <ws> [--branch-id <br>] -o json` | 返回所选分支的地址 |
+| 查询连接串 | `byted-supabase-cli db connection-string --workspace-id <ws> [--branch-id <br>]` | PostgreSQL 连接信息 |
+| 查询 API Keys | `byted-supabase-cli projects api-keys --workspace-id <ws> [--branch-id <br>] -o json` | 不将服务端密钥提供给前端 |
+| 查询操作记录 | `byted-supabase-cli projects operations --workspace-id <ws> --limit 10 --offset 0 -o json` | 可按 branch/compute/action/status 过滤，完整参数见 --help |
 
-补充 workspace 命令：`projects delete <ref> --yes`、`projects rename <ref> --name <new>`、`projects deletion-protection <ref> --enable|--disable`、`projects sleep <ref> --yes`（即 SuspendWorkspace，立即休眠整个 workspace）、`projects wake <ref> --yes`（DescribeWorkspaceEndpoint → AddressDomain → 访问 Supabase 触发唤醒）、`projects settings compute <ref> --min-cu/--max-cu [--suspend-timeout-seconds <秒>]`（即 ModifyComputeSettings，仅修改算力/休眠配置，不立即休眠）、`projects api-keys`、`projects operations <ref>`（审计日志，缺省只返回最近 10 条；翻页用 `--limit`(1-100) / `--offset`）。
+### Branch 操作
 
-补充算力（compute）命令：`computes list --workspace-id <ref> [--branch-id br-...] [--service-type Supabase|Database]`（列出该分支下每个 compute 实例，含 `ServiceType`/`ComputeStatus`/`AutoScalingLimitMinCU`/`AutoScalingLimitMaxCU`）、`computes get <compute-id> --workspace-id <ref>`（查单个）、`computes update <compute-id> --workspace-id <ref> [--name <n>] [--min-cu <n> --max-cu <n>]`（改名 / 改算力规格）。
+| 用户场景 | 当前 CLI 命令 | 行为 / 关键参数 |
+| --- | --- | --- |
+| 列出分支 | `byted-supabase-cli branches list --workspace-id <ws> --limit 10 --offset 0 -o json` | 可用 `--search`、`--parent-id`；`--limit 0` 取全量 |
+| 查询分支详情 | `byted-supabase-cli branches get <br> --workspace-id <ws> -o json` | 分支状态和元数据 |
+| 查询默认分支 | `byted-supabase-cli branches get-default --workspace-id <ws> -o json` | 从分支列表选择 Default=true |
+| 设置默认分支 | `byted-supabase-cli branches set-default <br> --workspace-id <ws> --yes` | 影响普通命令省略 branch-id 时的目标，不修改 CU |
+| 创建分支 | `byted-supabase-cli branches create <name> --workspace-id <ws> [--parent-id <br>] [--parent-time <RFC3339>]` | 不提供创建时的 min-cu/max-cu 标志 |
+| 修改分支名称 | `byted-supabase-cli branches update <br> --workspace-id <ws> --name <name>` | 只修改分支元数据 |
+| 重启整个分支 | `byted-supabase-cli branches restart <br> --workspace-id <ws> --yes` | Supabase 和 Database 都会重启，没有 compute 选择参数 |
+| 查询恢复窗口 | `byted-supabase-cli branches restore-window <br> --workspace-id <ws>` | 查询可恢复时间范围 |
+| 查询可恢复分支 | `byted-supabase-cli branches restorable --workspace-id <ws> --restore-time <RFC3339>` | 可选 search 和分页 |
+| 恢复分支 | `byted-supabase-cli branches restore <br> --workspace-id <ws> --restore-time <RFC3339> [--source-branch-id <br>]` | 数据恢复动作，不是 CU 调整 |
+| 修改 Studio 登录信息 | `byted-supabase-cli branches update-studio-login <br> --workspace-id <ws> --username <name> --password <password>` | 凭据不回显、不写入日志或仓库 |
+| 删除分支 | `byted-supabase-cli branches delete <br> --workspace-id <ws> --yes` | 核对分支和删除影响 |
+
+### 创建时的自动休眠超时
+
+- Skill 创建 workspace 时显式传入 `--suspend-timeout-seconds`。用户未指定时传 `3600`（空闲 1 小时后休眠，再次访问时自动唤醒）。传 `-1` 关闭自动休眠，或传 `300`–`604800` 秒（5 分钟–7 天）指定空闲超时。
+- 直接使用 CLI 并省略该参数时，CLI 仅为个人版或企业版 Agent Plan 的 Small / Medium 套餐传入 `3600` 秒。普通项目、Agent Plan Large / Max 或套餐规格查询失败时，由平台决定休眠超时。
+
+### Agent Plan 创建参数
+
+| 场景 | 命令 / 参数 | 规则 |
+| --- | --- | --- |
+| 普通用户创建 | `projects create <name> --suspend-timeout-seconds <秒>` | 不主动建议或启用 Agent Plan |
+| 个人 Agent Plan | `projects create <name> --is-agent-plan --suspend-timeout-seconds <秒>` | 仅在用户明确要求渠道场景时使用 |
+| 企业 Agent Plan | `projects create <name> --agent-plan-seat-id <seat-id> --suspend-timeout-seconds <秒>` | 自动隐含 is-agent-plan=true |
+| 创建后核对 | `projects list --workspace-id <ws> --detail -o json` | 读取 is_agent_plan/is_agent_plan_instance/agent_plan_seat_id；只能在创建时设置 |
+| 已删除参数 | 无当前命令 | 不使用 --agent-plan-api-key、ARK_AGENT_PLAN_API_KEY 或已删除的输出字段 |
+
+## 算力配置与运行分支规格
+
+### 设置与查询命令
+
+| 用户场景 | 当前 CLI 命令 | 主要 OpenAPI | 实际对象 |
+| --- | --- | --- | --- |
+| 查询 Supabase 默认/初始配置 | `byted-supabase-cli projects settings default-compute supabase get --workspace-id <ws> -o json` | DescribeWorkspaceDetail | 仅输出 Workspace.BaasComputeSettings 对象 |
+| 设置 Supabase 默认/初始配置 | `byted-supabase-cli projects settings default-compute supabase set --workspace-id <ws> --min-cu <min> --max-cu <max> --yes -o json` | ModifyComputeSettings | 返回 ModifyComputeSettings 的 Result；只改 workspace 默认值，不调整已有分支 |
+| 查询 Database 默认/初始配置 | `byted-supabase-cli projects settings default-compute database get --workspace-id <ws> -o json` | DescribeWorkspaceDetail | 仅输出 Workspace.ComputeSettings 对象 |
+| 设置 Database 默认/初始配置 | `byted-supabase-cli projects settings default-compute database set --workspace-id <ws> --min-cu <min> --max-cu <max> --yes -o json` | ModifyComputeSettings | 返回 ModifyComputeSettings 的 Result；同一 Supabase workspace 所关联的 Database 服务默认配置 |
+| 查询分支 Supabase 算力 | `byted-supabase-cli branches compute supabase get --workspace-id <ws> --branch-id <br> -o json` | DescribeComputes（唯一查询接口） | 所选分支唯一的 Supabase compute |
+| 调整分支 Supabase 算力 | `byted-supabase-cli branches compute supabase resize --workspace-id <ws> --branch-id <br> --min-cu <min> --max-cu <max> --yes -o json` | ModifyComputeSpec；另用 get 查询 | 所选分支的 Supabase 服务 compute |
+| 查询分支 Database 算力 | `byted-supabase-cli branches compute database get --workspace-id <ws> --branch-id <br> -o json` | DescribeComputes（唯一查询接口） | 所选分支唯一的数据库 compute |
+| 调整分支 Database 算力 | `byted-supabase-cli branches compute database resize --workspace-id <ws> --branch-id <br> --min-cu <min> --max-cu <max> --yes -o json` | ModifyComputeSpec；另用 get 查询 | 所选分支的数据库 compute |
+| 预览默认或分支修改 | 对上面的 `set/resize` 使用 `--dry-run` | 只读解析目标 | 仍须传两项 CU，可以省略 `--yes`。Preview 的 before/requested 展示当前值和请求值 |
+| 修改默认自动休眠时间 | `byted-supabase-cli projects settings default-compute supabase set --workspace-id <ws> --min-cu <min> --max-cu <max> --suspend-timeout-seconds <seconds> --yes` | ModifyComputeSettings | 提交 Supabase 默认 CU 和休眠配置。只调整休眠时，沿用同一服务 `get` 返回的 CU |
+| 核对两组默认值 | `byted-supabase-cli projects list --workspace-id <ws> --detail -o json` | DescribeWorkspaceDetail | 明确的 supabase_default_compute_settings、database_default_compute_settings |
+
+### 参数、结果与行为规则
+
+| 项目 | 规则 |
+| --- | --- |
+| 默认与运行规格 | 默认配置属于 workspace，不接收 branch；运行规格必须明确 workspace + branch + 服务 |
+| 服务和 ComputeId | 当前产品每个分支每种服务只有一个 compute；ID 内部解析。缺失或多个匹配直接报错，没有 --compute-id 输入 |
+| get 的接口 | 默认 get 调用 DescribeWorkspaceDetail 并输出对应服务的配置对象；分支 get 只调用 DescribeComputes，校验唯一服务 compute 后原样返回官方 response（Computes、Total）；不额外调用 DescribeComputeDetail |
+| resize 的 payload | ProjectName 从 workspace detail 获取，携带 WorkspaceId、解析出的 ComputeId、两个 CU 参数；保留 ProjectName，不由用户猜测 ID |
+| CU 合法值 | 0.25、0.5 或 1–32 的整数；Supabase min 至少 0.5，Database 至少 0.25；max 不小于 min 且最多为 min 的 8 倍 |
+| 休眠时间 | Supabase 默认 `set` 可传 `-1` 关闭自动休眠，或传 `300`–`604800` 秒设置空闲时长。CLI 也接受并发送显式的 `0`。仅修改 CU 时省略该参数。Database 默认 `set` 也接受该参数，服务端可按权限拒绝。分支 `resize` 无此参数 |
+| 修改后核验 | set/resize 不自动回查，输出对应修改接口的 Result。修改后另用同一目标 get：初始配置读取 DescribeWorkspaceDetail，分支规格读取 DescribeComputes；核对范围及服务状态。不能用 projects list 的默认值验证分支扩容 |
+| 查询输出 | 默认 get 直接输出目标服务配置对象，CU 字段位于 JSON 顶层；分支 get 保留 DescribeComputes 响应结构 |
+| 写操作输出 | set 输出 ModifyComputeSettings 的 Result（WorkspaceId、Workspace），resize 输出 ModifyComputeSpec 的 Result（WorkspaceId、ComputeId、Compute）。嵌套资源沿用官方 SDK 模型，资源为 null 时在 JSON 中保留 null。外层请求元数据留在 SDK 层 |
+| 预览输出 | 仅 --dry-run 返回本地 Preview，包含 scope、目标、API、before/requested、dry_run=true；不调用修改接口 |
+| 异步修改 | 官方修改接口成功不等于扩缩容完成；用 get 确认范围生效、服务恢复 Active。未生效时继续只读查询，不盲目重复写入 |
+| 修改响应中的资源 ID | Database 修改响应的内层 Compute.WorkspaceId/BranchId 可能不同于输入的 Supabase 范围；CLI 保留内外层资源 ID；用原 WorkspaceId + BranchId + Database get 核对同一 ComputeId 和 CU |
+| JSON 缺失配置 | 两个 Go 配置字段均为指针，API 未返回时保留 nil；查询该服务明确报错，不使用另一组配置代替 |
+| 整分支重启 | branches restart 同时重启 Supabase 和 Database，不调整 CU；不使用 stop/start 模拟普通重启 |
+| 已删除入口 | projects defaults compute、projects settings compute、顶层 computes、服务级 list/restart、通用 CU 别名均已删除，不作为可执行示例 |
 
 ## Sandbox（隔离执行）
 
-| 动作 | 命令 |
-|------|------|
-| 列出平台模板 | `byted-supabase-cli templates list --workspace-id ws-... --branch-id br-... -o json` |
-| 创建 Sandbox | `byted-supabase-cli sandbox create --workspace-id ws-... --branch-id br-... --template-name <platform-template> --detach -o json` |
-| 连接 / 执行 / 回收 | `byted-supabase-cli sandbox connect` ／ `sandbox exec` ／ `sandbox kill --yes` |
-| 暂停 / 恢复 Sandbox | **不支持**；没有 `sandbox pause` / `sandbox resume` 命令 |
-| 创建 / 上传自定义模板 | **不支持**；没有对应 CLI 或 SDK 能力 |
-
-> Sandbox 生命周期最长 24 小时，不支持暂停和恢复。实例到期或被回收后，必须创建新 Sandbox，并从 Storage 等外部持久化介质恢复文件和状态。只能使用 `templates list` 返回的平台模板；额外依赖通过 `sandbox exec`、`sandbox files` 或 SDK 在运行时安装。
-
-> **🔍 校验算力改动是否生效，必须按 ServiceType 查，不能用 `--detail`**：`projects list --detail` 返回的 `compute_min_cu`/`compute_max_cu`/`enable_analytics` 是**笼统的单一聚合值，实测对应的是 Database 服务**，不区分 Supabase / Database 两种服务类型。**用 `projects settings compute <ref> --service-type Supabase ...` 改了 Supabase 服务的算力后，如果拿 `projects list --detail` 回查，会看到 Database 服务那份没变的旧值，从而误判"修改失败"——实际改动已经生效，只是查错了字段。** 正确校验方式：`byted-supabase-cli computes list --workspace-id <ref> --service-type Supabase -o json`，核对返回数组里目标 compute 的 `AutoScalingLimitMinCU`/`AutoScalingLimitMaxCU`/`ComputeStatus`。（`SuspendTimeoutSeconds` 是 workspace 级单值，不受此限制，`--detail` 里的 `suspend_timeout_seconds` 可以直接信。）
-
-> **💤 休眠超时（SuspendTimeoutSeconds）**：分支算力**空闲多少秒后自动休眠（scale-to-zero）**的阈值，到点休眠、下次访问自动唤醒（这是「休眠」非「暂停」）。**取值语义**：`-1` = 显式关闭自动休眠（算力常驻 / 永不休眠）；`0` = 未设置的平台默认（行为等同常驻）；`300`–`604800` 秒（5 分钟–7 天）= 启用。**新建 workspace 默认不休眠**（`projects list --detail` 显示为 `0`）；想**关闭**已开启的自动休眠传 `-1`（不是 `0`）。改它用 `projects settings compute <ref> --service-type Supabase --min-cu 0.5 --max-cu 2 --suspend-timeout-seconds <秒> --yes`；**非交互/agent 模式 `--yes`（变更操作，缺它报 `missing required flag: --yes`）与 `--min-cu`/`--max-cu` 都不能少**。⚠️ **Supabase 服务的 min CU 下限是 `0.5`，必须 ≥0.5**（直接用 `0.5`/`2`）；**千万别用 `projects list --detail` 查到的值回填 min** —— 那是 Database 服务的 `0.25`，`<0.5` 配 Supabase 会被服务端拒为 `InvalidParameter`。休眠超时是 workspace 级单值，经 Supabase 服务设置即生效。`projects create` 成功后应**主动说明并非阻塞地询问**是否设置，**推荐 1 小时（`--suspend-timeout-seconds 3600`）**，用户无需要则保持默认不休眠。
-
-> **🔌 Agent Plan 实例（特定渠道/合作方场景，可选，非通用）**：默认创建的是**普通实例**，绝大多数用户都走这条路。仅当用户经 **Agent Plan 渠道**接入、并**主动要求**创建 Agent Plan 实例时，才在 `projects create` 时按版本加参数：
-> - **个人版**：加 `--is-agent-plan`（不带 seat id），把新实例创建为个人版 Agent Plan 实例。
-> - **企业版**：加 `--agent-plan-seat-id <seat-id>`（设置后**自动隐含** `is-agent-plan=true`，无需再单独加 `--is-agent-plan`）。
->
-> **只能在创建时设定，事后不可更改**。创建后 `projects list --workspace-id ws-... --detail -o json`（及 `projects list -o json` 列表）会带上 `is_agent_plan` / `is_agent_plan_instance` / `agent_plan_seat_id` 字段，可据此判断。
-> （注：旧的 `--agent-plan-api-key` flag、`ARK_AGENT_PLAN_API_KEY` 环境变量与 `agent_plan_api_key`/`agent_plan_api_key_id` 输出字段已废弃移除，勿再使用。）
-> ⚠️ **不要主动向普通用户建议或启用 Agent Plan**——仅在用户主动问起 Agent Plan、或主动要求创建时，按本说明处理；其余情况当作普通实例创建即可。
-
-> **⚠️ 暂停 / 重启 / 休眠 辨析**（别混淆，危险等级递增）：
-> - **重启**分支算力 → `computes restart <id> [--compute-id <compute-id>]`，调用 `RestartBranch`（**单条命令**；**不要**用 `projects stop` + `projects start` 模拟重启，那是整个 workspace 停机再开机）。**低危**。
-> - **workspace 休眠** → `projects sleep --workspace-id <workspace-id> --yes`，调用 `SuspendWorkspace`。它与 `projects stop` 的暂停接口不同。
-> - **workspace 唤醒** → `projects wake --workspace-id <workspace-id> --yes`，通过实例访问触发，不调用 `StartWorkspace`。
-> - **算力自动休眠** → `SuspendTimeoutSeconds` 由 `projects settings` 配置，平台按空闲时间自动 scale-to-zero；不要把该配置命令、`computes restart` 或 `projects sleep` 误替换成 `projects stop`。
-> - **⛔ 暂停 / 恢复** → `projects stop --workspace-id <workspace-id>` / `projects start --workspace-id <workspace-id>`，作用于**整个 workspace**（含其下所有分支）。**高危红线**：暂停后客户业务彻底不可用，且**无法靠客户 IO 自动唤醒**，只能人工 start。执行 stop 前**必须向用户复述影响并二次确认**、核对目标 Workspace，**绝不**拿它当重启/休眠/省资源的手段。
-
----
+| 用户场景 | 当前 CLI 命令 | 规则 |
+| --- | --- | --- |
+| 列出模板 | `byted-supabase-cli templates list --workspace-id <ws> --branch-id <br> -o json` | 使用返回的平台模板 |
+| 创建 Sandbox | `byted-supabase-cli sandbox create --workspace-id <ws> --branch-id <br> --template-name <template> --detach -o json` | 生命周期最长 24 小时 |
+| 连接 Sandbox | `byted-supabase-cli sandbox connect --help` | 按实际参数连接已创建的 sandbox |
+| 执行命令 | `byted-supabase-cli sandbox exec --help` | 核对 sandbox 目标、命令与执行结果 |
+| 回收 Sandbox | `byted-supabase-cli sandbox kill --help` | 执行结束后回收；完整用法见 sandbox-guide |
+| 暂停 / 恢复 | 无 | 不支持 sandbox pause/resume |
+| 创建 / 上传自定义模板 | 无对应 CLI / SDK 能力 | 额外依赖在 Sandbox 运行期间安装 |
+| 持久化数据 | Storage 或其他外部持久化介质 | Sandbox 到期或回收后必须重新创建并恢复数据 |
 
 ## 数据库动作
 
-| 旧动作（已废弃） | 新 CLI 命令 |
-|---|---|
-| `execute-sql --query "..."` | `byted-supabase-cli db query "<sql>" --workspace-id ws-... [--branch-id br-...]` |
-| `execute-sql --query-file f.sql` | `byted-supabase-cli db query -f f.sql --workspace-id ws-...` |
-| `apply-migration --name X --query-file f.sql` | 即时应用：`byted-supabase-cli db query -f f.sql --workspace-id ws-...`。版本化/声明式：见下方「Schema 变更」 |
-| `generate-typescript-types` | `byted-supabase-cli gen types --lang typescript --workspace-id ws-... [-s public] > database.types.ts`（`--lang` 还支持 `go` / `swift`） |
-| `list-tables` | `db query` 跑等价 SQL（见下）；或 `byted-supabase-cli inspect db table-stats --workspace-id ws-...` |
-| `list-extensions` | `db query` 跑等价 SQL（见下） |
-| `list-migrations` | `db query` 查迁移历史表（见下） |
-
-`db query` 输出格式：`-o json`（默认）/ `table` / `csv`。
-
-### 没有专用子命令的能力 → 等价 SQL
-
-```bash
-# list-tables：列出所有用户表
-byted-supabase-cli db query "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;" --workspace-id ws-xxxx
-
-# list-extensions：列出已安装扩展
-byted-supabase-cli db query "SELECT name, default_version, installed_version FROM pg_available_extensions WHERE installed_version IS NOT NULL ORDER BY name;" --workspace-id ws-xxxx
-
-# list-migrations：查看已应用的迁移历史（若用过迁移历史表）
-byted-supabase-cli db query "SELECT version, name FROM supabase_migrations.schema_migrations ORDER BY version;" --workspace-id ws-xxxx
-```
-
-### Schema 变更
-
-- **即时应用一段 SQL**（建表 / ALTER / 建策略等）：把 SQL 写入文件后 `byted-supabase-cli db query -f change.sql --workspace-id ws-...`。
-- **声明式 schema 管理**：`byted-supabase-cli db schema declarative --help` —— 维护期望 schema 的声明文件，由 CLI 计算并应用差异。适合需要可追溯、可重复的 schema 演进。
-- **巡检**：`byted-supabase-cli db advisors --workspace-id ws-...`（安全/性能建议）；`byted-supabase-cli inspect db <subcmd>`（如 `table-stats` / `index-stats` / `bloat` / `long-running-queries` 等）。
-
----
+| 用户场景 | 当前 CLI 命令 | 说明 |
+| --- | --- | --- |
+| 执行 SQL | `byted-supabase-cli db query "<sql>" --workspace-id <ws> [--branch-id <br>]` | 数据面查询；按所选分支执行 |
+| 执行 SQL 文件 | `byted-supabase-cli db query -f change.sql --workspace-id <ws> [--branch-id <br>]` | 可以应用即时 schema 变更 |
+| 输出格式 | `db query ... -o json` | 默认 JSON；SQL 查询还支持 table/csv 格式 |
+| 生成类型 | `byted-supabase-cli gen types --lang typescript --workspace-id <ws> [-s public]` | --lang 还支持 go/swift，输出可重定向到类型文件 |
+| 查看用户表 | `byted-supabase-cli db query "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;" --workspace-id <ws>` | 或使用 inspect db table-stats |
+| 查看已安装扩展 | `byted-supabase-cli db query "SELECT name, default_version, installed_version FROM pg_available_extensions WHERE installed_version IS NOT NULL ORDER BY name;" --workspace-id <ws>` | SQL 等价实现 |
+| 查看迁移历史 | `byted-supabase-cli db query "SELECT version, name FROM supabase_migrations.schema_migrations ORDER BY version;" --workspace-id <ws>` | 仅在迁移历史表已存在时使用 |
+| 声明式 Schema 管理 | `byted-supabase-cli db schema declarative --help` | 维护期望 schema 文件，由 CLI 计算并应用差异 |
+| 安全 / 性能建议 | `byted-supabase-cli db advisors --workspace-id <ws>` | 修改 schema 后按需要巡检 |
+| 数据库统计 / 排障 | `byted-supabase-cli inspect db <subcmd> --workspace-id <ws>` | 例如 table-stats、index-stats、bloat、long-running-queries |
 
 ## Edge Functions 动作
 
-> 本 fork 的 `functions deploy` 从**本地函数目录**部署（`supabase/functions/<name>/`），不再是「单文件 / 内联代码」。标准流程：`functions new` 生成脚手架 → 编辑 → `functions deploy`。
+| 用户场景 | 当前 CLI 命令 | 说明 |
+| --- | --- | --- |
+| 列出函数 | `byted-supabase-cli functions list --workspace-id <ws> [--branch-id <br>] -o json` | 所选分支的函数 |
+| 新建本地函数 | `byted-supabase-cli functions new <name>` | 生成 supabase/functions/<name>，随后编辑源码 |
+| 部署函数 | `byted-supabase-cli functions deploy <name> --workspace-id <ws> [--branch-id <br>]` | 从本地函数目录部署，不使用单文件/内联代码 |
+| 下载函数源码 | `byted-supabase-cli functions download <name> --workspace-id <ws>` | 下载到本地 |
+| 删除函数 | `byted-supabase-cli functions delete <name> --workspace-id <ws>` | 只删除远端资源，不自动移除本地目录 |
 
-| 旧动作（已废弃） | 新 CLI 命令 |
-|---|---|
-| `list-edge-functions` | `byted-supabase-cli functions list --workspace-id ws-... -o json` |
-| `get-edge-function` | `byted-supabase-cli functions download <name> --workspace-id ws-...`（拉取源码到本地） |
-| `deploy-edge-function --source-file index.ts` | `byted-supabase-cli functions new <name>` → 编辑 `supabase/functions/<name>/index.ts` → `byted-supabase-cli functions deploy <name> --workspace-id ws-... [--no-verify-jwt]` |
-| `delete-edge-function` | `byted-supabase-cli functions delete <name> --workspace-id ws-...` |
-
-`functions deploy` 关键参数：`--no-verify-jwt`（公开访问，如 Webhook）、`--runtime auto|deno|native-node20/v1|python3.9|python3.10|python3.12`、`--import-map <path>`。
-
----
+| 部署参数 | 说明 |
+| --- | --- |
+| --no-verify-jwt | 允许公开访问，例如 Webhook；按实际业务选择 |
+| --runtime | auto、deno、native-node20/v1、python3.9、python3.10、python3.12，完整值以 --help 为准 |
+| --import-map | 指定依赖导入映射文件 |
 
 ## Storage 动作
 
-| 旧动作（已废弃） | 新 CLI 命令 |
-|---|---|
-| `list-storage-buckets` | `byted-supabase-cli storage buckets list --workspace-id ws-... -o json` |
-| `create-storage-bucket --bucket-name X --public` | `byted-supabase-cli storage buckets create <bucket-id> [--public] [--file-size-limit <bytes>] [--allowed-mime-type <type>] --workspace-id ws-...` |
-| `delete-storage-bucket` | `byted-supabase-cli storage buckets delete <bucket-id> --workspace-id ws-...` |
-| `get-storage-config` | `byted-supabase-cli storage buckets get <bucket-id> --workspace-id ws-... -o json`（按 bucket 查看配置） |
-
-补充：`storage buckets update <id> [--public|--private]`；对象操作 `storage ls <path>`、`storage cp <src> <dst>`、`storage mv <src> <dst>`、`storage rm <file...>`（对象路径形如 `ss:///<bucket>/<path>`，可加 `-r` 递归）。
+| 用户场景 | 当前 CLI 命令 | 参数 / 说明 |
+| --- | --- | --- |
+| 列出 bucket | `byted-supabase-cli storage buckets list --workspace-id <ws> -o json` | 所选分支 |
+| 查询 bucket 配置 | `byted-supabase-cli storage buckets get <id> --workspace-id <ws> -o json` | 按 bucket 查询 |
+| 创建 bucket | `byted-supabase-cli storage buckets create <id> --workspace-id <ws> [--public] [--file-size-limit <bytes>] [--allowed-mime-type <mime>]` | 可限制大小和 MIME |
+| 修改 bucket | `byted-supabase-cli storage buckets update <id> --workspace-id <ws> [--public\|--private]` | public/private 二选一；可修改大小、MIME 等配置，见 --help |
+| 删除 bucket | `byted-supabase-cli storage buckets delete <id> --workspace-id <ws>` | 核对删除目标 |
+| 列出对象 | `byted-supabase-cli storage ls <path> --workspace-id <ws> [-r]` | 对象路径形如 ss:///bucket/path |
+| 上传 / 下载 / 复制 | `byted-supabase-cli storage cp <src> <dst> --workspace-id <ws> [-r]` | src/dst 按本地路径或 Storage 路径指定 |
+| 移动对象 | `byted-supabase-cli storage mv <src> <dst> --workspace-id <ws> [-r]` | 核对源和目标 |
+| 删除对象 | `byted-supabase-cli storage rm <file> ... --workspace-id <ws> [-r]` | 核对对象范围，不误删目录 |
 
 ---
 
@@ -167,42 +215,137 @@ byted-supabase-cli db query "SELECT version, name FROM supabase_migrations.schem
 | 绑定 Pages 到分支（**接 Supabase 必做**） | `byted-supabase-cli pages bind <pages-project-id> --workspace-id ws-... [--branch-id br-...] [--framework-prefix NEXT_PUBLIC_] [--custom-prefix <p>]` |
 | 解除绑定 | `byted-supabase-cli pages unbind --workspace-id ws-... [--branch-id br-...]` |
 | 同步分支环境变量到已绑定的 Pages | `byted-supabase-cli pages sync --workspace-id ws-... [--branch-id br-...]`（未绑定会报错，先 `pages bind`） |
+| 一键新建并部署 | `byted-supabase-cli pages fast create <name> --file-path <frontend> [--functions-init <backend>] [--migrations-init <sql-dir>]` |
 
-**典型手动链路（也是「Supabase 已就绪、只部署前端」的标准做法）**：`pages upload <zip>` 拿到 `ProjectDeployResourceID` → `pages create <name> --resource-id <id> --no-deploy`（先建项目不部署）→ **【必做】`pages bind <pages-project-id> --workspace-id <现有ws> [--branch-id br-...] [--framework-prefix NEXT_PUBLIC_]`** 把 Pages 绑到目标分支、建立关联并注入 env → `pages deploy <pages-project-id> --resource-id <id>` 部署 → 后续 env 变更用 `pages sync` 重推。**这条路完全不新建 Supabase**。
+### Pages 集成与返回值规则
 
-> 🔗 **务必 bind —— 这是建立 Pages ↔ Supabase 关联的关键一步，不能跳过。** 只要前端要用上这个 Supabase（读 `SUPABASE_URL` / anon key，走 Auth / REST / Storage / Edge Functions），就**必须** `pages bind` 把 Pages 项目绑到目标分支：平台据此把该分支的环境变量注入 Pages 部署，并建立两者的关联关系。**不 bind，前端就拿不到后端连接信息、等于没接后端。** 顺序上先 `bind` 再 `deploy`，首次部署即带上注入的 env（所以 create 时先 `--no-deploy`）；`fast create` 内部也固定会执行这一步。AI 在"部署一个要连 Supabase 的前端"时，**默认必须包含 bind**，不要把它当可选项省略。
-
-> **`--framework-prefix` vs `--custom-prefix`**：`--framework-prefix` 是注入到**浏览器端**的 env 前缀（前端框架约定，如 Next.js 的 `NEXT_PUBLIC_`、Vite 的 `VITE_`），决定哪些 Supabase 变量会以该前缀暴露给客户端；`--custom-prefix` 用于把**一个已被另一条 Supabase 分支占用的** Pages 项目再绑到当前分支时做区分。
-
-> 🔎 **部署后怎么拿访问地址 → `pages binding`**：`deploy` 命令本身**不返回**访问 URL；部署成功后跑 `pages binding --workspace-id ws-... -o json`，取 `PagesProject.PreviewDomain` 就是站点的预览地址。⚠️ **这个预览域名是短效、一次性的**（URL 自带 `iga_token` + `iga_time`，基本只能打开一次、很快失效）：拿到后**立刻**交给用户打开，**不要缓存或复用**该链接；需要再次访问就**重新跑一次 `pages binding`** 取一个新的。⚠️ **别把 `pages list` / `pages deploy list` 表格里的 `PreviewDomain` 当访问地址**——那只是**不带 token 的基础域名，直接打开打不开**（形如 `xxx.preview.iga-pages.com`，URL 上没有 `iga_token` / `iga_time`）；唯一可打开的预览链接是 `pages binding` 返回的、带一次性 token 的那个。
+| 场景 / 参数 | 执行规则 |
+| --- | --- |
+| 已有 Supabase 后端的标准链路 | pages upload → pages create --no-deploy → pages bind 到已有分支 → pages deploy；不新建 workspace |
+| 必须绑定后端 | 前端需要 Supabase 时，在首次 deploy 前执行 pages bind，建立分支关联并注入环境变量 |
+| --framework-prefix | 浏览器端环境变量前缀，例如 Next.js 的 NEXT_PUBLIC_、Vite 的 VITE_ |
+| --custom-prefix | Pages 项目已绑定其他 Supabase 分支时，用于区分新绑定的变量名 |
+| 获取可访问地址 | deploy 后执行 pages binding，读取 PagesProject.PreviewDomain；deploy 本身不返回访问 URL |
+| 预览地址有效期 | 返回带 iga_token/iga_time 的短效一次性链接，拿到后及时使用；需要新地址时重新执行 binding，不缓存复用 |
+| 列表里的基础域名 | pages list / deploy list 的不带 token PreviewDomain 不是可直接使用的预览链接 |
+| 同步环境变量 | 已绑定后使用 pages sync；未绑定先执行 bind |
 
 ### 🚀 一键创建：`pages fast create`
+
+Pages 部署有两种方式，请先根据是否已有 Supabase workspace 选择：
+
+| 场景 | 推荐方式 | 是否新建 workspace |
+| --- | --- | --- |
+| 还没有 Supabase workspace，希望前端、数据库初始化和 Edge Functions 一次完成 | `pages fast create` | 是 |
+| 已有 workspace / branch，只想把前端部署到现有后端 | `pages upload` → `pages create` → `pages bind` → `pages deploy` | 否 |
+
+#### 方式一：一键创建新 workspace 并部署
+
+适用于从零开始的项目。`pages fast create` 会固定新建一个 Supabase workspace，不能复用已有 workspace，也不接受 `--workspace-id`。
 
 ```bash
 byted-supabase-cli pages fast create <project-name> \
   --file-path <前端目录或 zip> \
+  [--volc-project-name <Volcengine ProjectName>] \
   [--migrations-init <SQL 目录>] \
   [--functions-init <backend 根目录>] \
   [--framework-prefix NEXT_PUBLIC_] \
   [--custom-prefix <p>]
 ```
 
-串联整条链路并**阻塞到部署成功**：上传前端（**目录自动打包成临时 zip**，也兼容直接传 zip）→ 建 Pages 项目 → **新建同名 Supabase workspace** → 等 workspace `Running` + 默认分支 `Ready` → 可选**按文件名顺序**执行 `--migrations-init` 目录下的 `.sql`（跳过隐藏 / 非 `.sql` / 空文件）、并从 `--functions-init` 的 `<backend>/functions/<slug>` 逐个部署 Edge Functions → 绑定 Pages 到新分支 → 发部署 → 轮询到 `DeploySuccess`。
+完整流程会**阻塞到部署成功**：
 
-> ⚠️ **`pages fast create` 一定会新建一个全新的 Supabase workspace**（这是链路的固定一步），目前**没有**「复用现有 workspace」的开关，也不接受 `--workspace-id`。
-> - **从零开始（连后端一起建）** → 用 `pages fast create`。
-> - **Supabase 已就绪（workspace / SQL / Edge Functions 都好了），只想部署前端** → **不要用 fast create**（否则会多出一个无用的新实例），改用上面的「典型手动链路」：`pages upload` → `pages create --no-deploy` → **`pages bind <pages-project-id> --workspace-id <现有ws>`（必做，建立 Pages↔Supabase 关联）** → `pages deploy`。
+```text
+新建 Supabase workspace
+→ 等待 workspace Running、默认 branch Ready
+→ 获取该 branch 的 Service Role Key
+→ 可选执行 migrations-init 下的 SQL
+→ 可选部署 functions-init 下的 Edge Functions
+→ 上传前端资源
+→ 创建 Pages project
+→ bind 到新 branch
+→ 创建 deployment
+→ 等待 DeploySuccess
+→ 获取 PreviewDomain
+```
 
-- 推荐的结构化目录约定：`frontend/`（前端，传给 `--file-path`）、`backend/functions/<slug>/`（Edge Functions，`backend` 传给 `--functions-init`）、`migration/`（SQL，传给 `--migrations-init`）。
-- 全程可能耗时数分钟（workspace 开通 + 部署）；过程中会逐步打印 `ProjectDeployResourceID` / `PagesProjectID` / `WorkspaceID` / `BranchID` / `DeployID`，失败可据此手动接续。
-- 适合"前端 + 后端一把梭"的演示 / 初始化；只要发布静态站点、或后端已存在，用上面的原子命令即可。
+| fast create 参数 / 行为 | 说明 |
+| --- | --- |
+| --file-path | 前端目录或 zip，目录会自动打包 |
+| --volc-project-name | 可选新 workspace 所属 Volcengine ProjectName |
+| --migrations-init | 按文件名顺序执行目录下 .sql，跳过隐藏文件和空文件 |
+| --functions-init | 从 backend/functions/<slug> 部署各函数；参数传 backend 根目录 |
+| --framework-prefix / --custom-prefix | 环境变量注入前缀，语义见上表 |
+| 是否复用 workspace | 固定新建，不接受已有 workspace-id |
+| 目录约定 | frontend/、backend/functions/<slug>/、migrations/ 分别用于前端、函数和 SQL |
+| 执行时间和诊断 ID | 创建与部署可能耗时数分钟；保留输出的资源 ID，以便失败后接续 |
+
+#### 方式二：部署到已有 workspace
+
+如果已有 Supabase workspace / branch，只想部署前端，**不要使用 `pages fast create`**。请使用下面的原子流程：
+
+```bash
+# 1. 先在 Manager tree 选择已有 workspace
+byted-supabase-cli link \
+  --workspace-id <workspace-id> \
+  --region <region> \
+  --yes
+
+# 2. 上传前端资源；返回 ProjectDeployResourceID
+byted-supabase-cli pages upload <frontend-directory-or-zip> \
+  --region <region>
+
+# 3. 创建 Pages project，但暂不部署
+byted-supabase-cli pages create <pages-project-name> \
+  --resource-id <project-deploy-resource-id> \
+  --no-deploy \
+  --region <region>
+
+# 4. 必须绑定到目标 branch
+byted-supabase-cli pages bind <pages-project-id> \
+  --workspace-id <workspace-id> \
+  --branch-id <branch-id> \
+  --framework-prefix <NEXT_PUBLIC_|VITE_> \
+  --region <region>
+
+# 5. 发起部署
+byted-supabase-cli pages deploy <pages-project-id> \
+  --resource-id <project-deploy-resource-id> \
+  --region <region>
+
+# 6. 查询部署直到 DeploySuccess
+byted-supabase-cli pages deploy list <pages-project-id> \
+  --limit 10 \
+  --offset 0 \
+  --region <region>
+
+# 7. 部署成功后获取可访问的短效 PreviewDomain
+byted-supabase-cli pages binding \
+  --workspace-id <workspace-id> \
+  --branch-id <branch-id> \
+  -o json \
+  --region <region>
+```
+
+| 已有 workspace 部署规则 | 说明 |
+| --- | --- |
+| Workspace 创建 | 不创建新的 Supabase workspace |
+| 后端绑定 | 首次 deploy 前必须 bind，建立关联并注入该分支变量 |
+| Migration / Functions | 前端部署流程不自动执行已有后端的 migration 或函数部署 |
+| 环境变量更新 | 使用 pages sync 重推已绑定分支的环境变量 |
+| 后端已经存在 | 使用上面的原子命令链，不使用固定新建 workspace 的 fast create |
 
 #### 🎬 开箱即用的官方演示应用（filebox / 资料盒子）
 
 官方提供一个 **Next.js + Supabase** 的「资料盒子」demo（上传 / 共享 / AI 问答，用到 Auth + Postgres + Storage + Edge Functions + AI-Gateway），可从 CDN 下载后一键拉起完整应用：
 
-- **下载地址**：`https://lf3-static.bytednsdoc.com/obj/eden-cn/whkph/ljhwZthlaukjlkulzlp/nextjs-supabase-filebox.zip`
-- 解压后目录为 `nextjs-supabase-filebox/`，已按约定拆好：`frontend/`（Next.js 前端）、`backend/functions/processing-worker/`（Edge Function）、`migrations/`（`*.sql` 初始化）。
+| 演示应用资源 | 内容 |
+| --- | --- |
+| 下载地址 | `https://lf3-static.bytednsdoc.com/obj/eden-cn/whkph/ljhwZthlaukjlkulzlp/nextjs-supabase-filebox.zip` |
+| 解压目录 | nextjs-supabase-filebox/ |
+| 前端 | frontend/，Next.js |
+| 后端函数 | backend/functions/processing-worker/ |
+| SQL 初始化 | migrations/ 下的 .sql 文件 |
 
 ```bash
 # 1. 下载并解压 demo
