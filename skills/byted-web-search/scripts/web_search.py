@@ -53,6 +53,9 @@ TIME_RANGE_SHORTCUTS = {"OneDay", "OneWeek", "OneMonth", "OneYear"}
 DATE_RANGE_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$")
 LEGACY_ENV_PATH = "/root/.openclaw/.env"
 USER_ENV_PATH = str(Path.home() / ".openclaw/.env")
+XDG_ENV_PATH = str(
+    Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "byted-web-search/.env"
+)
 SUMMARY_PREVIEW_LIMIT = 1000
 ERROR_HINTS = {
     "10400": "提示：参数错误。请检查 Query、Count、TimeRange 等参数格式是否正确。",
@@ -111,7 +114,7 @@ def _load_legacy_env_file(env_path: str = LEGACY_ENV_PATH) -> None:
 
 def _load_legacy_env_files() -> None:
     seen_paths = set()
-    for env_path in (LEGACY_ENV_PATH, USER_ENV_PATH):
+    for env_path in (LEGACY_ENV_PATH, USER_ENV_PATH, XDG_ENV_PATH):
         normalized = os.path.abspath(os.path.expanduser(env_path))
         if normalized in seen_paths:
             continue
