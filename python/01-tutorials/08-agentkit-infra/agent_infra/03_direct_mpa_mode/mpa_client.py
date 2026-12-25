@@ -1167,15 +1167,38 @@ class AidapClient:
         raise TimeoutError(f"删除 AIDAP Workspace {workspace_id} 超时")
 
 
-def runtime_public_endpoint(runtime: dict[str, Any]) -> str:
-    """从 GetRuntime 响应读取 Ready 公网 Endpoint。"""
-    for item in runtime.get("NetworkConfigurations") or []:
+def private_only_enabled(section: dict[str, Any], cli_flag: bool) -> bool:
+    """网关准备和 MPA 部署使用同一个入口开关。"""
+    configured = section.get("private_only", False)
+    if not isinstance(configured, bool):
+        raise ValueError("mpa.private_only 必须是布尔值 true 或 false")
+    return cli_flag or configured
+
+
+def matches_ingress(network: dict[str, Any], private_only: bool) -> bool:
+    return network.get("EnablePrivateNetwork") is True and network.get(
+        "EnablePublicNetwork"
+    ) is (not private_only)
+
+
+def runtime_endpoint(runtime: dict[str, Any], *, private_only: bool = False) -> str:
+    """仅私网模式只认明确标记为 private 的地址，禁止回退到顶层 Endpoint。"""
+    kind = "private" if private_only else "public"
+    networks = runtime.get("NetworkConfigurations") or []
+    if private_only and any(
+        isinstance(item, dict) and str(item.get("NetworkType")).lower() == "public"
+        for item in networks
+    ):
+        raise RuntimeError("仅私网模式下 Main Runtime 仍有公网入口")
+    for item in networks:
         if (
             isinstance(item, dict)
-            and str(item.get("NetworkType") or "").lower() == "public"
+            and str(item.get("NetworkType") or "").lower() == kind
             and item.get("Endpoint")
         ):
             return str(item["Endpoint"]).rstrip("/")
+    if private_only:
+        return ""
     endpoint = runtime.get("Endpoint") or ""
     return str(endpoint).rstrip("/")
 
@@ -1204,10 +1227,12 @@ class MpaRuntimeClient:
         runtime: dict[str, Any],
         *,
         user_id: str = "mpa-sample-user",
+        private_only: bool = False,
     ) -> None:
-        self.base_url = runtime_public_endpoint(runtime)
+        self.base_url = runtime_endpoint(runtime, private_only=private_only)
         if not self.base_url:
-            raise RuntimeError("GetRuntime 未返回公网 Endpoint")
+            kind = "私网" if private_only else "公网"
+            raise RuntimeError(f"GetRuntime 未返回{kind} Endpoint")
         self.api_key = runtime_api_key(runtime)
         self.user_id = user_id
 

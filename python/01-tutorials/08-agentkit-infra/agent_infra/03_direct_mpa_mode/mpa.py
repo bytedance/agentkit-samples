@@ -42,10 +42,12 @@ from mpa_client import (  # noqa: E402
     env_map,
     is_not_found,
     matches_fields,
+    matches_ingress,
     pin_images,
+    private_only_enabled,
     probe_postgres_tls,
     runtime_api_key,
-    runtime_public_endpoint,
+    runtime_endpoint,
     verify_existing_mpa_runtime_role,
 )
 
@@ -319,6 +321,9 @@ def load_mpa_settings(args: argparse.Namespace, config: Any) -> dict[str, Any]:
         egress_vpc = _configured_vpc(raw, "runtime_template")
     return {
         "exclusive_gateway_id": gateway_id,
+        "private_only": private_only_enabled(
+            section, getattr(args, "private_only", False)
+        ),
         "runtime_egress_vpc": egress_vpc,
         "worker_vpc": worker_vpc,
         "runtime_role_name": runtime_role_name,
@@ -335,7 +340,7 @@ def load_mpa_settings(args: argparse.Namespace, config: Any) -> dict[str, Any]:
 
 
 def _validate_gateway_row(
-    client: VolcServiceClient, row: dict[str, Any]
+    client: VolcServiceClient, row: dict[str, Any], *, private_only: bool = False
 ) -> dict[str, Any]:
     gateway_id = str(row.get("GatewayInstanceId") or "")
     if (
@@ -352,19 +357,18 @@ def _validate_gateway_row(
         str(item.get("SubnetId") or "") for item in subnets if isinstance(item, dict)
     ]
     if (
-        row.get("EnablePublicNetwork") is not True
-        or row.get("EnablePrivateNetwork") is not True
+        not matches_ingress(row, private_only)
         or not re.fullmatch(r"vpc-[a-zA-Z0-9-]+", vpc_id)
         or not 1 <= len(subnet_ids) <= 5
         or len(subnet_ids) != len(subnets)
         or any(not re.fullmatch(r"subnet-[a-zA-Z0-9-]+", s) for s in subnet_ids)
         or len(subnet_ids) != len(set(subnet_ids))
     ):
-        raise RuntimeError(
-            f"独享网关 {gateway_id} 必须同时开启公私网并具备 1~5 个有效子网"
-        )
+        mode = "仅开启私网" if private_only else "同时开启公私网"
+        raise RuntimeError(f"独享网关 {gateway_id} 必须{mode}并具备 1~5 个有效子网")
     return {
         "id": gateway_id,
+        "private_only": private_only,
         "vpc_id": vpc_id,
         "subnet_ids": sorted(subnet_ids),
         "apig_gateway_id": str(row.get("ApigGatewayId") or "").strip(),
@@ -373,7 +377,7 @@ def _validate_gateway_row(
 
 
 def select_exclusive_gateway(
-    client: VolcServiceClient, requested_id: str = ""
+    client: VolcServiceClient, requested_id: str = "", *, private_only: bool = False
 ) -> dict[str, Any]:
     """显式校验或自动发现唯一满足网络要求的 Running 独享 Runtime 网关。"""
     if requested_id:
@@ -392,7 +396,7 @@ def select_exclusive_gateway(
         rows = res.get("GatewayInstances") or []
         if res.get("Total") != 1 or len(rows) != 1:
             raise RuntimeError(f"未找到就绪的独享 Runtime 网关：{requested_id}")
-        return _validate_gateway_row(client, rows[0])
+        return _validate_gateway_row(client, rows[0], private_only=private_only)
 
     candidates: list[dict[str, Any]] = []
     page = 1
@@ -427,13 +431,14 @@ def select_exclusive_gateway(
     ready: list[dict[str, Any]] = []
     for row in candidates:
         try:
-            ready.append(_validate_gateway_row(client, row))
+            ready.append(_validate_gateway_row(client, row, private_only=private_only))
         except RuntimeError:
             continue
     if not ready:
         ids = ", ".join(str(r.get("GatewayInstanceId")) for r in candidates)
+        mode = "仅私网" if private_only else "公私网"
         raise RuntimeError(
-            f"发现 {len(candidates)} 个独享网关（{ids}），但均不满足公私网或 VPC/子网配置要求"
+            f"发现 {len(candidates)} 个独享网关（{ids}），但均不满足{mode}或 VPC/子网配置要求"
         )
     if len(ready) > 1:
         ids = ", ".join(item["id"] for item in ready)
@@ -473,6 +478,7 @@ def verify_runtime_gateway(
     vpc_id: str,
     subnet_ids: list[str],
     egress_vpc: dict[str, Any] | None = None,
+    private_only: bool = False,
 ) -> None:
     """核验 Main Runtime 的独享网关绑定、预期私网与 IM 环境变量。"""
     if (
@@ -483,6 +489,8 @@ def verify_runtime_gateway(
             f"Runtime 独享网关绑定不一致（actual={runtime.get('GatewayInstanceId')}, expected={gateway_id}）"
         )
     networks = runtime.get("NetworkConfigurations") or []
+    if private_only and not runtime_endpoint(runtime, private_only=True):
+        raise RuntimeError("GetRuntime 未返回私网 Endpoint")
     private = [
         item.get("VpcConfiguration") or {}
         for item in networks
@@ -515,7 +523,8 @@ def verify_runtime_gateway(
     env = env_map(runtime)
     if (
         env.get("MPA_FEISHU_EXCLUSIVE_GATEWAY_ID") != gateway_id
-        or env.get("MPA_FEISHU_EXCLUSIVE_PUBLIC_IM_ENDPOINT") != "true"
+        or env.get("MPA_FEISHU_EXCLUSIVE_PUBLIC_IM_ENDPOINT")
+        != ("false" if private_only else "true")
         or env.get("IM_GATEWAY_STARTUP_ENABLED") != "false"
         or env.get("SHARED_APIG_DATABASE_URL")
         or env.get("MPA_APIG_INSTANCE_ID")
@@ -581,6 +590,9 @@ def init_or_load_state(
             raise RuntimeError("本轮状态与共享 config.yaml 中的控制面区域或项目不一致")
         if state.get("cleanup_started"):
             raise RuntimeError("本轮已开始清理，请先执行 cleanup 完成回收")
+        gateway = state["resources"].get("exclusive_gateway")
+        if gateway and settings.get("private_only") and not gateway.get("private_only"):
+            raise RuntimeError("本轮已选择公私网网关，无法原地切换为仅私网入口")
         if not store.load().get("mcp_secret"):
             store.update(mcp_secret=py_secrets.token_urlsafe(48))
         return state
@@ -618,6 +630,12 @@ def _require_resource(state: dict[str, Any], key: str, step_cmd: str) -> dict[st
     return resource
 
 
+def _private_only(state: dict[str, Any]) -> bool:
+    """分步部署及后续对话沿用建网时的选择；旧状态默认公私网。"""
+    gateway = state["resources"].get("exclusive_gateway") or {}
+    return gateway.get("private_only", False)
+
+
 def step_preflight(
     client: VolcServiceClient,
     settings: dict[str, Any],
@@ -633,7 +651,11 @@ def step_preflight(
             "--disable-openviking 或在 config.yaml 中设置 mpa.openviking.enabled: false"
         )
     account_id = ensure_account_id(client)
-    gateway = select_exclusive_gateway(client, settings["exclusive_gateway_id"])
+    gateway = select_exclusive_gateway(
+        client,
+        settings["exclusive_gateway_id"],
+        private_only=settings.get("private_only", False),
+    )
     role_name = settings.get("runtime_role_name")
     probes: list[dict[str, Any]] = []
     if role_name:
@@ -666,7 +688,11 @@ def step_create_route(
     resources = state["resources"]
     recorded_gw = resources.get("exclusive_gateway") or {}
     target_gw_id = settings["exclusive_gateway_id"] or str(recorded_gw.get("id") or "")
-    gateway = select_exclusive_gateway(client, target_gw_id)
+    gateway = select_exclusive_gateway(
+        client,
+        target_gw_id,
+        private_only=_private_only(state) or settings.get("private_only", False),
+    )
     if recorded_gw.get("id") and (
         recorded_gw["id"] != gateway["id"]
         or recorded_gw.get("vpc_id") != gateway["vpc_id"]
@@ -1028,9 +1054,10 @@ def step_create_environment(
             "SubnetIds": list(gateway["subnet_ids"]),
             "EnableSharedInternetAccess": False,
         }
+    private_only = _private_only(state)
     expected_agentkit = {
         "Networking": {
-            "EnablePublicNetwork": True,
+            "EnablePublicNetwork": not private_only,
             "EnablePrivateNetwork": True,
             "VpcConfiguration": worker_vpc,
         },
@@ -1114,8 +1141,7 @@ def step_create_environment(
         actual_vpc = actual.get("VpcConfiguration") or {}
         subnets = actual_vpc.get("SubnetIds")
         if not (
-            actual.get("EnablePublicNetwork") is True
-            and actual.get("EnablePrivateNetwork") is True
+            matches_ingress(actual, private_only)
             and actual_vpc.get("EnableSharedInternetAccess") is False
             and actual_vpc.get("VpcId") == worker_vpc["VpcId"]
             and isinstance(subnets, list)
@@ -1124,7 +1150,7 @@ def step_create_environment(
             raise RuntimeError(
                 f"Worker Environment 网络与部署预期不一致（预期 VpcId={worker_vpc['VpcId']}, "
                 f"SubnetIds={worker_vpc['SubnetIds']}；实际 VpcId={actual_vpc.get('VpcId')}, "
-                f"SubnetIds={subnets}）。公私网须同时开启、共享公网出口须关闭。"
+                f"SubnetIds={subnets}）。入口须为{'仅私网' if private_only else '公私网同时开启'}、共享公网出口须关闭。"
                 "如需切换网络，请新建 Worker Environment"
             )
         return env
@@ -1148,6 +1174,13 @@ def step_create_environment(
     tool_id = str(env["ToolId"])
     update_resource(state, "tool", {"id": tool_id, "status": "Creating", "owned": True})
 
+    def _verify_tool_ingress(tool: dict[str, Any]) -> None:
+        if private_only and any(
+            str(item.get("NetworkType")).lower() == "public"
+            for item in tool.get("NetworkConfigurations") or []
+        ):
+            raise RuntimeError("仅私网模式下 Worker Tool 仍有公网入口")
+
     tool = wait_until(
         lambda: client.call_agentkit("GetTool", {"ToolId": tool_id}),
         lambda t: t.get("Status") == "Ready",
@@ -1162,6 +1195,7 @@ def step_create_environment(
     )
     if worker_role_name and tool.get("RoleName") != worker_role_name:
         raise RuntimeError("Worker Tool 执行角色与 Main Runtime 不一致")
+    _verify_tool_ingress(tool)
     desired_tool_env = {
         **env_map(tool),
         "MPA_AGENT_ID": mpa_agent_id,
@@ -1173,6 +1207,7 @@ def step_create_environment(
             {"ToolId": tool_id, "Port": 8000, "Envs": env_list(desired_tool_env)},
         )
         check = client.call_agentkit("GetTool", {"ToolId": tool_id})
+        _verify_tool_ingress(check)
         if check.get("Port") != 8000 or any(
             env_map(check).get(k) != v for k, v in desired_tool_env.items()
         ):
@@ -2032,6 +2067,7 @@ def _build_mpa_runtime_envs(
     pg: dict[str, str],
     model_api_key: str,
     mcp_secret: str,
+    private_only: bool = False,
     openviking_resource_id: str = "",
     openviking_url: str = "",
     openviking_api_key: str = "",
@@ -2049,8 +2085,8 @@ def _build_mpa_runtime_envs(
         "MPA_EXECUTION_ARCHITECTURE": "codex_worker",
         "MPA_AGENTKIT_MODE": "false",
         "MPA_CODEX_WORKER_TOOL_ID": tool_id,
-        "MPA_CODEX_WORKER_ENDPOINT_PREFERENCE": "public",
-        "MPA_CODEX_WORKER_ALLOW_PUBLIC_FALLBACK": "true",
+        "MPA_CODEX_WORKER_ENDPOINT_PREFERENCE": "private" if private_only else "public",
+        "MPA_CODEX_WORKER_ALLOW_PUBLIC_FALLBACK": "false" if private_only else "true",
         "MPA_SANDBOX_PAUSE_RESUME_ENABLED": "true",
         "SESSION_BACKEND": "postgresql",
         "CHANNEL_BACKEND": "postgresql",
@@ -2073,7 +2109,7 @@ def _build_mpa_runtime_envs(
         "MPA_WORKLOAD_POOL_NAME": STUDIO_WORKLOAD_POOL_NAME,
         "MPA_WORKLOAD_IDENTITY_NAME": STUDIO_WORKLOAD_IDENTITY_NAME,
         "MPA_FEISHU_EXCLUSIVE_GATEWAY_ID": gateway_id,
-        "MPA_FEISHU_EXCLUSIVE_PUBLIC_IM_ENDPOINT": "true",
+        "MPA_FEISHU_EXCLUSIVE_PUBLIC_IM_ENDPOINT": "false" if private_only else "true",
         "ENABLE_APMPLUS": "true",
         "FORCE_APMPLUS_EXPORTER_REGISTRATION": "true",
         "APMPLUS_TRACE_CONTENT": "false",
@@ -2127,6 +2163,7 @@ def _reconcile_runtime_by_name(
     subnet_ids: list[str],
     session_store_id: str = "",
     egress_vpc: dict[str, Any] | None = None,
+    private_only: bool = False,
 ) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     seen_tokens: set[str] = set()
@@ -2169,6 +2206,7 @@ def _reconcile_runtime_by_name(
         vpc_id=vpc_id,
         subnet_ids=subnet_ids,
         egress_vpc=egress_vpc,
+        private_only=private_only,
     )
     return runtime
 
@@ -2181,6 +2219,7 @@ def step_create_runtime_template(
     *,
     bootstrap_only: bool = False,
     skip_model_probe: bool = False,
+    skip_verify: bool = False,
     json_output: bool = False,
 ) -> dict[str, Any]:
     """创建 Main Runtime，或将已创建的 Runtime 更新为完整配置并发布。"""
@@ -2195,6 +2234,7 @@ def step_create_runtime_template(
     account_id = ensure_account_id(client, state)
     role_name = _runtime_role_name(state, settings)
     gateway = _require_resource(state, "exclusive_gateway", "create-route")
+    private_only = _private_only(state)
     endpoint = _require_resource(state, "endpoint", "create-route")
     session_store = state["resources"].get("session_store")
     session_store_id = ""
@@ -2281,6 +2321,7 @@ def step_create_runtime_template(
         pg=pg,
         model_api_key=model_api_key,
         mcp_secret=mcp_secret,
+        private_only=private_only,
         openviking_resource_id=ov_resource_id,
         openviking_url=ov_url,
         openviking_api_key=ov_api_key,
@@ -2307,6 +2348,7 @@ def step_create_runtime_template(
                 subnet_ids=subnet_ids,
                 session_store_id=session_store_id,
                 egress_vpc=egress_vpc,
+                private_only=private_only,
             )
             rid = str(reconciled["RuntimeId"])
         else:
@@ -2353,7 +2395,7 @@ def step_create_runtime_template(
                     }
                 },
                 "NetworkConfiguration": {
-                    "EnablePublicNetwork": True,
+                    "EnablePublicNetwork": not private_only,
                     "EnablePrivateNetwork": True,
                     "VpcConfiguration": {
                         "VpcId": vpc_id,
@@ -2395,7 +2437,7 @@ def step_create_runtime_template(
         lambda: client.call_agentkit("GetRuntime", {"RuntimeId": rid}),
         lambda r: (
             r.get("Status") in {"Ready", "UnReleased"}
-            and bool(runtime_public_endpoint(r))
+            and bool(runtime_endpoint(r, private_only=private_only))
         ),
         lambda r: (
             str(r.get("StatusMessage") or r.get("Status"))
@@ -2412,6 +2454,7 @@ def step_create_runtime_template(
         vpc_id=vpc_id,
         subnet_ids=subnet_ids,
         egress_vpc=egress_vpc,
+        private_only=private_only,
     )
     if (
         runtime.get("RuntimeId") != rid
@@ -2432,7 +2475,7 @@ def step_create_runtime_template(
         )
         return runtime
 
-    public_url = runtime_public_endpoint(runtime)
+    base_url = runtime_endpoint(runtime, private_only=private_only)
     runtime_key = runtime_api_key(runtime)
     final_values = {
         **base_values,
@@ -2443,8 +2486,8 @@ def step_create_runtime_template(
         "OBSERVABILITY_OPENTELEMETRY_APMPLUS_SERVICE_NAME": (
             f"{rid}.{runtime.get('Name') or runtime_name}"
         ),
-        "CODEX_WORKER_MCP_PUBLIC_URL": public_url + "/mcp/",
-        "A2A_PUBLIC_URL": public_url,
+        "CODEX_WORKER_MCP_PUBLIC_URL": base_url + "/mcp/",
+        "A2A_PUBLIC_URL": base_url,
         "CODEX_MCP_RUNTIME_API_KEY": runtime_key,
         "MPA_META_STARTUP_ENABLED": "true",
         "IM_GATEWAY_STARTUP_ENABLED": "false",
@@ -2547,14 +2590,19 @@ def step_create_runtime_template(
         vpc_id=vpc_id,
         subnet_ids=subnet_ids,
         egress_vpc=egress_vpc,
+        private_only=private_only,
     )
+    if private_only and runtime_endpoint(runtime, private_only=True) != base_url:
+        raise RuntimeError(
+            "Runtime 发布后私网地址发生变化，请重新执行 create-runtime-template"
+        )
 
     trn = f"trn:agentkit:{client.control.region}:{account_id}:runtime/{rid}"
     client.call(
         "tag", "TagResources", {"ResourceTrnList": [trn], "Tags": MPA_RUNTIME_TAGS}
     )
 
-    mpa_http = MpaRuntimeClient(runtime)
+    mpa_http = MpaRuntimeClient(runtime, private_only=private_only)
 
     def _poll_health() -> dict[str, Any]:
         try:
@@ -2568,18 +2616,27 @@ def step_create_runtime_template(
         except RuntimeError:
             return {"Status": "Waiting"}
 
-    wait_until(
-        _poll_health,
-        lambda r: r.get("Status") == "Ready",
-        lambda _: None,
-        description="Main /health 就绪",
-        json_output=json_output,
-        report_result=False,
-    )
+    if private_only and skip_verify:
+        emit(
+            "warning",
+            "已跳过私网 Main /health 检查，请在能访问该 VPC 的环境中执行 verify-worker",
+            json_output=json_output,
+        )
+    else:
+        wait_until(
+            _poll_health,
+            lambda r: r.get("Status") == "Ready",
+            lambda _: None,
+            description="Main 私网 /health 就绪（执行机需能访问网关 VPC）"
+            if private_only
+            else "Main /health 就绪",
+            json_output=json_output,
+            report_result=False,
+        )
     update_resource(
         state,
         "runtime",
-        {"id": rid, "status": "Ready", "endpoint": public_url, "owned": True},
+        {"id": rid, "status": "Ready", "endpoint": base_url, "owned": True},
     )
     state["status"] = "control_plane_ready"
     save_state(state)
@@ -2631,7 +2688,7 @@ def step_bind_feishu(
             f"独享网关 {gateway_id} 的 IM 通道未就绪（Status={im.get('Status')}），"
             "请在网关开启 IM 通道并等待 RUNNING 后重试 bind-feishu"
         )
-    mpa_http = MpaRuntimeClient(runtime)
+    mpa_http = MpaRuntimeClient(runtime, private_only=_private_only(state))
     qr_path = STATE_DIR / "feishu-bind.html"
     qr_path.unlink(missing_ok=True)
     app_id = ""
@@ -2809,7 +2866,7 @@ def step_verify_worker(
     """向 Main 发起验证会话，确认 Worker 真实执行命令并回传 exitCode=0 回执。"""
     emit("step", "验收 Main → Worker 执行", json_output=json_output)
     runtime = _get_ready_runtime(client, state)
-    mpa_http = MpaRuntimeClient(runtime)
+    mpa_http = MpaRuntimeClient(runtime, private_only=_private_only(state))
     session_id = str(mpa_http.create_session().get("sessionId") or "")
     if not session_id:
         raise RuntimeError("Main POST /api/v1/sessions 未返回 sessionId")
@@ -2889,7 +2946,7 @@ def step_create_session(
     json_output: bool = False,
 ) -> str:
     runtime = _get_ready_runtime(client, state)
-    mpa_http = MpaRuntimeClient(runtime)
+    mpa_http = MpaRuntimeClient(runtime, private_only=_private_only(state))
     recorded = state["resources"].get("session") or {}
     if recorded.get("id") and recorded.get("status") == "active":
         print(f"MPA SessionId: {recorded['id']}")
@@ -2916,7 +2973,7 @@ def step_run_sse(
     json_output: bool = False,
 ) -> None:
     runtime = _get_ready_runtime(client, state)
-    mpa_http = MpaRuntimeClient(runtime)
+    mpa_http = MpaRuntimeClient(runtime, private_only=_private_only(state))
     session = state["resources"].get("session") or {}
     sid = str(session.get("id") or "")
     if not sid or session.get("status") != "active":
@@ -3021,10 +3078,14 @@ def _delete_and_wait_absent(
 
 
 def _unbind_feishu(
-    client: VolcServiceClient, runtime_id: str, binding: dict[str, Any]
+    client: VolcServiceClient,
+    runtime_id: str,
+    binding: dict[str, Any],
+    *,
+    private_only: bool = False,
 ) -> None:
     runtime = client.call_agentkit("GetRuntime", {"RuntimeId": runtime_id})
-    http = MpaRuntimeClient(runtime)
+    http = MpaRuntimeClient(runtime, private_only=private_only)
     params = {"channel": "feishu", "appId": binding["app_id"]}
     if binding.get("binding_type") == "private":
         resource = binding.get("account_resource")
@@ -3116,7 +3177,9 @@ def step_cleanup(
                 continue
             if attempt(
                 f"解绑飞书 {binding['app_id']}（失败后请在飞书侧确认）",
-                lambda record=binding: _unbind_feishu(client, rt["id"], record),
+                lambda record=binding: _unbind_feishu(
+                    client, rt["id"], record, private_only=_private_only(state)
+                ),
                 missing_ok=True,
                 retryable=False,
             ):
@@ -3348,6 +3411,11 @@ def execute(argv: list[str] | None = None) -> None:
         "--exclusive-gateway-id", help="指定已就绪的独享 Runtime 网关 g-..."
     )
     cli.add_argument(
+        "--private-only",
+        action="store_true",
+        help="网关、Main 和 Worker 仅使用私网入口，默认同时开启公私网",
+    )
+    cli.add_argument(
         "--runtime-role-name",
         help="只读复用指定的已有 IAM 角色，留空时仅在默认共享角色不存在时创建",
     )
@@ -3382,7 +3450,7 @@ def execute(argv: list[str] | None = None) -> None:
     cli.add_argument(
         "--skip-verify",
         action="store_true",
-        help="create-mpa 时跳过最后的 Worker 命令执行验收",
+        help="跳过 create-mpa 的 Worker 验收；仅私网模式下也跳过 Main /health 检查",
     )
     cli.add_argument(
         "--skip-model-probe",
@@ -3415,8 +3483,11 @@ def execute(argv: list[str] | None = None) -> None:
     config_file = configure_paths()
 
     if args.dry_run:
+        plan = DRY_RUN_PLANS[args.command]
+        if args.private_only:
+            plan = "仅私网入口，禁止公网回退。 " + plan.replace("公私网", "仅私网")
         print(
-            f"direct-mpa ({args.command}): {DRY_RUN_PLANS[args.command]}\n配置：{config_file}",
+            f"direct-mpa ({args.command}): {plan}\n配置：{config_file}",
             flush=True,
         )
         return
@@ -3516,6 +3587,7 @@ def execute(argv: list[str] | None = None) -> None:
                 settings,
                 bootstrap_only=args.command == "bootstrap-runtime",
                 skip_model_probe=args.skip_model_probe,
+                skip_verify=args.skip_verify,
                 json_output=args.json_output,
             )
         elif args.command == "bind-feishu":
@@ -3572,6 +3644,7 @@ def execute(argv: list[str] | None = None) -> None:
                 config,
                 settings,
                 skip_model_probe=args.skip_model_probe,
+                skip_verify=args.skip_verify,
                 json_output=args.json_output,
             )
             if args.bind_feishu:

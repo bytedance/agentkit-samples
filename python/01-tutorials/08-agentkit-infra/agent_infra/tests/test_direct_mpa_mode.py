@@ -24,6 +24,7 @@ MPA_DIR = AGENT_INFRA_DIR / "03_direct_mpa_mode"
 sys.path.insert(0, str(AGENT_INFRA_DIR))
 sys.path.insert(0, str(MPA_DIR))
 
+import create_gateway  # noqa: E402
 import mpa  # noqa: E402
 import mpa_client  # noqa: E402
 
@@ -440,6 +441,158 @@ class DirectMpaModeTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(RuntimeError, "不满足公私网或 VPC/子网"):
             mpa.select_exclusive_gateway(client, "")
+
+    def test_gateway_creation_and_im_use_the_requested_ingress(self):
+        for private_only in (False, True):
+            with self.subTest(private_only=private_only):
+                client = Mock()
+                client.control = _fake_config().control
+                plan = {
+                    "vpc_id": "vpc-gw-1",
+                    "subnets": [
+                        {"zone": "a", "id": "subnet-a"},
+                        {"zone": "b", "id": "subnet-b"},
+                    ],
+                }
+                checkpoint = self.tmp_root / "gateway.json"
+                row = _gateway_row(project=client.control.project_name or "default")
+                row["EnablePublicNetwork"] = not private_only
+
+                def call_gateway(action, body, **kwargs):
+                    if action == "ListGatewayInstances":
+                        return {"Total": 0, "GatewayInstances": []}
+                    if action == "CreateGatewayInstance":
+                        self.assertIs(body["EnablePublicNetwork"], not private_only)
+                        self.assertIs(body["EnablePrivateNetwork"], True)
+                        row["GatewayInstanceName"] = body["GatewayInstanceName"]
+                        return {"GatewayInstanceId": row["GatewayInstanceId"]}
+                    if action == "GetGatewayInstance":
+                        return {"GatewayInstance": row}
+                    if action == "CreateIMChannelGateway":
+                        self.assertEqual(
+                            body["GatewayInstanceId"], row["GatewayInstanceId"]
+                        )
+                        return {"IMGatewayId": "im-test"}
+                    raise AssertionError(action)
+
+                client.call_agentkit.side_effect = call_gateway
+                with (
+                    patch.object(create_gateway, "choose_network", return_value=plan),
+                    patch.object(create_gateway, "wait_network"),
+                    patch.object(
+                        create_gateway,
+                        "im_status",
+                        side_effect=[
+                            {"Status": "ABSENT"},
+                            {"Status": "RUNNING", "IMGatewayId": "im-test"},
+                        ],
+                    ),
+                ):
+                    result = create_gateway.prepare(
+                        client, "", None, checkpoint, private_only=private_only
+                    )
+                self.assertIn(
+                    "CreateIMChannelGateway",
+                    [c.args[0] for c in client.call_agentkit.call_args_list],
+                )
+                self.assertEqual(result["IMGatewayId"], "im-test")
+                self.assertFalse(checkpoint.exists())
+
+    def test_private_gateway_selection_and_resume(self):
+        client = mpa_client.VolcServiceClient(_fake_config().control)
+        dual = _gateway_row()
+        private = {**_gateway_row("g-private"), "EnablePublicNetwork": False}
+        with patch.object(
+            client,
+            "call_agentkit",
+            return_value={"Total": 2, "GatewayInstances": [dual, private]},
+        ) as api:
+            self.assertEqual(
+                mpa.select_exclusive_gateway(client)["id"], dual["GatewayInstanceId"]
+            )
+            selected = mpa.select_exclusive_gateway(client, private_only=True)
+            self.assertEqual(selected["id"], "g-private")
+            self.assertTrue(selected["private_only"])
+            api.return_value = {"Total": 1, "GatewayInstances": [dual]}
+            with self.assertRaisesRegex(RuntimeError, "仅开启私网"):
+                mpa.select_exclusive_gateway(
+                    client, dual["GatewayInstanceId"], private_only=True
+                )
+            checkpoint = self.tmp_root / "gateway.json"
+            with self.assertRaisesRegex(RuntimeError, "仅私网"):
+                create_gateway.prepare(
+                    client,
+                    dual["GatewayInstanceId"],
+                    None,
+                    checkpoint,
+                    private_only=True,
+                )
+            checkpoint.write_text(json.dumps({"name": "old-plan"}))
+            api.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, "创建计划"):
+                create_gateway.prepare(client, "", None, checkpoint, private_only=True)
+            api.assert_not_called()
+
+    def test_private_only_settings_and_no_public_fallback(self):
+        config = _fake_config()
+        self.assertFalse(
+            mpa.load_mpa_settings(SimpleNamespace(), config)["private_only"]
+        )
+        with patch.object(mpa, "step_preflight") as check:
+            mpa.execute(["preflight", "--private-only"])
+            self.assertTrue(check.call_args.args[1]["private_only"])
+        with patch.object(
+            mpa, "_read_yaml", return_value={"mpa": {"private_only": True}}
+        ):
+            self.assertTrue(
+                mpa.load_mpa_settings(SimpleNamespace(), config)["private_only"]
+            )
+        with self.assertRaisesRegex(ValueError, "mpa.private_only"):
+            mpa_client.private_only_enabled({"private_only": "false"}, False)
+        rt = {
+            "Endpoint": "https://public.example",
+            "NetworkConfigurations": [{"NetworkType": "private"}],
+        }
+        self.assertEqual(mpa_client.runtime_endpoint(rt), rt["Endpoint"])
+        with self.assertRaisesRegex(RuntimeError, "私网 Endpoint"):
+            mpa_client.MpaRuntimeClient(rt, private_only=True)
+
+    def test_private_session_uses_saved_mode_and_rejects_public_ingress(self):
+        client = Mock()
+        runtime = {
+            "Status": "Ready",
+            "Endpoint": "https://public.example",
+            "NetworkConfigurations": [
+                {"NetworkType": "private", "Endpoint": "https://main-inner.example"}
+            ],
+            "AuthorizerConfiguration": {
+                "KeyAuth": {
+                    "ApiKey": _rand_val(),
+                    "ApiKeyName": "Authorization",
+                    "ApiKeyLocation": "Header",
+                }
+            },
+        }
+        client.call_agentkit.return_value = runtime
+        state = {
+            "resources": {
+                "exclusive_gateway": {"id": "g-private", "private_only": True},
+                "runtime": {"id": "r-test", "status": "Ready"},
+            }
+        }
+        with patch("mpa_client.requests.request") as http:
+            http.return_value.status_code = 200
+            http.return_value.json.return_value = {"sessionId": "session-test"}
+            mpa.step_create_session(client, state)
+            self.assertEqual(
+                http.call_args.args[1], "https://main-inner.example/api/v1/sessions"
+            )
+            runtime["NetworkConfigurations"].append(
+                {"NetworkType": "public", "Endpoint": runtime["Endpoint"]}
+            )
+            with self.assertRaisesRegex(RuntimeError, "仍有公网入口"):
+                mpa.step_run_sse(client, state, "test")
+            http.assert_called_once()
 
     def test_create_route_reuses_or_creates_with_409_reconcile(self) -> None:
         """create-route 使用独享网关 ApigGatewayId 调 CreateRoute，并在 409 时回读对账。"""
@@ -1107,6 +1260,15 @@ class DirectMpaModeTests(unittest.TestCase):
 
     def test_create_runtime_template_payload_and_reserved_env_filtering(self) -> None:
         """验证 CreateRuntimeTemplate 字段适配、保留 env 过滤、二阶段发布与去除 O11Y 变量。"""
+        self._check_runtime_template(private_only=False)
+
+    def test_private_runtime_uses_private_callback_and_health_on_resume(self):
+        self._check_runtime_template(private_only=True)
+
+    def _check_runtime_template(self, *, private_only):
+        base_url = (
+            "https://main-inner.example" if private_only else "https://main.example"
+        )
         role_name = "DirectMpaMainRuntime"
         model_val = _rand_val("model")
         env_val = _rand_val("env")
@@ -1124,6 +1286,7 @@ class DirectMpaModeTests(unittest.TestCase):
         state["resources"].update(
             exclusive_gateway={
                 "id": "g-test-1",
+                "private_only": private_only,
                 "vpc_id": "vpc-gw-1",
                 "subnet_ids": ["subnet-a", "subnet-b"],
                 "apig_gateway_id": "apig-gw-1",
@@ -1194,10 +1357,13 @@ class DirectMpaModeTests(unittest.TestCase):
                         {"NetworkType": "public", "Endpoint": "https://main.example"},
                         {
                             "NetworkType": "private",
+                            "Endpoint": "https://main-inner.example/",
                             "VpcConfiguration": runtime_network,
                         },
                     ],
                 }
+                if private_only:
+                    base_rt["NetworkConfigurations"].pop(0)
                 if not updated:
                     base_rt["Envs"] = [
                         {"Key": k, "Value": v}
@@ -1307,7 +1473,11 @@ class DirectMpaModeTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "缺少 Model Key"),
             ):
                 mpa.step_create_runtime_template(client, state, config, settings)
-            mpa.step_create_runtime_template(client, state, config, settings)
+            mpa.step_create_runtime_template(
+                client, state, config, settings, skip_verify=True
+            )
+            self.assertEqual(http.called, not private_only)
+            self.assertEqual(state["resources"]["runtime"]["endpoint"], base_url)
             self.assertEqual(
                 [
                     call.args[0]
@@ -1330,6 +1500,7 @@ class DirectMpaModeTests(unittest.TestCase):
                     client, state, _fake_config(explicit_model_val=model_val), settings
                 )
             pin_images.assert_not_called()
+            self.assertEqual(http.call_args.args[:2], ("GET", base_url + "/health"))
             self.assertEqual(resumed["ArtifactUrl"], runtime_image)
             self.assertEqual(
                 [invocation.args[0] for invocation in agentkit.call_args_list],
@@ -1397,6 +1568,10 @@ class DirectMpaModeTests(unittest.TestCase):
         )
         self.assertNotIn("EgressNetworkConfiguration", captured["update_body"])
         self.assertEqual(create_body["Command"], "bash /app/run-runtime.sh")
+        self.assertIs(
+            create_body["NetworkConfiguration"]["EnablePublicNetwork"], not private_only
+        )
+        self.assertIs(create_body["NetworkConfiguration"]["EnablePrivateNetwork"], True)
         vpc = create_body["NetworkConfiguration"]["VpcConfiguration"]
         self.assertEqual(vpc["VpcId"], "vpc-gw-1")
         self.assertEqual(vpc["SubnetIds"], ["subnet-a", "subnet-b"])
@@ -1434,8 +1609,18 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertEqual(update_env_map["ANTHROPIC_ENVIRONMENT_KEY"], env_val)
         self.assertEqual(update_env_map["MA_SANDBOX_ENVIRONMENT_KEY"], env_val)
         self.assertEqual(
-            update_env_map["CODEX_WORKER_MCP_PUBLIC_URL"], "https://main.example/mcp/"
+            update_env_map["CODEX_WORKER_MCP_PUBLIC_URL"], base_url + "/mcp/"
         )
+        self.assertEqual(update_env_map["A2A_PUBLIC_URL"], base_url)
+        self.assertEqual(
+            update_env_map["MPA_CODEX_WORKER_ENDPOINT_PREFERENCE"],
+            "private" if private_only else "public",
+        )
+        for key in (
+            "MPA_CODEX_WORKER_ALLOW_PUBLIC_FALLBACK",
+            "MPA_FEISHU_EXCLUSIVE_PUBLIC_IM_ENDPOINT",
+        ):
+            self.assertEqual(update_env_map[key], "false" if private_only else "true")
         self.assertEqual(update_env_map["CODEX_MCP_RUNTIME_API_KEY"], rt_val)
         self.assertEqual(update_env_map["MPA_HARNESS_ID"], "ag-1")
         self.assertEqual(update_env_map["MPA_AKX_DEFAULT_AGENT_ID"], "ag-1")
@@ -1708,6 +1893,24 @@ class DirectMpaModeTests(unittest.TestCase):
     def test_create_worker_in_gateway_vpc_and_update_tool(self) -> None:
         self._check_worker_creation({}, "vpc-gw-1", ["subnet-a", "subnet-b"])
 
+    def test_create_private_worker_in_gateway_vpc(self):
+        self._check_worker_creation(
+            {}, "vpc-gw-1", ["subnet-a", "subnet-b"], private_only=True
+        )
+
+    def test_private_worker_rejects_public_ingress_after_tool_update(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "Worker Tool 仍有公网入口"):
+            self._check_worker_creation(
+                {},
+                "vpc-gw-1",
+                ["subnet-a", "subnet-b"],
+                private_only=True,
+                public_after_update=True,
+            )
+        resources = mpa.load_state()["resources"]
+        self.assertNotEqual(resources["tool"]["status"], "Ready")
+        self.assertNotIn("api_key", resources)
+
     def test_create_worker_in_configured_vpc(self) -> None:
         self._check_worker_creation(
             {
@@ -1724,7 +1927,15 @@ class DirectMpaModeTests(unittest.TestCase):
             ["subnet-c", "subnet-d"],
         )
 
-    def _check_worker_creation(self, network, vpc_id, subnet_ids):
+    def _check_worker_creation(
+        self,
+        network,
+        vpc_id,
+        subnet_ids,
+        *,
+        private_only=False,
+        public_after_update=False,
+    ):
         """从 CLI 核对 Worker 创建、状态记录、回读及 Tool 配置。"""
         self.raw_yaml["runtime_template"]["network"] = {
             "vpc_id": "vpc-main",
@@ -1746,13 +1957,15 @@ class DirectMpaModeTests(unittest.TestCase):
             "status": "ready",
         }
         state["resources"]["exclusive_gateway"] = mpa._validate_gateway_row(
-            client, _gateway_row()
+            client,
+            {**_gateway_row(), "EnablePublicNetwork": not private_only},
+            private_only=private_only,
         )
         role_name = "DirectMpaMainRuntime"
         expected_agentkit = {
             "ApmplusEnable": False,
             "Networking": {
-                "EnablePublicNetwork": True,
+                "EnablePublicNetwork": not private_only,
                 "EnablePrivateNetwork": True,
                 "VpcConfiguration": {
                     "VpcId": vpc_id,
@@ -1798,10 +2011,14 @@ class DirectMpaModeTests(unittest.TestCase):
                     },
                 }
             if action == "GetTool":
+                networks = [{"NetworkType": "private"}]
+                if not private_only or (updated_tool and public_after_update):
+                    networks.append({"NetworkType": "public"})
                 return {
                     "ToolId": "tool-1",
                     "Status": "Ready",
                     "RoleName": role_name,
+                    "NetworkConfigurations": networks,
                     "ApmplusEnable": True,
                     "Port": updated_tool.get("Port", 8080),
                     "Envs": updated_tool.get("Envs", []),

@@ -44,6 +44,23 @@ test -f config.yaml || install -m 600 config.yaml.example config.yaml
 cd python/01-tutorials/08-agentkit-infra/agent_infra/03_direct_mpa_mode
 ```
 
+## 仅开启私网入口（可选）
+
+默认同时开启公网和私网入口。新部署可在 `config.yaml` 的 `mpa` 下设置 `private_only: true`，也可按下面的示例给两个脚本都传 `--private-only`。此选项适用于专属网关、Main Runtime 和 Worker，不改变出站网络或账号级 Endpoint。
+
+```bash
+# 新建网关并等待 IM 就绪。先确保配置中的 mpa.exclusive_gateway_id 为空
+python create_gateway.py --private-only
+
+# 将上一步返回的 GatewayInstanceId 填入 mpa.exclusive_gateway_id，或用命令行指定
+python run.py preflight --private-only --exclusive-gateway-id g-xxx
+python run.py create-mpa --private-only --exclusive-gateway-id g-xxx
+```
+
+- 新建网关可加 `--vpc-id vpc-xxx`。未指定时优先复用已有网络，缺少可用网络时创建 VPC 和子网。已有仅私网网关可用 `python create_gateway.py --private-only --exclusive-gateway-id g-xxx` 按需开通 IM。脚本会拒绝入口模式不匹配的网关，不会修改其网络。
+- 分步部署时给 `create-route` 传 `--private-only`，后续步骤沿用已记录的入口模式。Main 与 Worker 需要通过私网双向访问。使用独立 VPC 时，请先检查路由、安全组和 DNS。
+- 默认会从执行机访问 Main 的私网 `/health` 并验收 Worker。执行机无法访问该 VPC 时，可给 `create-mpa` 加 `--skip-verify` 跳过这两项检查，稍后在能访问私网的环境中用同一份部署状态运行 `python run.py verify-worker`。飞书绑定、解绑和对话命令也需要执行机能访问私网。
+
 ## 方式 A：一键创建与验收（推荐）
 
 所有命令支持 `--dry-run` 预览、支持**中断后原命令安全续跑**（状态保存在 `../.local/direct-mpa/`）：
@@ -69,10 +86,10 @@ python run.py create-mpa --bind-feishu
 
 | 步骤 | 命令 | 说明 |
 |---|---|---|
-| 预检 | `python run.py preflight` | 只读检查账号身份、独享网关、公私网及 VPC/子网，探测 Endpoint 读取权限 |
+| 预检 | `python run.py preflight` | 只读检查账号身份、独享网关、入口模式及 VPC/子网，探测 Endpoint 读取权限 |
 | 1 | `python run.py create-route` | 选定独享网关并复用/创建 Account Endpoint（`CreateRoute`） |
 | 2 | `python run.py create-database` | 创建本轮专属 AgentKit `SERVERLESS_PG` Session Store 并等待 Ready |
-| 3 | `python run.py create-environment` | 锁定 Worker 镜像，创建同时开启公私网的 Cloud Environment。新模板绑定 Main 执行角色，回读确认后配置 Tool 8000 并签发 Worker API Key |
+| 3 | `python run.py create-environment` | 锁定 Worker 镜像，按选定的入口模式创建 Cloud Environment。新模板绑定 Main 执行角色，回读确认后配置 Tool 8000 并签发 Worker API Key |
 | 4 | `python run.py bootstrap-runtime` | 准备执行角色，调用 `CreateRuntimeTemplate`，回读并保存本轮 Main `RuntimeId` |
 | 5 | `python run.py create-agent` | 准备模型 Key，将本轮 `RuntimeId` 和 Worker `EnvironmentId` 随 Agent Payload 一起提交，然后准备 SkillSpace。模型未显式配置 `apiKey` 或 `apiKeyName` 时，将自动签发的 Ark Key 写入首个模型。可用 `--agent-id` 与 `--skill-space-id` 只读复用已有资源 |
 | 5b | `python run.py update-agent` | （可选）对比并更新本轮自建 Agent 的完整 Payload，沿用本轮自动签发的 Ark Key，显式配置优先 |
@@ -109,7 +126,7 @@ environment:
 ```
 
 - 单个子网也可写成 `subnet_id: "subnet-xxx"`。与 `subnet_ids` 二选一，子网须属于所填 VPC。只填 VPC 或只填子网会在创建前报错。
-- 03 填齐 VPC 和子网即生效，无需设置 `use_private_network`。Worker 同时开启公私网，关闭共享公网出口。访问外部服务时，请确认所选子网有相应的出口路由。
+- 03 填齐 VPC 和子网即生效，无需设置 `use_private_network`。Worker 默认同时开启公私网入口，两种模式均关闭共享公网出口。访问外部服务时，请确认所选子网有相应的出口路由。
 - Worker 网络独立于 `runtime_template.network`。续跑按首次创建记录核验，旧记录默认按专享网关网络核验。修改 YAML 不会切换已有 Worker 的网络，换网需新建 Worker Environment。
 
 ### 复用 Agent 和 SkillSpace
