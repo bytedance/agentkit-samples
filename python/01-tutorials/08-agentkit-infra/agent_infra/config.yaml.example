@@ -95,7 +95,7 @@ runtime_template:
     vpc_id: "" # 03 填写 VPC 和子网即指定 Main Runtime 出口，都留空则沿用专享网关
     subnet_id: "" # 单子网；与 subnet_ids 二选一
     # subnet_ids: [] # 多子网，与 subnet_id 二选一
-    security_group_ids: [] # 可选；03 Direct MPA 的安全组由平台配置
+    security_group_ids: [] # 03 Main 出口可指定一个安全组，如 ["sg-xxx"]；留空由平台托管
   resources:
     cpu_milli: 1000
     memory_mib: 2048

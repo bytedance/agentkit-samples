@@ -79,7 +79,16 @@ Main Runtime 和 Worker 共用执行角色。该角色需要 [19 项自定义执
 
 ## 可选能力的追加权限
 
-- **私有 Skill**按下载路径核对 SkillSpace 归属、版本读取和包下载。公共 URL 示例不需要 TOS 管理权限。
+[可选权限文件](runtime-policy.optional.json) 包含三个独立的授权语句。角色所有者可保留所需语句，在 IAM 创建自定义策略并手动绑定到执行角色。03 脚本不会读取或自动绑定该文件，无需修改 `config.yaml`。
+
+| 用途 | 权限 |
+| --- | --- |
+| 查询托管 MCP 服务 | `agentkit:GetMCPService`、`agentkit:ListMCPServices` |
+| 查询 Skill 空间和版本 | `agentkit:GetSkillSpace`、`agentkit:ListSkillsBySkillSpace`、`agentkit:GetSkillVersion` |
+| 下载平台桶中的 Skill 包 | `tos:GetObject`，仅限 `trn:tos:::agentkit-platform-*/*` |
+
+安装 Skill 时按实际下载路径选择后两条语句。若使用其他私有桶，请将对象范围限定到实际桶和路径。公共 URL 下载无需 TOS 授权。`agentkit:ListSkillsBySpaceId` 仍包含在基础策略中。
+
 - **Ark Key 管理**由部署身份承担。模型按名称查 Key 和运行时刷新 Key 需要另外评估权限。
 
 ## 核对依据

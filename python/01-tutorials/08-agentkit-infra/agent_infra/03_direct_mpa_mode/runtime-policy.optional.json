@@ -1,0 +1,23 @@
+{
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["agentkit:GetMCPService", "agentkit:ListMCPServices"],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "agentkit:GetSkillSpace",
+        "agentkit:ListSkillsBySkillSpace",
+        "agentkit:GetSkillVersion"
+      ],
+      "Resource": ["*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["tos:GetObject"],
+      "Resource": ["trn:tos:::agentkit-platform-*/*"]
+    }
+  ]
+}

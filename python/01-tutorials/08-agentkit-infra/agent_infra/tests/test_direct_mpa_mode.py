@@ -126,6 +126,31 @@ class SharedMpaRoleTests(unittest.TestCase):
         deploy = json.loads((MPA_DIR / "deploy-policy.exclusive.json").read_text())
         self.assertNotIn("apmplus_server:GetAppKey", str(deploy))
 
+    def test_optional_read_permissions_are_separate_from_base_policy(self):
+        optional = json.loads(
+            (MPA_DIR / "runtime-policy.optional.json").read_text(encoding="utf-8")
+        )
+        grants = [
+            (statement["Effect"], action, statement["Resource"])
+            for statement in optional["Statement"]
+            for action in statement["Action"]
+        ]
+        expected = [
+            ("Allow", f"agentkit:{action}", ["*"])
+            for action in (
+                "GetMCPService",
+                "ListMCPServices",
+                "GetSkillSpace",
+                "ListSkillsBySkillSpace",
+                "GetSkillVersion",
+            )
+        ]
+        expected.append(("Allow", "tos:GetObject", ["trn:tos:::agentkit-platform-*/*"]))
+        self.assertCountEqual(grants, expected)
+        base = {a for st in self.policy_doc["Statement"] for a in st["Action"]}
+        self.assertTrue(base.isdisjoint(action for _, action, _ in grants))
+        self.assertIn("agentkit:ListSkillsBySpaceId", base)
+
     def test_existing_default_role_only_reads_role(self) -> None:
         self.client.call.return_value = self.role
         self.assertEqual(
@@ -1219,6 +1244,7 @@ class DirectMpaModeTests(unittest.TestCase):
                     "use_private_network": False,
                     "vpc_id": "vpc-out",
                     "subnet_id": "subnet-c",
+                    "security_group_ids": [],
                 },
                 ["subnet-c"],
             ),
@@ -1258,6 +1284,21 @@ class DirectMpaModeTests(unittest.TestCase):
                     else None,
                 )
 
+    def test_invalid_runtime_security_group_fails_before_cloud_calls(self):
+        for value in ("sg-a", None, [""], ["sg-a,sg-b"], ["sg-a", "sg-b"], ["vpc-a"]):
+            self.raw_yaml["runtime_template"]["network"] = {"security_group_ids": value}
+            self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
+            with (
+                self.subTest(value=value),
+                patch.object(mpa, "VolcServiceClient") as client,
+                self.assertRaisesRegex((RuntimeError, TypeError), "security_group_ids"),
+            ):
+                mpa.execute(["preflight"])
+            client.assert_not_called()
+
+    def test_runtime_security_group_inherits_gateway_network(self):
+        self._check_runtime_template(private_only=False, inherit=True)
+
     def test_create_runtime_template_payload_and_reserved_env_filtering(self) -> None:
         """验证 CreateRuntimeTemplate 字段适配、保留 env 过滤、二阶段发布与去除 O11Y 变量。"""
         self._check_runtime_template(private_only=False)
@@ -1265,7 +1306,7 @@ class DirectMpaModeTests(unittest.TestCase):
     def test_private_runtime_uses_private_callback_and_health_on_resume(self):
         self._check_runtime_template(private_only=True)
 
-    def _check_runtime_template(self, *, private_only):
+    def _check_runtime_template(self, *, private_only, inherit=False):
         base_url = (
             "https://main-inner.example" if private_only else "https://main.example"
         )
@@ -1275,10 +1316,13 @@ class DirectMpaModeTests(unittest.TestCase):
         mcp_val = _rand_val("mcp")
         rt_val = _rand_val("rt")
         config = _fake_config(explicit_model_val=model_val)
-        self.raw_yaml["runtime_template"]["network"].update(
-            vpc_id="vpc-configured",
-            subnet_ids=["subnet-c", "subnet-d"],
-            security_group_ids=["sg-mpa-a", "sg-mpa-b"],
+        network = self.raw_yaml["runtime_template"]["network"]
+        network["security_group_ids"] = ["sg-mpa-a"]
+        if not inherit:
+            network.update(vpc_id="vpc-configured", subnet_ids=["subnet-c", "subnet-d"])
+        expected_vpc = "vpc-gw-1" if inherit else "vpc-configured"
+        expected_subnets = (
+            ["subnet-a", "subnet-b"] if inherit else ["subnet-c", "subnet-d"]
         )
         self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
         client = mpa_client.VolcServiceClient(config.control)
@@ -1322,8 +1366,9 @@ class DirectMpaModeTests(unittest.TestCase):
         egress = {
             "EnablePrivateNetwork": True,
             "VpcConfiguration": {
-                "VpcId": "vpc-configured",
-                "SubnetIds": ["subnet-d", "subnet-c"],
+                "VpcId": expected_vpc,
+                "SubnetIds": expected_subnets[::-1],
+                "SecurityGroupIds": ["sg-mpa-a"],
             },
         }
 
@@ -1506,21 +1551,44 @@ class DirectMpaModeTests(unittest.TestCase):
                 [invocation.args[0] for invocation in agentkit.call_args_list],
                 ["GetRuntime", "GetRuntime"],
             )
+            # 旧部署未指定安全组，允许平台返回托管组。
+            recorded = state["resources"]["runtime"]["egress_vpc_configuration"]
+            self.assertEqual(recorded["SecurityGroupIds"], ["sg-mpa-a"])
+            with patch.dict(recorded):
+                recorded.pop("SecurityGroupIds")
+                mpa.step_create_runtime_template(
+                    client, state, config, settings, bootstrap_only=True
+                )
+            for groups in (None, ["sg-other"]):
+                with patch.dict(egress["VpcConfiguration"]) as actual:
+                    if groups is None:
+                        actual.pop("SecurityGroupIds")
+                    else:
+                        actual["SecurityGroupIds"] = groups
+                    with self.assertRaisesRegex(
+                        RuntimeError, "SecurityGroupIds.*sg-mpa-a"
+                    ):
+                        mpa.step_create_runtime_template(
+                            client, state, config, settings, bootstrap_only=True
+                        )
             for wrong in (
                 {},
-                {"EnablePrivateNetwork": True, "VpcConfiguration": runtime_network},
+                {
+                    "EnablePrivateNetwork": True,
+                    "VpcConfiguration": {"VpcId": "vpc-other"},
+                },
                 {
                     "EnablePrivateNetwork": True,
                     "VpcConfiguration": {
-                        "VpcId": "vpc-configured",
-                        "SubnetIds": ["subnet-c"],
+                        "VpcId": expected_vpc,
+                        "SubnetIds": expected_subnets[:1],
                     },
                 },
             ):
                 with (
                     patch.dict(egress, wrong, clear=True),
                     self.assertRaisesRegex(
-                        RuntimeError, "Runtime 出口.*vpc-configured"
+                        RuntimeError, f"Runtime 出口.*{expected_vpc}"
                     ),
                 ):
                     mpa.step_create_runtime_template(
@@ -1560,8 +1628,9 @@ class DirectMpaModeTests(unittest.TestCase):
             {
                 "EnablePrivateNetwork": True,
                 "VpcConfiguration": {
-                    "VpcId": "vpc-configured",
-                    "SubnetIds": ["subnet-c", "subnet-d"],
+                    "VpcId": expected_vpc,
+                    "SubnetIds": expected_subnets,
+                    "SecurityGroupIds": ["sg-mpa-a"],
                     "EnableSharedInternetAccess": False,
                 },
             },
@@ -1851,6 +1920,7 @@ class DirectMpaModeTests(unittest.TestCase):
         self.raw_yaml["runtime_template"]["network"] = {
             "vpc_id": "vpc-main",
             "subnet_id": "subnet-main",
+            "security_group_ids": ["sg-main"],
         }
         self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
         settings = mpa.load_mpa_settings(
@@ -1858,6 +1928,10 @@ class DirectMpaModeTests(unittest.TestCase):
         )
         self.assertEqual(settings["worker_vpc"]["VpcId"], "vpc-worker")
         self.assertEqual(settings["runtime_egress_vpc"]["VpcId"], "vpc-main")
+        self.assertEqual(
+            settings["runtime_egress_vpc"]["SecurityGroupIds"], ["sg-main"]
+        )
+        self.assertNotIn("SecurityGroupIds", settings["worker_vpc"])
 
     def test_worker_network_validation_is_scoped_to_worker_commands(self):
         for network in (

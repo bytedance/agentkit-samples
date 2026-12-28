@@ -36,7 +36,7 @@ test -f config.yaml || install -m 600 config.yaml.example config.yaml
 2. （可选）在 `agent.model[0].apiKey` 或 `runtime_template.envs.MODEL_API_KEY`（支持 `${ENV_VAR}`）填写显式模型 Key；留空则自动通过 Ark API 创建并探测。
 3. （可选）如果账号下有多个可用独享网关，填写 `mpa.exclusive_gateway_id`（只有 1 个可用网关时会自动发现）。
 4. （可选）如需复用账号下已有的 Active Agent 或 SkillSpace，可在 `mpa.agent_id` / `mpa.skill_space_id` 填写，或运行命令时直接传入 `--agent-id` / `--skill-space-id`。
-5. 留空 `mpa.runtime_role_name` 时，脚本仅在默认共享角色 `IDRoleForArkClawShareAgent` 不存在时创建它，并绑定 [19 项执行权限](runtime-policy.exclusive.json) 和系统策略 `APMPlusServerDataExportRolePolicy`。已有角色和显式指定的角色均直接复用，不校验或修改策略。[授权与验收步骤](least-privilege.md)
+5. 留空 `mpa.runtime_role_name` 时，脚本仅在默认共享角色 `IDRoleForArkClawShareAgent` 不存在时创建它，并绑定 [19 项执行权限](runtime-policy.exclusive.json) 和系统策略 `APMPlusServerDataExportRolePolicy`。已有角色和显式指定的角色均直接复用，不校验或修改策略。如需查询托管 MCP 或安装 Skill，请由角色所有者按需手动绑定[可选权限](runtime-policy.optional.json)。[授权与验收步骤](least-privilege.md)
 
 进入本目录执行后续命令：
 
@@ -158,9 +158,17 @@ python run.py run-sse --prompt "请帮我在沙箱执行 uname -s 并返回结�
 1. `bootstrap-runtime` 在独享网关所属项目创建 Main Runtime，只提交创建所需配置。保存 `RuntimeId` 后，`create-agent` 显式传入这个 ID，AKX 无需从项目的 Workspace 推导默认 Runtime。
 2. `create-runtime-template` 对同一个 Runtime 执行 `UpdateRuntime(ReleaseEnable=True)`，写入 Agent ID、SkillSpace ID、Worker 连接信息和完整环境变量，然后检查 `/health`。
 
-Main Runtime 的安全组由平台配置。
+Main Runtime 入口使用步骤 1 回读的专享网关 VPC 和全部子网。Main Runtime 出口默认沿用该网络。在首次执行 `create-mpa` 或 `bootstrap-runtime` 前，可在 `config.yaml` 的 `runtime_template.network` 下指定一个可用的安全组。安全组必须属于实际出口 VPC，只绑定 Main Runtime 函数，不改变网关入口或 Worker 的网络。
 
-Main Runtime 入口使用步骤 1 回读的专享网关 VPC 和全部子网。Main Runtime 出口默认沿用该网络。若要单独指定出口，在首次执行 `create-mpa` 或 `bootstrap-runtime` 前，修改 `config.yaml` 中的 `runtime_template.network`。
+如果沿用专享网关的 VPC 和子网，只需填写安全组 ID。
+
+```yaml
+runtime_template:
+  network:
+    security_group_ids: ["sg-替换为实际ID"]
+```
+
+如果需要独立的出口 VPC，同时填写 VPC 和子网。
 
 ```yaml
 runtime_template:
@@ -168,11 +176,13 @@ runtime_template:
     vpc_id: "vpc-替换为实际ID"
     subnet_ids:
       - "subnet-替换为实际ID"
+    security_group_ids: ["sg-替换为实际ID"]
 ```
 
 - 03 同时填入 `vpc_id` 和子网就会使用自定义出口，即使示例中的 `use_private_network` 保持 `false`。单子网可用 `subnet_id`，与 `subnet_ids` 二选一。请确保出口能访问私网 Session Store。
-- VPC 和子网都留空时，脚本省略 `EgressNetworkConfiguration`，由平台继承网关网络。只填其中一项会在创建前报错。
-- 自定义出口时，脚本通过 `GetRuntime.EgressNetworkConfiguration` 核验 VPC 和子网。续跑按首次创建记录核验，修改 YAML 不会切换已有 Runtime 的出口。
+- VPC 和子网只填一项会在创建前报错。两项都留空时，脚本沿用专享网关的 VPC 和全部子网。
+- 省略 `security_group_ids` 或填写 `[]` 时，脚本不发送 `SecurityGroupIds`，由平台托管安全组。VPC、子网和安全组都留空时，脚本省略整个 `EgressNetworkConfiguration`。
+- 创建后，脚本通过 `GetRuntime.EgressNetworkConfiguration` 核验指定的出口网络和安全组。续跑按首次创建记录核验，修改 YAML 不会切换已有 Runtime 的出口或安全组。
 
 步骤 2 使用同一专享网关的 VPC 和第一个子网创建私网 Session Store。账号需已授权 AIDAP 服务关联角色 `ServiceRoleForAIDAP`。新建 Main Runtime 和 Worker 时均设置 `EnableSharedInternetAccess: false`。Main Runtime 创建时绑定 `SessionStoreId`，平台注入 `DATABASE_POSTGRESQL_*`。新部署需选择支持这组变量的 MPA 镜像，可通过 `--main-image` 或 `mpa.main_image` 指定。
 

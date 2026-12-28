@@ -54,9 +54,11 @@ from mpa_client import (  # noqa: E402
 from common.clients import HarnessInfraError  # noqa: E402
 from common.config import (  # noqa: E402
     DEFAULT_MODEL_BASE_URL,
+    _list,
     _mapping,
     _network_config,
     _read_yaml,
+    _string,
     validated_config,
 )
 from common.state import (  # noqa: E402
@@ -449,7 +451,7 @@ def select_exclusive_gateway(
 
 
 def _configured_vpc(raw: dict[str, Any], section: str) -> dict[str, Any] | None:
-    """03 只按 VPC 和子网选择出口，忽略共享模板的入口开关。"""
+    """03 忽略共享模板的入口开关。Main 可单独指定安全组，创建时补齐网关网络。"""
     label = f"{section}.network"
     network = _mapping(raw[section].get("network", {}), label)
     has_vpc = bool(network.get("vpc_id"))
@@ -458,17 +460,27 @@ def _configured_vpc(raw: dict[str, Any], section: str) -> dict[str, Any] | None:
         raise RuntimeError(
             f"{label} 必须同时填写 vpc_id 和 subnet_id 或 subnet_ids，也可全部留空沿用专享网关"
         )
-    if not has_vpc:
+    result: dict[str, Any] = {}
+    if section == "runtime_template":
+        group_label = f"{label}.security_group_ids"
+        network = network.copy()
+        groups = _list(network.pop("security_group_ids", []), group_label)
+        if groups:
+            group = _string(groups[0], f"{group_label}[0]")
+            if len(groups) != 1 or not re.fullmatch(r"sg-[a-zA-Z0-9-]+", group):
+                raise RuntimeError(
+                    f"{group_label} 只能填写一个有效的安全组 ID（sg-...）"
+                )
+            result["SecurityGroupIds"] = [group]
+    if has_vpc:
+        parsed = _network_config(
+            {**network, "use_private_network": True}, label, allow_subnet_list=True
+        )
+        vpc = parsed["VpcConfiguration"]
+        result.update(VpcId=vpc["VpcId"], SubnetIds=vpc["SubnetIds"])
+    if not result:
         return None
-    parsed = _network_config(
-        {**network, "use_private_network": True}, label, allow_subnet_list=True
-    )
-    vpc = parsed["VpcConfiguration"]
-    return {
-        "VpcId": vpc["VpcId"],
-        "SubnetIds": vpc["SubnetIds"],
-        "EnableSharedInternetAccess": False,
-    }
+    return {**result, "EnableSharedInternetAccess": False}
 
 
 def verify_runtime_gateway(
@@ -519,6 +531,12 @@ def verify_runtime_gateway(
                 f"Runtime 出口网络与部署预期不一致（预期 VpcId={egress_vpc['VpcId']}, "
                 f"SubnetIds={egress_vpc['SubnetIds']}；实际 EnablePrivateNetwork={egress.get('EnablePrivateNetwork')}, "
                 f"VpcId={actual_egress.get('VpcId')}, SubnetIds={actual_egress.get('SubnetIds')}）"
+            )
+        expected_groups = egress_vpc.get("SecurityGroupIds")
+        if expected_groups and actual_egress.get("SecurityGroupIds") != expected_groups:
+            raise RuntimeError(
+                f"Runtime 出口安全组不一致（预期 SecurityGroupIds={expected_groups}，"
+                f"实际 SecurityGroupIds={actual_egress.get('SecurityGroupIds')}）"
             )
     env = env_map(runtime)
     if (
@@ -2359,6 +2377,8 @@ def step_create_runtime_template(
                 save_fn=save_state,
             )
             egress_vpc = settings.get("runtime_egress_vpc")
+            if egress_vpc and "VpcId" not in egress_vpc:
+                egress_vpc = {**egress_vpc, "VpcId": vpc_id, "SubnetIds": subnet_ids}
             update_resource(
                 state,
                 "runtime",
