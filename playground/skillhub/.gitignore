@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+.DS_Store
+.state/
+.oc/
+
+# The sample ships shared CLI and server code here.
+!/lib/
+demo-skills/

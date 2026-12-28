@@ -1,0 +1,38 @@
+{
+  "name": "skillhub-sample",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "开源 SkillHub 样板间：Web 前端、BFF 与配套 CLI",
+  "bin": {
+    "skillhub": "bin/skillhub.mjs"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "vite build",
+    "preview": "node server/index.mjs",
+    "mock": "SKILLHUB_MODE=mock node server/index.mjs",
+    "start": "node server/index.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.17",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "server",
+    "src",
+    "skills",
+    "README.md"
+  ]
+}
