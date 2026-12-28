@@ -1,16 +1,9 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Compass,
-  Heart,
-  Layers,
-  Lock,
-  Menu,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  Wrench,
-  X,
-} from 'lucide-react';
+import { Compass, Heart, Layers, Lock, Menu, ShieldCheck, Sparkles, Wrench, X } from 'lucide-react';
 import { api, ApiError } from './api';
 import type { AppMode, FavoriteItem, Meta, PageKey, SkillSpace, SkillSummary } from './types';
 import { isWritableMode } from './utils';
@@ -74,13 +67,23 @@ export default function App() {
     return () => media.removeEventListener('change', onChange);
   }, []);
 
-  const [square, setSquare] = useState({ items: [] as SkillSummary[], total: 0, allTotal: 0, fetchedAt: 0, query: '', page: 1, pageSize: 24, totalPages: 1, totalEstimated: false, fallback: false });
+  const [square, setSquare] = useState({
+    items: [] as SkillSummary[],
+    total: 0,
+    allTotal: 0,
+    fetchedAt: 0,
+    query: '',
+    page: 1,
+    pageSize: 24,
+    totalPages: 1,
+    totalEstimated: false,
+    fallback: false,
+  });
   const [squareLoading, setSquareLoading] = useState(true);
   const [squareError, setSquareError] = useState('');
   const [squareRefreshing, setSquareRefreshing] = useState(false);
 
   const [priv, setPriv] = useState({ items: [] as SkillSummary[], total: 0, allTotal: 0, fetchedAt: 0, query: '' });
-  const [allPrivate, setAllPrivate] = useState<SkillSummary[]>([]);
   const [privLoading, setPrivLoading] = useState(true);
   const [privError, setPrivError] = useState('');
   const [privRefreshing, setPrivRefreshing] = useState(false);
@@ -116,7 +119,6 @@ export default function App() {
     Promise.all([api.skills('', true), api.spaces('', true)])
       .then(([skillsRes, spacesRes]) => {
         if (seq !== publishSeq.current) return;
-        setAllPrivate(skillsRes.items);
         setPublishData({
           skills: skillsRes.items,
           spaces: spacesRes.items,
@@ -253,16 +255,13 @@ export default function App() {
     if (!refresh || forceLoading) setPrivLoading(true);
     setPrivError('');
     setPriv((prev) =>
-      forceLoading
-        ? { items: [], total: 0, allTotal: 0, fetchedAt: 0, query: q }
-        : { ...prev, query: q },
+      forceLoading ? { items: [], total: 0, allTotal: 0, fetchedAt: 0, query: q } : { ...prev, query: q },
     );
     api
       .skills(q, refresh)
       .then((res) => {
         if (seq !== privSeq.current) return;
         setPriv({ items: res.items, total: res.total, allTotal: res.allTotal, fetchedAt: res.fetchedAt, query: q });
-        if (!q) setAllPrivate(res.items);
       })
       .catch((err: ApiError) => {
         if (seq !== privSeq.current) return;
@@ -451,45 +450,64 @@ export default function App() {
   const openCreate = useCallback(() => {
     if (!isWritableMode(meta?.mode)) {
       showToast(
-        meta?.mode === 'readonly'
-          ? '当前为只读模式，暂不支持写入'
-          : '服务状态未知或尚未就绪：暂不可新建，请先重试连接',
+        meta?.mode === 'readonly' ? '当前为只读模式，暂不支持写入' : '服务状态未知或尚未就绪：暂不可新建，请先重试连接',
       );
       return;
     }
     setCreateOpen(true);
   }, [meta?.mode, showToast]);
 
-  const openPublishSkill = useCallback((skillId?: string) => {
-    if (!isWritableMode(meta?.mode)) {
-      showToast(
-        meta?.mode === 'readonly'
-          ? '当前为只读模式，暂不支持发布'
-          : '服务状态未知或尚未就绪：暂不可发布，请先重试连接',
-      );
-      return;
-    }
-    setPublishData((prev) => ({ ...prev, loading: true, error: '' }));
-    setPublish({ open: true, perspective: 'skill', skillIds: skillId ? [skillId] : [], spaceIds: [] });
-  }, [meta?.mode, showToast]);
+  const openPublishSkill = useCallback(
+    (skillId?: string) => {
+      if (!isWritableMode(meta?.mode)) {
+        showToast(
+          meta?.mode === 'readonly'
+            ? '当前为只读模式，暂不支持发布'
+            : '服务状态未知或尚未就绪：暂不可发布，请先重试连接',
+        );
+        return;
+      }
+      setPublishData((prev) => ({ ...prev, loading: true, error: '' }));
+      setPublish({ open: true, perspective: 'skill', skillIds: skillId ? [skillId] : [], spaceIds: [] });
+    },
+    [meta?.mode, showToast],
+  );
 
-  const openPublishSpace = useCallback((spaceId: string) => {
-    if (!isWritableMode(meta?.mode)) {
-      showToast(
-        meta?.mode === 'readonly'
-          ? '当前为只读模式，暂不支持发布'
-          : '服务状态未知或尚未就绪：暂不可发布，请先重试连接',
-      );
-      return;
-    }
-    setPublishData((prev) => ({ ...prev, loading: true, error: '' }));
-    setPublish({ open: true, perspective: 'space', skillIds: [], spaceIds: [spaceId] });
-  }, [meta?.mode, showToast]);
+  const openPublishSpace = useCallback(
+    (spaceId: string) => {
+      if (!isWritableMode(meta?.mode)) {
+        showToast(
+          meta?.mode === 'readonly'
+            ? '当前为只读模式，暂不支持发布'
+            : '服务状态未知或尚未就绪：暂不可发布，请先重试连接',
+        );
+        return;
+      }
+      setPublishData((prev) => ({ ...prev, loading: true, error: '' }));
+      setPublish({ open: true, perspective: 'space', skillIds: [], spaceIds: [spaceId] });
+    },
+    [meta?.mode, showToast],
+  );
 
   const navItems: Array<{ key: PageKey; label: string; icon: React.ReactNode; count?: number }> = [
-    { key: 'square', label: '技能广场', icon: <Compass size={18} />, count: square.fetchedAt ? square.allTotal : meta?.stats.square ?? 0 },
-    { key: 'private', label: '私有技能', icon: <Wrench size={18} />, count: priv.fetchedAt ? priv.allTotal : meta?.stats.private ?? privateTotal },
-    { key: 'spaces', label: '技能空间', icon: <Layers size={18} />, count: spaces.fetchedAt ? spaces.allTotal : meta?.stats.spaces ?? 0 },
+    {
+      key: 'square',
+      label: '技能广场',
+      icon: <Compass size={18} />,
+      count: square.fetchedAt ? square.allTotal : (meta?.stats.square ?? 0),
+    },
+    {
+      key: 'private',
+      label: '私有技能',
+      icon: <Wrench size={18} />,
+      count: priv.fetchedAt ? priv.allTotal : (meta?.stats.private ?? privateTotal),
+    },
+    {
+      key: 'spaces',
+      label: '技能空间',
+      icon: <Layers size={18} />,
+      count: spaces.fetchedAt ? spaces.allTotal : (meta?.stats.spaces ?? 0),
+    },
     { key: 'favorites', label: '我的收藏', icon: <Heart size={18} />, count: favState.items.length },
   ];
 
@@ -505,7 +523,7 @@ export default function App() {
         onClick={() => setMobileNav((v) => !v)}
       >
         {mobileNav ? <X size={20} /> : <Menu size={20} />}
-        <span>SkillHub</span>
+        <span>AgentKit SkillHub</span>
       </button>
 
       <aside ref={sidebarRef} className={`sidebar ${mobileNav ? 'open' : ''}`}>
@@ -523,7 +541,8 @@ export default function App() {
             <span>SH</span>
           </div>
           <div className="brand-text">
-            <strong>SkillHub</strong>
+            <strong>AgentKit</strong>
+            <em>SkillHub</em>
           </div>
         </div>
 
@@ -539,7 +558,9 @@ export default function App() {
               <span className="nav-text">
                 <strong>{item.label}</strong>
               </span>
-              {typeof item.count === 'number' && item.count > 0 ? <span className="nav-count">{item.count}</span> : null}
+              {typeof item.count === 'number' && item.count > 0 ? (
+                <span className="nav-count">{item.count}</span>
+              ) : null}
             </button>
           ))}
         </nav>
@@ -565,16 +586,36 @@ export default function App() {
           </div>
           <dl className="sidebar-meta">
             <div>
-              <dt>{mode === 'mock' ? '数据来源' : '火山账号'}</dt>
-              <dd className={mode === 'mock' ? '' : 'mono'}>{mode === 'mock' ? (squareFallback ? '内置 Mock（FindSkill 暂不可用）' : 'FindSkill + 内置 Mock') : meta?.accountId || '—'}</dd>
+              <dt>{mode === 'mock' ? '数据来源' : '云账号'}</dt>
+              <dd className={mode === 'mock' ? '' : 'mono'}>
+                {mode === 'mock'
+                  ? squareFallback
+                    ? '内置 Mock（FindSkill 暂不可用）'
+                    : 'FindSkill + 内置 Mock'
+                  : meta?.accountId || '—'}
+              </dd>
             </div>
             <div>
               <dt>{mode === 'mock' ? '运行位置' : '区域'}</dt>
-              <dd>{mode === 'mock' ? (squareFallback ? '内置 Mock 回退 · 写入内存状态' : '公共实时读取 · 写入内存状态') : meta?.region || 'cn-beijing'}</dd>
+              <dd>
+                {mode === 'mock'
+                  ? squareFallback
+                    ? '内置 Mock 回退 · 写入内存状态'
+                    : '公共实时读取 · 写入内存状态'
+                  : meta?.region || 'cn-beijing'}
+              </dd>
             </div>
             <div>
               <dt>凭证</dt>
-              <dd>{mode === 'mock' ? '无需云凭证' : meta?.credentialMode === 'assume-role' ? 'AssumeRole (STS)' : meta?.credentialMode || '—'}</dd>
+              <dd>
+                {mode === 'mock'
+                  ? '无需云凭证'
+                  : meta?.credentialMode === 'assume-role'
+                    ? 'AssumeRole (STS)'
+                    : meta?.credentialMode === 'static'
+                      ? 'AK/SK'
+                      : meta?.credentialMode || '—'}
+              </dd>
             </div>
           </dl>
           {metaError ? (
@@ -593,7 +634,6 @@ export default function App() {
             </div>
           ) : null}
         </div>
-
       </aside>
 
       {mobileNav ? <div className="sidebar-scrim" onClick={() => setMobileNav(false)} /> : null}
@@ -604,7 +644,7 @@ export default function App() {
             mode={mode}
             items={square.items}
             total={square.total}
-            allTotal={square.fetchedAt ? square.allTotal : meta?.stats.square ?? 0}
+            allTotal={square.fetchedAt ? square.allTotal : (meta?.stats.square ?? 0)}
             query={square.query}
             loading={squareLoading}
             refreshing={squareRefreshing}
@@ -630,7 +670,7 @@ export default function App() {
             mode={mode}
             items={privateItems}
             total={privateTotal}
-            allTotal={priv.fetchedAt ? priv.allTotal : meta?.stats.private ?? 0}
+            allTotal={priv.fetchedAt ? priv.allTotal : (meta?.stats.private ?? 0)}
             query={priv.query}
             loading={privLoading}
             refreshing={privRefreshing}
@@ -649,8 +689,7 @@ export default function App() {
           <SpacesPage
             mode={mode}
             spaces={spaces.items}
-            total={spaces.total}
-            allTotal={spaces.fetchedAt ? spaces.allTotal : meta?.stats.spaces ?? 0}
+            allTotal={spaces.fetchedAt ? spaces.allTotal : (meta?.stats.spaces ?? 0)}
             loading={spacesLoading}
             refreshing={spacesRefreshing}
             error={spacesError}

@@ -1,5 +1,8 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import crypto from 'node:crypto';
-
 export class AgentKitError extends Error {
   constructor(message, details = {}) {
     super(message);
@@ -31,7 +34,10 @@ function signingKey(secretKey, shortDate, region, service) {
 }
 
 function amzDate(date) {
-  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  return date
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}Z$/, 'Z');
 }
 
 /**
@@ -133,7 +139,7 @@ export class VolcOpenApiClient {
 }
 
 /**
- * Credential provider: static or temporary credentials, or AssumeRole.
+ * Credential provider: static AK/SK or STS AssumeRole.
  * AssumeRole credentials are cached and renewed automatically before expiry.
  */
 export function createCredentialProvider(cloudConfig) {
@@ -165,9 +171,10 @@ export function createCredentialProvider(cloudConfig) {
         });
       }
       const sts = new VolcOpenApiClient({
-        endpoint: cloudConfig.endpoint.replace(/agentkit[^.]*\./, 'sts.') === cloudConfig.endpoint
-          ? 'https://sts.cn-beijing.volcengineapi.com'
-          : cloudConfig.endpoint.replace(/agentkit[^.]*\./, 'sts.'),
+        endpoint:
+          cloudConfig.endpoint.replace(/agentkit[^.]*\./, 'sts.') === cloudConfig.endpoint
+            ? 'https://sts.cn-beijing.volcengineapi.com'
+            : cloudConfig.endpoint.replace(/agentkit[^.]*\./, 'sts.'),
         region: cloudConfig.region,
         service: 'sts',
         version: '2018-01-01',

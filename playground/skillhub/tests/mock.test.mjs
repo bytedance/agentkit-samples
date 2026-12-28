@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../server/config.mjs';
@@ -11,6 +15,8 @@ test('mock mode config requires no cloud credentials and is writable', () => {
   const cfg = loadConfig({ SKILLHUB_MODE: 'mock' });
   assert.equal(cfg.mode, 'mock');
   assert.equal(cfg.cloud.credentialMode, 'mock');
+  assert.equal(loadConfig({}).mode, 'mock');
+  assert.equal(cfg.host, '127.0.0.1');
   const user = authenticate({ headers: {} }, cfg);
   assert.equal(user.role, 'mock');
   assert.equal(user.canWrite, true);
@@ -87,7 +93,10 @@ test('mock skill detail returns versions, quality, security and bound spaces', (
   assert.equal(meeting.security.neverScanned, true);
   assert.equal(meeting.security.status, 'never_scanned');
 
-  assert.throws(() => store.fetchSkillDetail('mock-release-notes', 'v9'), (error) => error.status === 404 && error.code === 'VERSION_NOT_FOUND');
+  assert.throws(
+    () => store.fetchSkillDetail('mock-release-notes', 'v9'),
+    (error) => error.status === 404 && error.code === 'VERSION_NOT_FOUND',
+  );
 });
 
 test('mock publish enforces expectedVersion and updates bindings', () => {
@@ -98,14 +107,20 @@ test('mock publish enforces expectedVersion and updates bindings', () => {
   assert.deepEqual(first, [
     { spaceId: 'space-growth', skillId: 'mock-release-notes', version: 'v3', status: 'success' },
   ]);
-  assert.equal(store.fetchSpaceDetail('space-growth').members.find((m) => m.skillId === 'mock-release-notes').version, 'v3');
+  assert.equal(
+    store.fetchSpaceDetail('space-growth').members.find((m) => m.skillId === 'mock-release-notes').version,
+    'v3',
+  );
 
   const stale = store.publish({
     pairs: [{ skillId: 'mock-release-notes', version: 'v2', spaceId: 'space-growth', expectedVersion: null }],
   });
   assert.equal(stale[0].status, 'failed');
   assert.match(stale[0].message, /空间当前绑定已变化/);
-  assert.equal(store.fetchSpaceDetail('space-growth').members.find((m) => m.skillId === 'mock-release-notes').version, 'v3');
+  assert.equal(
+    store.fetchSpaceDetail('space-growth').members.find((m) => m.skillId === 'mock-release-notes').version,
+    'v3',
+  );
 
   const mixed = store.publish({
     pairs: [
@@ -124,7 +139,8 @@ test('mock create, update, retry and download work entirely in memory', () => {
     name: 'demo-mock-skill',
     description: '用于验证 Mock 写入流程的技能',
     source: 'write',
-    skillMd: '---\nname: demo-mock-skill\ndescription: 用于验证 Mock 写入流程的技能\n---\n\n# Demo Mock Skill\n\n这是用于验证创建与更新流程的正文内容。\n',
+    skillMd:
+      '---\nname: demo-mock-skill\ndescription: 用于验证 Mock 写入流程的技能\n---\n\n# Demo Mock Skill\n\n这是用于验证创建与更新流程的正文内容。\n',
     skillSpaces: ['space-ops'],
   });
   assert.equal(created.Id, 'mock-demo-mock-skill');
@@ -137,7 +153,8 @@ test('mock create, update, retry and download work entirely in memory', () => {
   const updated = store.updateSkill(created.Id, {
     description: '更新后的 Mock 技能描述',
     source: 'write',
-    skillMd: '---\nname: demo-mock-skill\ndescription: 更新后的 Mock 技能描述\n---\n\n# Demo Mock Skill\n\n这是更新后的正文内容，用于验证生成新版本。\n',
+    skillMd:
+      '---\nname: demo-mock-skill\ndescription: 更新后的 Mock 技能描述\n---\n\n# Demo Mock Skill\n\n这是更新后的正文内容，用于验证生成新版本。\n',
     baseVersion: 'v1',
     skillSpaces: ['space-ops'],
   });
@@ -217,7 +234,10 @@ test('mock publish rejects legacy payloads, conflicting duplicate pairs and non-
   });
   assert.equal(conflict.length, 2);
   assert.ok(conflict.every((item) => item.status === 'failed' && /重复/.test(item.message)));
-  assert.equal(store.fetchSpaceDetail('space-growth').members.some((m) => m.skillId === 'mock-release-notes'), false);
+  assert.equal(
+    store.fetchSpaceDetail('space-growth').members.some((m) => m.skillId === 'mock-release-notes'),
+    false,
+  );
 
   const downgrade = store.publish({
     pairs: [{ skillId: 'mock-release-notes', version: 'v2', spaceId: 'space-growth', expectedVersion: null }],
@@ -242,12 +262,13 @@ test('mock publish requires null for confirmed unbound and rejects empty expecte
 test('mock store imports real FindSkill packages without cloud credentials', () => {
   const store = createMockStore();
   assert.equal(store.hasSquareSkill('s-mock-pptx-deck'), true);
-  assert.equal(store.hasSquareSkill('s-demo-external-skill'), false);
+  assert.equal(store.hasSquareSkill('s-demo-real-findskill'), false);
 
-  const skillMd = '---\nname: real-findskill-demo\ndescription: 来自公开 FindSkill 的技能\n---\n\n# Real FindSkill Demo\n\n用于验证免登录模式下导入公共技能。\n';
+  const skillMd =
+    '---\nname: real-findskill-demo\ndescription: 来自公开 FindSkill 的技能\n---\n\n# Real FindSkill Demo\n\n用于验证免登录模式下导入公共技能。\n';
   const files = new Map([['SKILL.md', Buffer.from(skillMd, 'utf8')]]);
   const imported = store.importSquarePackage({
-    squareId: 's-demo-external-skill',
+    squareId: 's-demo-real-findskill',
     name: 'real-findskill-demo',
     description: '来自公开 FindSkill 的技能',
     files,
@@ -260,7 +281,7 @@ test('mock store imports real FindSkill packages without cloud credentials', () 
   assert.ok(detail.spaces.some((space) => space.spaceId === 'space-ops'));
 
   const again = store.importSquarePackage({
-    squareId: 's-demo-external-skill',
+    squareId: 's-demo-real-findskill',
     name: 'real-findskill-demo',
     files,
     skillMd,
@@ -271,7 +292,8 @@ test('mock store imports real FindSkill packages without cloud credentials', () 
 
 test('mock import preserves license and mock edit honors expected space bindings (P2)', () => {
   const store = createMockStore();
-  const skillMd = '---\nname: license-demo\ndescription: 许可证与绑定快照测试\nlicense: Apache-2.0\n---\n\n# License Demo\n\n用于验证许可证保留与编辑绑定快照。\n';
+  const skillMd =
+    '---\nname: license-demo\ndescription: 许可证与绑定快照测试\nlicense: Apache-2.0\n---\n\n# License Demo\n\n用于验证许可证保留与编辑绑定快照。\n';
   const files = new Map([['SKILL.md', Buffer.from(skillMd, 'utf8')]]);
   const imported = store.importSquarePackage({
     squareId: 's-license-demo',
@@ -286,7 +308,8 @@ test('mock import preserves license and mock edit honors expected space bindings
   const updated = store.updateSkill('mock-release-notes', {
     description: '快照过期不应发布',
     source: 'write',
-    skillMd: '---\nname: release-notes-writer\ndescription: 快照过期不应发布\n---\n\n# Release Notes\n\n这是编辑后的正文内容，用于验证绑定快照。\n',
+    skillMd:
+      '---\nname: release-notes-writer\ndescription: 快照过期不应发布\n---\n\n# Release Notes\n\n这是编辑后的正文内容，用于验证绑定快照。\n',
     baseVersion: 'v3',
     skillSpaces: ['space-ops'],
     expectedSpaceVersions: { 'space-ops': 'v1' },
@@ -294,36 +317,46 @@ test('mock import preserves license and mock edit honors expected space bindings
   assert.equal(updated.version, 'v4');
   assert.deepEqual(updated.publishedTo, []);
   assert.match(updated.publishError, /空间当前绑定已变化/);
-  assert.equal(store.fetchSpaceDetail('space-ops').members.find((m) => m.skillId === 'mock-release-notes').version, 'v2');
+  assert.equal(
+    store.fetchSpaceDetail('space-ops').members.find((m) => m.skillId === 'mock-release-notes').version,
+    'v2',
+  );
 
   // 空串不能表示“已确认未绑定”，必须传 null；否则重复绑定竞态会误发到刚解绑的空间。
   assert.throws(
-    () => store.updateSkill('mock-release-notes', {
-      description: '空串期望绑定应拒绝',
-      source: 'write',
-      skillMd: '---\nname: release-notes-writer\ndescription: 空串期望绑定应拒绝\n---\n\n# Release Notes\n\n空串期望绑定应被拒绝。\n',
-      baseVersion: 'v4',
-      skillSpaces: ['space-growth'],
-      expectedSpaceVersions: { 'space-growth': '' },
-    }),
+    () =>
+      store.updateSkill('mock-release-notes', {
+        description: '空串期望绑定应拒绝',
+        source: 'write',
+        skillMd:
+          '---\nname: release-notes-writer\ndescription: 空串期望绑定应拒绝\n---\n\n# Release Notes\n\n空串期望绑定应被拒绝。\n',
+        baseVersion: 'v4',
+        skillSpaces: ['space-growth'],
+        expectedSpaceVersions: { 'space-growth': '' },
+      }),
     (error) => error.status === 400 && /空串/.test(error.message),
   );
 
   const unbound = store.updateSkill('mock-release-notes', {
     description: '确认未绑定后可发布',
     source: 'write',
-    skillMd: '---\nname: release-notes-writer\ndescription: 确认未绑定后可发布\n---\n\n# Release Notes\n\n确认未绑定后发布到新空间。\n',
+    skillMd:
+      '---\nname: release-notes-writer\ndescription: 确认未绑定后可发布\n---\n\n# Release Notes\n\n确认未绑定后发布到新空间。\n',
     baseVersion: 'v4',
     skillSpaces: ['space-growth'],
     expectedSpaceVersions: { 'space-growth': null },
   });
   assert.equal(unbound.version, 'v5');
   assert.deepEqual(unbound.publishedTo, ['space-growth']);
-  assert.equal(store.fetchSpaceDetail('space-growth').members.find((m) => m.skillId === 'mock-release-notes').version, 'v5');
+  assert.equal(
+    store.fetchSpaceDetail('space-growth').members.find((m) => m.skillId === 'mock-release-notes').version,
+    'v5',
+  );
 });
 test('mock import does not invent MIT when the package declares no license (P2)', () => {
   const store = createMockStore();
-  const skillMd = '---\nname: no-license-demo\ndescription: 未声明许可证的包\n---\n\n# No License Demo\n\n用于验证不会默认写入 MIT。\n';
+  const skillMd =
+    '---\nname: no-license-demo\ndescription: 未声明许可证的包\n---\n\n# No License Demo\n\n用于验证不会默认写入 MIT。\n';
   const files = new Map([['SKILL.md', Buffer.from(skillMd, 'utf8')]]);
   const imported = store.importSquarePackage({
     squareId: 's-no-license-demo',
@@ -338,10 +371,10 @@ test('mock import does not invent MIT when the package declares no license (P2)'
   assert.doesNotMatch(packageFiles.get('SKILL.md').toString('utf8'), /license:/);
 });
 
-
 test('mock import reads license from package files and edit syncs added, changed and removed declarations (P2)', () => {
   const store = createMockStore();
-  const md = '---\nname: sync-license\ndescription: 许可证同步测试\nlicense: Apache-2.0\n---\n\n# Sync License\n\n用于验证导入与编辑同步许可证。\n';
+  const md =
+    '---\nname: sync-license\ndescription: 许可证同步测试\nlicense: Apache-2.0\n---\n\n# Sync License\n\n用于验证导入与编辑同步许可证。\n';
   const files = new Map([['SKILL.md', Buffer.from(md, 'utf8')]]);
   const imported = store.importSquarePackage({
     squareId: 's-sync-license',
@@ -372,9 +405,13 @@ test('mock import reads license from package files and edit syncs added, changed
   });
   assert.equal(removed.version, 'v3');
   assert.equal(store.fetchSkillDetail(imported.Id).license, '');
-  assert.doesNotMatch(readZip(store.fetchPrivatePackage(imported.Id, 'v3')).get('SKILL.md').toString('utf8'), /license:/);
+  assert.doesNotMatch(
+    readZip(store.fetchPrivatePackage(imported.Id, 'v3')).get('SKILL.md').toString('utf8'),
+    /license:/,
+  );
 
-  const addedMd = '---\nname: sync-license\ndescription: 许可证同步测试\nlicense: MPL-2.0\n---\n\n# Sync License\n\n用于验证重新新增许可证声明。\n';
+  const addedMd =
+    '---\nname: sync-license\ndescription: 许可证同步测试\nlicense: MPL-2.0\n---\n\n# Sync License\n\n用于验证重新新增许可证声明。\n';
   const addedVersion = store.updateSkill(imported.Id, {
     description: '许可证同步测试',
     source: 'write',
@@ -386,10 +423,10 @@ test('mock import reads license from package files and edit syncs added, changed
   assert.equal(store.fetchSkillDetail(imported.Id).license, 'MPL-2.0');
 });
 
-
 test('mock keeps license per version so historical detail matches its ZIP (P2)', () => {
   const store = createMockStore();
-  const md = '---\nname: version-license\ndescription: 历史版本许可证测试\nlicense: Apache-2.0\n---\n\n# Version License\n\n用于验证历史版本许可证不串用最新版本。\n';
+  const md =
+    '---\nname: version-license\ndescription: 历史版本许可证测试\nlicense: Apache-2.0\n---\n\n# Version License\n\n用于验证历史版本许可证不串用最新版本。\n';
   const files = new Map([['SKILL.md', Buffer.from(md, 'utf8')]]);
   const imported = store.importSquarePackage({
     squareId: 's-version-license',
@@ -410,13 +447,17 @@ test('mock keeps license per version so historical detail matches its ZIP (P2)',
   assert.equal(store.fetchSkillDetail(imported.Id, 'v1').license, 'Apache-2.0');
   assert.equal(store.fetchSkillDetail(imported.Id, 'v2').license, 'ISC');
   assert.equal(store.fetchPrivate({ q: 'version-license' }).items[0].license, 'ISC');
-  assert.match(readZip(store.fetchPrivatePackage(imported.Id, 'v1')).get('SKILL.md').toString('utf8'), /license: Apache-2.0/);
+  assert.match(
+    readZip(store.fetchPrivatePackage(imported.Id, 'v1')).get('SKILL.md').toString('utf8'),
+    /license: Apache-2.0/,
+  );
   assert.match(readZip(store.fetchPrivatePackage(imported.Id, 'v2')).get('SKILL.md').toString('utf8'), /license: ISC/);
 });
 
 test('mock edit preserves a license declared only in _meta.json (P2)', () => {
   const store = createMockStore();
-  const md = '---\nname: meta-license-edit\ndescription: 仅元数据许可证编辑测试\n---\n\n# Meta License Edit\n\n用于验证未改声明时编辑不会丢失元数据许可证。\n';
+  const md =
+    '---\nname: meta-license-edit\ndescription: 仅元数据许可证编辑测试\n---\n\n# Meta License Edit\n\n用于验证未改声明时编辑不会丢失元数据许可证。\n';
   const files = new Map([
     ['SKILL.md', Buffer.from(md, 'utf8')],
     ['_meta.json', Buffer.from(JSON.stringify({ license: 'ISC' }), 'utf8')],
@@ -445,7 +486,8 @@ test('mock edit preserves a license declared only in _meta.json (P2)', () => {
 
 test('mock block scalar descriptions stay strings after import rewrite (P2)', () => {
   const store = createMockStore();
-  const md = '---\nname: block-import\ndescription: |\n  - one\n  - two\nlicense: MIT\n---\n\n# Block Import\n\n用于验证块标量描述导入后不会变成数组。\n';
+  const md =
+    '---\nname: block-import\ndescription: |\n  - one\n  - two\nlicense: MIT\n---\n\n# Block Import\n\n用于验证块标量描述导入后不会变成数组。\n';
   const created = store.createSkill({ name: 'block-import', source: 'write', skillMd: md });
   const detail = store.fetchSkillDetail(created.Id);
   assert.equal(typeof detail.description, 'string');
@@ -454,27 +496,40 @@ test('mock block scalar descriptions stay strings after import rewrite (P2)', ()
   const parsed = parseFrontmatter(packageMd);
   assert.equal(typeof parsed.data.description, 'string');
   assert.equal(parsed.data.description, '- one\n- two\n');
-  assert.doesNotMatch(packageMd, /\n  - one/);
+  assert.doesNotMatch(packageMd, /\n {2}- one/);
 });
-
 
 test('mock ZIP create and square import read _meta.json beside SKILL.md and reject invalid original frontmatter (P2/P3)', () => {
   const store = createMockStore();
-  const md = '---\nname: meta-zip\ndescription: 元数据目录许可证测试\n---\n\n# Meta Zip\n\n用于验证单层目录中的 _meta.json 许可证读取。\n';
+  const md =
+    '---\nname: meta-zip\ndescription: 元数据目录许可证测试\n---\n\n# Meta Zip\n\n用于验证单层目录中的 _meta.json 许可证读取。\n';
   const nestedZip = makeZip([
     { name: 'meta-zip/SKILL.md', data: md },
     { name: 'meta-zip/_meta.json', data: JSON.stringify({ license: 'ISC' }) },
   ]);
-  const created = store.createSkill({ name: 'meta-zip', description: '元数据目录许可证测试', source: 'zip', zipBase64: nestedZip.toString('base64') });
+  const created = store.createSkill({
+    name: 'meta-zip',
+    description: '元数据目录许可证测试',
+    source: 'zip',
+    zipBase64: nestedZip.toString('base64'),
+  });
   assert.equal(store.fetchSkillDetail(created.Id).license, 'ISC');
   assert.equal(store.fetchSkillDetail(created.Id, 'v1').license, 'ISC');
-  assert.match(readZip(store.fetchPrivatePackage(created.Id, 'v1')).get('meta-zip/SKILL.md').toString('utf8'), /description:/);
+  assert.match(
+    readZip(store.fetchPrivatePackage(created.Id, 'v1')).get('meta-zip/SKILL.md').toString('utf8'),
+    /description:/,
+  );
 
   const rootMetaZip = makeZip([
     { name: 'SKILL.md', data: md.replace('meta-zip', 'root-meta-zip') },
     { name: '_meta.json', data: JSON.stringify({ license: 'Apache-2.0' }) },
   ]);
-  const rootCreated = store.createSkill({ name: 'root-meta-zip', description: '根目录元数据许可证测试', source: 'zip', zipBase64: rootMetaZip.toString('base64') });
+  const rootCreated = store.createSkill({
+    name: 'root-meta-zip',
+    description: '根目录元数据许可证测试',
+    source: 'zip',
+    zipBase64: rootMetaZip.toString('base64'),
+  });
   assert.equal(store.fetchSkillDetail(rootCreated.Id).license, 'Apache-2.0');
 
   const imported = store.importSquarePackage({
@@ -488,37 +543,42 @@ test('mock ZIP create and square import read _meta.json beside SKILL.md and reje
   });
   assert.equal(store.fetchSkillDetail(imported.Id).license, 'ISC');
 
-  const arrayDesc = '---\nname: array-import\ndescription:\n  - one\n  - two\n---\n\n# Array Import\n\n用于验证导入前先校验原始包。\n';
+  const arrayDesc =
+    '---\nname: array-import\ndescription:\n  - one\n  - two\n---\n\n# Array Import\n\n用于验证导入前先校验原始包。\n';
   assert.throws(
-    () => store.importSquarePackage({
-      squareId: 's-array-import',
-      name: 'array-import',
-      description: 'fallback',
-      files: new Map([['SKILL.md', Buffer.from(arrayDesc, 'utf8')]]),
-    }),
+    () =>
+      store.importSquarePackage({
+        squareId: 's-array-import',
+        name: 'array-import',
+        description: 'fallback',
+        files: new Map([['SKILL.md', Buffer.from(arrayDesc, 'utf8')]]),
+      }),
     (error) => error.status === 400,
   );
-  const arrayName = '---\nname:\n  - bad\ndescription: 数组名称测试\n---\n\n# Array Name\n\n用于验证数组型 name 不会回退成 slug。\n';
+  const arrayName =
+    '---\nname:\n  - bad\ndescription: 数组名称测试\n---\n\n# Array Name\n\n用于验证数组型 name 不会回退成 slug。\n';
   assert.throws(
     () => store.createSkill({ name: 'array-name', source: 'write', skillMd: arrayName }),
     (error) => error.status === 400,
   );
 });
 
-
 test('mock write/edit rejects invalid raw frontmatter even with form overrides and oversized descriptions (P2/P3)', () => {
   const store = createMockStore();
-  const badMap = '---\nname: bad-map\ndescription:\n  text: wrong\n---\n\n# Bad Map\n\nBody text long enough to pass validation checks.\n';
+  const badMap =
+    '---\nname: bad-map\ndescription:\n  text: wrong\n---\n\n# Bad Map\n\nBody text long enough to pass validation checks.\n';
   assert.throws(
     () => store.createSkill({ name: 'bad-map', description: 'override', source: 'write', skillMd: badMap }),
     (error) => error.status === 400 && error.code === 'BAD_FRONTMATTER',
   );
-  const badName = '---\nname:\n  text: wrong\ndescription: 合法描述文本\n---\n\n# Bad Name\n\nBody text long enough to pass validation checks.\n';
+  const badName =
+    '---\nname:\n  text: wrong\ndescription: 合法描述文本\n---\n\n# Bad Name\n\nBody text long enough to pass validation checks.\n';
   assert.throws(
     () => store.createSkill({ name: 'bad-name', description: 'override', source: 'write', skillMd: badName }),
     (error) => error.status === 400 && error.code === 'BAD_FRONTMATTER',
   );
-  const badLicense = '---\nname: bad-license\ndescription: 合法描述文本\nlicense:\n  -\n---\n\n# Bad License\n\nBody text long enough to pass validation checks.\n';
+  const badLicense =
+    '---\nname: bad-license\ndescription: 合法描述文本\nlicense:\n  -\n---\n\n# Bad License\n\nBody text long enough to pass validation checks.\n';
   assert.throws(
     () => store.createSkill({ name: 'bad-license', description: 'override', source: 'write', skillMd: badLicense }),
     (error) => error.status === 400 && error.code === 'BAD_FRONTMATTER',
@@ -529,7 +589,8 @@ test('mock write/edit rejects invalid raw frontmatter even with form overrides a
     (error) => error.status === 400 && error.code === 'LIMIT',
   );
 
-  const okNoSpace = '---\nname: nospace-demo\ndescription:ok\n---\n\n# Nospace Demo\n\nBody text long enough to pass validation checks.\n';
+  const okNoSpace =
+    '---\nname: nospace-demo\ndescription:ok\n---\n\n# Nospace Demo\n\nBody text long enough to pass validation checks.\n';
   const created = store.createSkill({ name: 'nospace-demo', source: 'write', skillMd: okNoSpace });
   assert.equal(store.fetchSkillDetail(created.Id).version.description, 'ok');
   const updated = store.updateSkill(created.Id, {
@@ -541,20 +602,22 @@ test('mock write/edit rejects invalid raw frontmatter even with form overrides a
   });
   assert.equal(updated.version, 'v2');
   assert.throws(
-    () => store.updateSkill(created.Id, {
-      description: 'override',
-      source: 'write',
-      skillMd: badMap.replace('bad-map', 'nospace-demo'),
-      baseVersion: 'v2',
-      skillSpaces: [],
-    }),
+    () =>
+      store.updateSkill(created.Id, {
+        description: 'override',
+        source: 'write',
+        skillMd: badMap.replace('bad-map', 'nospace-demo'),
+        baseVersion: 'v2',
+        skillSpaces: [],
+      }),
     (error) => error.status === 400 && error.code === 'BAD_FRONTMATTER',
   );
 });
 
 test('mock preserves block scalar leading/trailing whitespace through create and edit rewrite (P2)', () => {
   const store = createMockStore();
-  const md = '---\nname: ws-demo\ndescription: |2+\n    leading\n  next\n\n---\n\n# WS Demo\n\n用于验证块标量首尾空格与尾随空行在改写后保持。\n';
+  const md =
+    '---\nname: ws-demo\ndescription: |2+\n    leading\n  next\n\n---\n\n# WS Demo\n\n用于验证块标量首尾空格与尾随空行在改写后保持。\n';
   const created = store.createSkill({ name: 'ws-demo', source: 'write', skillMd: md });
   const detail = store.fetchSkillDetail(created.Id);
   assert.equal(detail.description, '  leading\nnext\n\n');
@@ -578,7 +641,8 @@ test('mock update without expectedSpaceVersions snapshots bindings and blocks on
   const body = {
     description: '省略快照时应拒绝不存在的空间',
     source: 'write',
-    skillMd: '---\nname: release-notes-writer\ndescription: 省略快照时应拒绝不存在的空间\n---\n\n# Release Notes\n\n验证省略 expectedSpaceVersions 时的绑定快照。\n',
+    skillMd:
+      '---\nname: release-notes-writer\ndescription: 省略快照时应拒绝不存在的空间\n---\n\n# Release Notes\n\n验证省略 expectedSpaceVersions 时的绑定快照。\n',
     baseVersion: 'v3',
     skillSpaces: ['space-ops', 'no-such-space'],
   };
@@ -586,7 +650,10 @@ test('mock update without expectedSpaceVersions snapshots bindings and blocks on
   assert.equal(updated.version, 'v4');
   assert.deepEqual(updated.publishedTo, []);
   assert.match(updated.publishError, /目标空间不存在/);
-  assert.equal(store.fetchSpaceDetail('space-ops').members.find((m) => m.skillId === 'mock-release-notes').version, 'v2');
+  assert.equal(
+    store.fetchSpaceDetail('space-ops').members.find((m) => m.skillId === 'mock-release-notes').version,
+    'v2',
+  );
 });
 
 test('mock new versions start unscanned and publish dedupe distinguishes null from string "null" (P1)', () => {
@@ -595,7 +662,8 @@ test('mock new versions start unscanned and publish dedupe distinguishes null fr
     name: 'scan-pending-demo',
     description: '新版本应处于未扫描状态',
     source: 'write',
-    skillMd: '---\nname: scan-pending-demo\ndescription: 新版本应处于未扫描状态\n---\n\n# Scan Pending\n\n验证新版本默认未扫描。\n',
+    skillMd:
+      '---\nname: scan-pending-demo\ndescription: 新版本应处于未扫描状态\n---\n\n# Scan Pending\n\n验证新版本默认未扫描。\n',
   });
   const detail = store.fetchSkillDetail(created.Id);
   assert.equal(detail.security.status, 'never_scanned');
@@ -613,7 +681,8 @@ test('mock new versions start unscanned and publish dedupe distinguishes null fr
 
 test('mock trims space IDs and expectedSpaceVersions keys consistently (P2)', () => {
   const store = createMockStore();
-  const skillMd = '---\nname: trimmed-space-demo\ndescription: 空间 ID 规范化测试\n---\n\n# Trimmed Space\n\n验证空间 ID 读写均会 trim。\n';
+  const skillMd =
+    '---\nname: trimmed-space-demo\ndescription: 空间 ID 规范化测试\n---\n\n# Trimmed Space\n\n验证空间 ID 读写均会 trim。\n';
   const files = new Map([['SKILL.md', Buffer.from(skillMd, 'utf8')]]);
   const imported = store.importSquarePackage({
     squareId: 's-trimmed-space-demo',
@@ -624,18 +693,28 @@ test('mock trims space IDs and expectedSpaceVersions keys consistently (P2)', ()
     skillSpaces: [' space-ops '],
   });
   const detail = store.fetchSkillDetail(imported.Id);
-  assert.deepEqual(detail.spaces.map((space) => space.spaceId), ['space-ops']);
+  assert.deepEqual(
+    detail.spaces.map((space) => space.spaceId),
+    ['space-ops'],
+  );
 
   const updated = store.updateSkill('mock-release-notes', {
     description: '空间 ID 规范化测试',
     source: 'write',
-    skillMd: '---\nname: release-notes-writer\ndescription: 空间 ID 规范化测试\n---\n\n# Release Notes\n\n验证更新空间 ID trim。\n',
+    skillMd:
+      '---\nname: release-notes-writer\ndescription: 空间 ID 规范化测试\n---\n\n# Release Notes\n\n验证更新空间 ID trim。\n',
     baseVersion: 'v3',
     skillSpaces: [' space-ops ', ' space-growth '],
     expectedSpaceVersions: { ' space-ops ': 'v2', ' space-growth ': null },
   });
   assert.deepEqual(updated.publishedTo.sort(), ['space-growth', 'space-ops']);
   assert.equal(updated.publishError, '');
-  assert.equal(store.fetchSpaceDetail('space-ops').members.find((m) => m.skillId === 'mock-release-notes').version, updated.version);
-  assert.equal(store.fetchSpaceDetail('space-growth').members.find((m) => m.skillId === 'mock-release-notes').version, updated.version);
+  assert.equal(
+    store.fetchSpaceDetail('space-ops').members.find((m) => m.skillId === 'mock-release-notes').version,
+    updated.version,
+  );
+  assert.equal(
+    store.fetchSpaceDetail('space-growth').members.find((m) => m.skillId === 'mock-release-notes').version,
+    updated.version,
+  );
 });

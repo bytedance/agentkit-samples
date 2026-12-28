@@ -1,28 +1,13 @@
-import {
-  Bot,
-  Code2,
-  Compass,
-  Database,
-  FileSpreadsheet,
-  FileText,
-  Globe,
-  Image,
-  Layers,
-  MessageSquareText,
-  PenTool,
-  Presentation,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  Terminal,
-  Wrench,
-} from 'lucide-react';
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
+import { Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { AppMode } from './types';
 import { normalizeVersion } from '../lib/version.mjs';
 
 export { normalizeVersion };
-
 
 function compareDigitStrings(a: string, b: string): number {
   const left = a.replace(/^0+(?=\d)/, '');
@@ -106,24 +91,6 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 type IconType = LucideIcon;
-
-const VISUALS: Array<{ tone: string; Icon: IconType; keywords: RegExp }> = [
-  { tone: 'rose', Icon: Presentation, keywords: /pptx|slide|presentation|幻灯|演示/ },
-  { tone: 'green', Icon: FileSpreadsheet, keywords: /xlsx|excel|spreadsheet|表格|sheet/ },
-  { tone: 'amber', Icon: FileText, keywords: /pdf|docx|word|文档|report|报告/ },
-  { tone: 'blue', Icon: Globe, keywords: /search|web|browser|link|网页|搜索|url|http/ },
-  { tone: 'violet', Icon: ShieldCheck, keywords: /security|review|audit|安全|审查|漏洞|scan/ },
-  { tone: 'cyan', Icon: Database, keywords: /supabase|sql|database|数据|tos|存储/ },
-  { tone: 'blue', Icon: Code2, keywords: /code|frontend|api|python|mcp|开发|代码|接口/ },
-  { tone: 'slate', Icon: Terminal, keywords: /cli|command|shell|terminal|脚本/ },
-  { tone: 'violet', Icon: Sparkles, keywords: /design|brand|theme|canvas|art|设计|主题|创意/ },
-  { tone: 'green', Icon: Image, keywords: /image|video|photo|图片|视频/ },
-  { tone: 'amber', Icon: MessageSquareText, keywords: /meeting|weekly|note|comm|sms|会议|周报|短信|沟通/ },
-  { tone: 'cyan', Icon: Bot, keywords: /agent|skill-creator|assistant|智能体/ },
-  { tone: 'rose', Icon: PenTool, keywords: /write|edit|文案|写作/ },
-  { tone: 'slate', Icon: Layers, keywords: /workflow|batch|tool|工具/ },
-  { tone: 'blue', Icon: Compass, keywords: /research|deep|study|调研|研究/ },
-];
 
 export function skillVisual(_name: string, _description: string): { tone: string; Icon: IconType } {
   // 技能图标统一使用默认图标，避免按关键词推断导致同一列表图标显得随机。

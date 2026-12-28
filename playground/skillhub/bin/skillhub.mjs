@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +18,7 @@ const HOSTS = {
   opencode: () => path.join(os.homedir(), '.config', 'opencode', 'skills'),
 };
 
-const HELP = `SkillHub CLI — 自建 SkillHub 端点配套命令行
+const HELP = `AgentKit SkillHub CLI — 自建 AgentKit SkillHub 端点配套命令行
 
 用法:
   skillhub search [query] [--source all|square|private] [--space <spaceId>] [--limit N] [--json]
@@ -25,7 +29,7 @@ const HELP = `SkillHub CLI — 自建 SkillHub 端点配套命令行
   skillhub config set-url <url>
 
 全局选项:
-  --url <baseUrl>    SkillHub BFF 地址（默认读取 SKILLHUB_URL 或 ~/.config/skillhub/config.json，缺省 http://127.0.0.1:4173）
+  --url <baseUrl>    AgentKit SkillHub BFF 地址（默认读取 SKILLHUB_URL 或 ~/.config/skillhub/config.json，缺省 http://127.0.0.1:4173）
   -h, --help         显示帮助
 `;
 
@@ -175,7 +179,7 @@ async function apiJson(baseUrl, pathname, { timeoutMs = 30000 } = {}) {
   try {
     res = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
-    const e = new Error(`无法连接 SkillHub 服务 ${baseUrl}（${err.message}）`);
+    const e = new Error(`无法连接 AgentKit SkillHub 服务 ${baseUrl}（${err.message}）`);
     e.code = 'NETWORK_ERROR';
     throw e;
   }
@@ -208,7 +212,15 @@ function printSkillTable(items) {
     s.source || s.project || '',
   ]);
   const widths = [32, 28, 10, 10, 24];
-  const fmt = (row) => row.map((c, i) => String(c || '').slice(0, widths[i]).padEnd(widths[i])).join('  ').trimEnd();
+  const fmt = (row) =>
+    row
+      .map((c, i) =>
+        String(c || '')
+          .slice(0, widths[i])
+          .padEnd(widths[i]),
+      )
+      .join('  ')
+      .trimEnd();
   console.log(fmt(['NAME', 'ID', 'VERSION', 'STATUS', 'SOURCE']));
   console.log(widths.map((w) => '-'.repeat(w)).join('  '));
   for (const r of rows) console.log(fmt(r));
@@ -308,10 +320,9 @@ async function cmdShow(baseUrl, positional, flags) {
     throw new Error('无法确定技能最新版本，请使用 --version 显式指定版本');
   }
   if (!isSquare && requestedVersion && detail.version?.version && detail.version.version !== requestedVersion) {
-    throw Object.assign(
-      new Error(`版本不存在: ${requestedVersion}（上游返回 ${detail.version.version}）`),
-      { code: 'VERSION_NOT_FOUND' },
-    );
+    throw Object.assign(new Error(`版本不存在: ${requestedVersion}（上游返回 ${detail.version.version}）`), {
+      code: 'VERSION_NOT_FOUND',
+    });
   }
   let exitCode = 0;
   if (flags.json) {
@@ -343,7 +354,8 @@ async function cmdShow(baseUrl, positional, flags) {
     else if (detail.security?.error) {
       console.log(`安全扫描: 状态读取失败（${detail.security.error.code || 'SCAN_UNAVAILABLE'}）`);
       exitCode = 1;
-    } else console.log(`安全扫描: ${detail.security?.status || '-'}${detail.security?.neverScanned ? '（未扫描）' : ''}`);
+    } else
+      console.log(`安全扫描: ${detail.security?.status || '-'}${detail.security?.neverScanned ? '（未扫描）' : ''}`);
   }
   console.log('\n--- SKILL.md ---\n');
   console.log(detail.version?.skillMd || '(空)');
@@ -378,10 +390,9 @@ async function cmdInstall(baseUrl, positional, flags) {
       throw new Error('无法确定技能最新版本，请使用 --version 显式指定版本');
     }
     if (version && detail.version?.version && detail.version.version !== version) {
-      throw Object.assign(
-        new Error(`版本不存在: ${version}（上游返回 ${detail.version.version}）`),
-        { code: 'VERSION_NOT_FOUND' },
-      );
+      throw Object.assign(new Error(`版本不存在: ${version}（上游返回 ${detail.version.version}）`), {
+        code: 'VERSION_NOT_FOUND',
+      });
     }
     if (!version) version = detail.version?.version || detail.latestVersion;
   }
@@ -389,9 +400,12 @@ async function cmdInstall(baseUrl, positional, flags) {
   if (!version) throw new Error('无法确定技能版本，请传 --version');
   let buf;
   if (isSquare) {
-    const res = await fetch(`${baseUrl}/api/square/${encodeURIComponent(id)}/package?version=${encodeURIComponent(version)}`, {
-      signal: AbortSignal.timeout(60000),
-    });
+    const res = await fetch(
+      `${baseUrl}/api/square/${encodeURIComponent(id)}/package?version=${encodeURIComponent(version)}`,
+      {
+        signal: AbortSignal.timeout(60000),
+      },
+    );
     if (!res.ok) {
       let message = `下载 FindSkill 技能包失败（HTTP ${res.status}）`;
       try {
@@ -409,7 +423,9 @@ async function cmdInstall(baseUrl, positional, flags) {
       dl = await apiJson(baseUrl, `/api/download/${encodeURIComponent(id)}/${encodeURIComponent(version)}`);
     } catch (err) {
       if (err.code === 'READONLY_MODE_BLOCKED') {
-        throw new Error('当前 SkillHub 为只读模式，服务端已阻断下载；请以 preview 或 admin 模式启动 BFF，或直接拉取技能包。');
+        throw new Error(
+          '当前 AgentKit SkillHub 为只读模式，服务端已阻断下载；请以可写模式启动 BFF，或直接拉取技能包。',
+        );
       }
       throw err;
     }
@@ -501,7 +517,7 @@ function cmdConfig(positional) {
       }
     }
     fs.writeFileSync(cfg, `${JSON.stringify({ ...prev, url: url.replace(/\/+$/, '') }, null, 2)}\n`, { mode: 0o600 });
-    console.log(`已保存 SkillHub 地址: ${url}`);
+    console.log(`已保存 AgentKit SkillHub 地址: ${url}`);
     return;
   }
   const cfg = path.join(os.homedir(), '.config', 'skillhub', 'config.json');

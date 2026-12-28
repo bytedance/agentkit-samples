@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import type { Meta, SkillDetail, SkillSpace, SkillSummary } from './types';
 
 export class ApiError extends Error {
@@ -28,7 +32,11 @@ async function request<T>(input: string, init?: RequestInit): Promise<T> {
   }
   if (!response.ok) {
     const error = (payload as { error?: { code?: string; message?: string } } | null)?.error;
-    throw new ApiError(error?.message || `请求失败（HTTP ${response.status}）`, response.status, error?.code || 'HTTP_ERROR');
+    throw new ApiError(
+      error?.message || `请求失败（HTTP ${response.status}）`,
+      response.status,
+      error?.code || 'HTTP_ERROR',
+    );
   }
   return payload as T;
 }
@@ -47,9 +55,7 @@ export const api = {
       rawCount?: number;
       fallback?: boolean;
       fetchedAt: number;
-    }>(
-      `/api/square?q=${encodeURIComponent(q)}&page=${page}&pageSize=${pageSize}${refresh ? '&refresh=1' : ''}`,
-    ),
+    }>(`/api/square?q=${encodeURIComponent(q)}&page=${page}&pageSize=${pageSize}${refresh ? '&refresh=1' : ''}`),
   skills: (q = '', refresh = false) =>
     request<{ items: SkillSummary[]; total: number; allTotal: number; fetchedAt: number }>(
       `/api/skills?q=${encodeURIComponent(q)}${refresh ? '&refresh=1' : ''}`,
@@ -67,14 +73,13 @@ export const api = {
     ),
   spaceDetail: (id: string) => request<SkillSpace>(`/api/spaces/${encodeURIComponent(id)}`),
   publish: (pairs: Array<{ skillId: string; version: string; spaceId: string; expectedVersion: string | null }>) =>
-    request<{ receipts: Array<{ spaceId: string; skillId: string; version: string; status: string; message?: string }> }>(
-      '/api/publish',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ pairs }),
-      },
-    ),
+    request<{
+      receipts: Array<{ spaceId: string; skillId: string; version: string; status: string; message?: string }>;
+    }>('/api/publish', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pairs }),
+    }),
   createSkill: (payload: {
     name: string;
     description: string;

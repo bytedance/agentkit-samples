@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -34,7 +38,11 @@ async function startFakeServer({
     if (/^\/api\/download\/skill-1\/v[0-9]+$/.test(url.pathname)) {
       if (blocked) {
         res.writeHead(403, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: { code: 'READONLY_MODE_BLOCKED', message: '当前运行在只读模式，写入接口已被服务端阻断。' } }));
+        res.end(
+          JSON.stringify({
+            error: { code: 'READONLY_MODE_BLOCKED', message: '当前运行在只读模式，写入接口已被服务端阻断。' },
+          }),
+        );
         return;
       }
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -44,17 +52,19 @@ async function startFakeServer({
     if (url.pathname === '/api/skills/skill-1') {
       const requestedVersion = url.searchParams.get('version') || 'v1';
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({
-        id: 'skill-1',
-        name: 'demo-skill',
-        version: { version: requestedVersion, skillMd: VALID_SKILL_MD },
-        latestVersion: latestVersionInvalid ? '' : 'v1',
-        latestVersionInvalid,
-        quality: qualityError
-          ? { ruleResults: [], error: { code: 'CHECK_EMPTY', message: '未返回规则' } }
-          : { ruleResults: [{ name: 'r1', priority: 'P1', passed: true }], error: null },
-        security: { status: 'succeeded', neverScanned: false },
-      }));
+      res.end(
+        JSON.stringify({
+          id: 'skill-1',
+          name: 'demo-skill',
+          version: { version: requestedVersion, skillMd: VALID_SKILL_MD },
+          latestVersion: latestVersionInvalid ? '' : 'v1',
+          latestVersionInvalid,
+          quality: qualityError
+            ? { ruleResults: [], error: { code: 'CHECK_EMPTY', message: '未返回规则' } }
+            : { ruleResults: [{ name: 'r1', priority: 'P1', passed: true }], error: null },
+          security: { status: 'succeeded', neverScanned: false },
+        }),
+      );
       return;
     }
     if (url.pathname === '/api/skills') {
@@ -77,13 +87,9 @@ async function startFakeServer({
         }));
         const start = (page - 1) * pageSize;
         const rawPage = all.slice(start, start + pageSize);
-        const items = rawPage
-          .filter((x) => !x.banned)
-          .map(({ banned: _banned, ...rest }) => rest);
+        const items = rawPage.filter((x) => !x.banned).map(({ banned: _banned, ...rest }) => rest);
         const hasMore = page * pageSize < all.length;
-        const total = squareOmitTotal
-          ? (page - 1) * pageSize + rawPage.length
-          : all.length;
+        const total = squareOmitTotal ? (page - 1) * pageSize + rawPage.length : all.length;
         const payload = {
           items,
           total,
@@ -98,19 +104,29 @@ async function startFakeServer({
         res.end(JSON.stringify(payload));
         return;
       }
-      res.end(JSON.stringify({ items: [{ id: 'skill-1', name: 'demo-skill', description: 'demo', latestVersion: 'v1', latestStatus: 'running' }], total: 1, allTotal: 1 }));
+      res.end(
+        JSON.stringify({
+          items: [
+            { id: 'skill-1', name: 'demo-skill', description: 'demo', latestVersion: 'v1', latestStatus: 'running' },
+          ],
+          total: 1,
+          allTotal: 1,
+        }),
+      );
       return;
     }
     if (url.pathname === '/api/square/skill-1') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({
-        id: 'skill-1',
-        name: 'demo-skill',
-        latestVersion: squareVersion,
-        detailSource: 'square',
-        version: { version: squareVersion },
-        versionsInfo: [squareVersion, ...squareHistory].map((version) => ({ version })),
-      }));
+      res.end(
+        JSON.stringify({
+          id: 'skill-1',
+          name: 'demo-skill',
+          latestVersion: squareVersion,
+          detailSource: 'square',
+          version: { version: squareVersion },
+          versionsInfo: [squareVersion, ...squareHistory].map((version) => ({ version })),
+        }),
+      );
       return;
     }
     if (url.pathname === '/api/square/skill-1/package') {
@@ -179,7 +195,6 @@ test('CLI validate handles zip and rejects traversal', async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-
 test('CLI install --source square pulls the FindSkill package route', async () => {
   const { server, url } = await startFakeServer();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skillhub-cli-square-'));
@@ -193,14 +208,24 @@ test('CLI install --source square pulls the FindSkill package route', async () =
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-
 test('CLI install rejects unknown square version and malformed/missing version flags', async () => {
   const { server, url } = await startFakeServer();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skillhub-cli-ver-'));
   const bad = await runCli(['install', 'skill-1', '--source', 'square', '--version', 'v9', '--url', url, '--dir', dir]);
   assert.equal(bad.code, 1);
   assert.match(bad.stderr, /版本不存在/);
-  const malformed = await runCli(['install', 'skill-1', '--source', 'square', '--version', 'v 1', '--url', url, '--dir', dir]);
+  const malformed = await runCli([
+    'install',
+    'skill-1',
+    '--source',
+    'square',
+    '--version',
+    'v 1',
+    '--url',
+    url,
+    '--dir',
+    dir,
+  ]);
   assert.equal(malformed.code, 1);
   assert.match(malformed.stderr, /版本号非法/);
   const missing = await runCli(['install', 'skill-1', '--source', 'square', '--version', '--url', url, '--dir', dir]);
@@ -222,14 +247,36 @@ test('CLI show reports quality-check failure and exits non-zero', async () => {
   assert.equal(JSON.parse(j.stdout).quality.error.code, 'CHECK_EMPTY');
 });
 
-
 test('CLI square show/install reject historical versions instead of silently serving latest', async () => {
   const { server, url } = await startFakeServer({ squareVersion: 'v2', squareHistory: ['v1'] });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skillhub-cli-square-ver-'));
   const showOld = await runCli(['show', 'skill-1', '--source', 'square', '--version', 'v1', '--url', url]);
-  const installOld = await runCli(['install', 'skill-1', '--source', 'square', '--version', 'v1', '--url', url, '--dir', dir]);
+  const installOld = await runCli([
+    'install',
+    'skill-1',
+    '--source',
+    'square',
+    '--version',
+    'v1',
+    '--url',
+    url,
+    '--dir',
+    dir,
+  ]);
   assert.equal(fs.existsSync(path.join(dir, 'demo-skill')), false);
-  const installCurrent = await runCli(['install', 'skill-1', '--source', 'square', '--version', 'v2', '--url', url, '--dir', dir, '--json']);
+  const installCurrent = await runCli([
+    'install',
+    'skill-1',
+    '--source',
+    'square',
+    '--version',
+    'v2',
+    '--url',
+    url,
+    '--dir',
+    dir,
+    '--json',
+  ]);
   server.close();
   assert.equal(showOld.code, 1);
   assert.match(showOld.stderr, /版本不存在/);
@@ -254,7 +301,6 @@ test('CLI search rejects invalid source and honors limit beyond one page', async
   assert.equal(data.items[59].id, 'sq-60');
 });
 
-
 test('CLI square search fills limit across pages when banned items reduce visible page size', async () => {
   const { server, url } = await startFakeServer({ squareSearchTotal: 50, squareSearchBanned: 1 });
   const r = await runCli(['search', 'filtered', '--source', 'square', '--limit', '40', '--url', url, '--json']);
@@ -266,7 +312,6 @@ test('CLI square search fills limit across pages when banned items reduce visibl
   assert.equal(data.items[39].id, 'sq-41');
 });
 
-
 test('CLI square search still returns full results when upstream omits total', async () => {
   const { server, url } = await startFakeServer({ squareSearchTotal: 25, squareOmitTotal: true });
   const r = await runCli(['search', 'partial', '--source', 'square', '--limit', '40', '--url', url, '--json']);
@@ -276,7 +321,6 @@ test('CLI square search still returns full results when upstream omits total', a
   assert.equal(data.items.length, 25);
   assert.equal(data.items[24].id, 'sq-25');
 });
-
 
 test('CLI install honors --force=false and does not clobber local notes', async () => {
   const { server, url } = await startFakeServer();
@@ -289,7 +333,18 @@ test('CLI install honors --force=false and does not clobber local notes', async 
   assert.equal(noForce.code, 1);
   assert.match(noForce.stderr, /已存在/);
   assert.equal(fs.readFileSync(notes, 'utf8'), 'local notes');
-  const forced = await runCli(['install', 'skill-1', '--version', 'v2', '--force', '--url', url, '--dir', dir, '--json']);
+  const forced = await runCli([
+    'install',
+    'skill-1',
+    '--version',
+    'v2',
+    '--force',
+    '--url',
+    url,
+    '--dir',
+    dir,
+    '--json',
+  ]);
   assert.equal(forced.code, 0, forced.stderr);
   assert.equal(fs.existsSync(notes), false);
   server.close();
@@ -362,7 +417,6 @@ test('CLI rejects non-integer --limit and emits JSON for parse errors when --jso
   assert.match(payload.error, /缺少值/);
 });
 
-
 test('CLI rejects lowercase v locally and refuses default install when latest version is invalid', async () => {
   const { server, url } = await startFakeServer();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skillhub-cli-invalid-'));
@@ -376,7 +430,17 @@ test('CLI rejects lowercase v locally and refuses default install when latest ve
   const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'skillhub-cli-invalid-'));
   const show = await runCli(['show', 'skill-1', '--url', invalid.url]);
   const install = await runCli(['install', 'skill-1', '--url', invalid.url, '--dir', dir2]);
-  const explicit = await runCli(['install', 'skill-1', '--version', 'v1', '--url', invalid.url, '--dir', dir2, '--json']);
+  const explicit = await runCli([
+    'install',
+    'skill-1',
+    '--version',
+    'v1',
+    '--url',
+    invalid.url,
+    '--dir',
+    dir2,
+    '--json',
+  ]);
   invalid.server.close();
   assert.equal(show.code, 1);
   assert.match(show.stderr, /无法确定技能最新版本/);

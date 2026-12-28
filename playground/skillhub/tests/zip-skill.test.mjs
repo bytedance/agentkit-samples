@@ -1,10 +1,22 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readZip, writeZip, sanitizeEntryPath } from '../lib/zip.mjs';
-import { formatFrontmatterValue, parseFrontmatter, parseRulePassed, readZipSkill, validateSkillFiles, writeSkillFilesAtomic, SkillValidationError } from '../lib/skill.mjs';
+import {
+  formatFrontmatterValue,
+  parseFrontmatter,
+  parseRulePassed,
+  readZipSkill,
+  validateSkillFiles,
+  writeSkillFilesAtomic,
+  SkillValidationError,
+} from '../lib/skill.mjs';
 import { makeZip, validEntries, VALID_SKILL_MD } from './helpers.mjs';
 
 test('readZip parses deflate and store entries', () => {
@@ -35,7 +47,8 @@ test('validate requires frontmatter name and description', () => {
   const meta = validateSkillFiles(files);
   assert.equal(meta.skill.name, 'demo-skill');
   assert.throws(
-    () => validateSkillFiles(new Map([['SKILL.md', Buffer.from('---\nname: x\n---\n\n# body body body body body body')]])),
+    () =>
+      validateSkillFiles(new Map([['SKILL.md', Buffer.from('---\nname: x\n---\n\n# body body body body body body')]])),
     /description/,
   );
   assert.throws(
@@ -73,7 +86,6 @@ test('atomic install writes files and supports force overwrite', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-
 test('writeZip produces a readable archive preserving UTF-8 entries', () => {
   const source = new Map([
     ['SKILL.md', Buffer.from(VALID_SKILL_MD, 'utf8')],
@@ -86,7 +98,6 @@ test('writeZip produces a readable archive preserving UTF-8 entries', () => {
   assert.equal(round.get('references/说明.md').toString('utf8'), '# 中文内容\n');
 });
 
-
 test('frontmatter quoting roundtrips descriptions with YAML-special characters', () => {
   const description = 'Use "quoted" text: handle # and backslash \\ safely';
   const line = `---\nname: demo-skill\ndescription: ${formatFrontmatterValue(description)}\n---\n\n# Demo\n\nBody text long enough to pass validation checks.\n`;
@@ -95,7 +106,6 @@ test('frontmatter quoting roundtrips descriptions with YAML-special characters',
   const single = parseFrontmatter("---\nname: demo-skill\ndescription: 'it''s fine'\n---\n\nbody\n");
   assert.equal(single.data.description, "it's fine");
 });
-
 
 test('parseRulePassed treats string "false" as failed and unknown types as not passed', () => {
   assert.equal(parseRulePassed(true), true);
@@ -106,7 +116,6 @@ test('parseRulePassed treats string "false" as failed and unknown types as not p
   assert.equal(parseRulePassed('unexpected'), false);
   assert.equal(parseRulePassed(null), false);
 });
-
 
 test('frontmatter parser keeps top-level fields with nested metadata and multiline lists', () => {
   const nested = [
@@ -156,7 +165,6 @@ test('frontmatter parser supports block scalar descriptions', () => {
   assert.equal(data.license, 'ISC');
 });
 
-
 test('frontmatter block scalar list content is a string and array descriptions are rejected (P2/P3)', () => {
   const block = [
     '---',
@@ -193,7 +201,6 @@ test('frontmatter block scalar list content is a string and array descriptions a
   );
 });
 
-
 test('frontmatter rejects duplicate top-level keys (P3)', () => {
   const duplicate = [
     '---',
@@ -210,9 +217,9 @@ test('frontmatter rejects duplicate top-level keys (P3)', () => {
   assert.throws(() => parseFrontmatter(duplicate), /字段重复/);
 });
 
-
 test('frontmatter preserves literal/folded block scalar content and continuation lines (P2/P3)', () => {
-  const md = (indicator, body) => `---\nname: scalar-demo\ndescription: ${indicator}\n${body}license: MIT\n---\n\n# Scalar Demo\n\nBody text long enough to pass validation checks.\n`;
+  const md = (indicator, body) =>
+    `---\nname: scalar-demo\ndescription: ${indicator}\n${body}license: MIT\n---\n\n# Scalar Demo\n\nBody text long enough to pass validation checks.\n`;
   const cases = [
     ['|', '  - one\n  - two\n', '- one\n- two\n'],
     ['|-', '  - one\n  - two\n', '- one\n- two'],
@@ -227,28 +234,25 @@ test('frontmatter preserves literal/folded block scalar content and continuation
     const { data } = parseFrontmatter(md(indicator, body));
     assert.equal(data.description, expected, `${indicator} ${JSON.stringify(body)}`);
   }
-  const continuation = '---\nname: cont-demo\ndescription: hello\n  -world\nlicense: MIT\n---\n\n# Cont Demo\n\nBody text long enough to pass validation checks.\n';
+  const continuation =
+    '---\nname: cont-demo\ndescription: hello\n  -world\nlicense: MIT\n---\n\n# Cont Demo\n\nBody text long enough to pass validation checks.\n';
   assert.equal(parseFrontmatter(continuation).data.description, 'hello -world');
-  const nameArray = '---\nname:\n  - bad\ndescription: 数组名称\n---\n\n# Name Array\n\nBody text long enough to pass validation checks.\n';
-  assert.throws(
-    () => validateSkillFiles(new Map([['SKILL.md', Buffer.from(nameArray, 'utf8')]])),
-    /name/,
-  );
+  const nameArray =
+    '---\nname:\n  - bad\ndescription: 数组名称\n---\n\n# Name Array\n\nBody text long enough to pass validation checks.\n';
+  assert.throws(() => validateSkillFiles(new Map([['SKILL.md', Buffer.from(nameArray, 'utf8')]])), /name/);
 });
 
-
 test('frontmatter handles block header comments, whitespace lines, multiline quotes and invalid indentation (P2/P3)', () => {
-  const block = (header, body) => `---\nname: scalar-extra\ndescription: ${header}\n${body}license: MIT\n---\n\n# Scalar Extra\n\nBody text long enough to pass validation checks.\n`;
+  const block = (header, body) =>
+    `---\nname: scalar-extra\ndescription: ${header}\n${body}license: MIT\n---\n\n# Scalar Extra\n\nBody text long enough to pass validation checks.\n`;
   assert.equal(parseFrontmatter(block('|- # note', '  a\n  b\n')).data.description, 'a\nb');
   assert.equal(parseFrontmatter(block('|2', '    a\n  b\n')).data.description, '  a\nb\n');
   assert.equal(parseFrontmatter(block('>2-', '  a\n\n    code\n  b\n')).data.description, 'a\n\n  code\nb');
   assert.equal(parseFrontmatter(block('|', '  a\n   \n  b\n')).data.description, 'a\n \nb\n');
-  assert.throws(
-    () => parseFrontmatter(block('|', '    a\n  hello\n')),
-    /缩进不一致/,
-  );
+  assert.throws(() => parseFrontmatter(block('|', '    a\n  hello\n')), /缩进不一致/);
 
-  const multilineQuote = '---\nname: quote-multi\ndescription: "line one\n  line two"\nlicense: MIT\n---\n\n# Quote Multi\n\nBody text long enough to pass validation checks.\n';
+  const multilineQuote =
+    '---\nname: quote-multi\ndescription: "line one\n  line two"\nlicense: MIT\n---\n\n# Quote Multi\n\nBody text long enough to pass validation checks.\n';
   assert.equal(parseFrontmatter(multilineQuote).data.description, 'line one line two');
 
   for (const value of ['123', 'true', 'null', '-world']) {
@@ -256,27 +260,49 @@ test('frontmatter handles block header comments, whitespace lines, multiline quo
     const md = `---\nname: quote-keep\ndescription: ${formatted}\n---\n\n# Quote Keep\n\nBody text long enough to pass validation checks.\n`;
     assert.equal(parseFrontmatter(md).data.description, value, `${value} should stay a string`);
   }
-  const escapedCr = parseFrontmatter('---\nname: cr-demo\ndescription: "line1\\rline2"\n---\n\n# CR Demo\n\nBody text long enough to pass validation checks.\n').data.description;
+  const escapedCr = parseFrontmatter(
+    '---\nname: cr-demo\ndescription: "line1\\rline2"\n---\n\n# CR Demo\n\nBody text long enough to pass validation checks.\n',
+  ).data.description;
   assert.equal(escapedCr, 'line1\rline2');
   const rewritten = formatFrontmatterValue(escapedCr);
-  assert.equal(parseFrontmatter(`---\nname: cr-demo\ndescription: ${rewritten}\n---\n\n# CR Demo\n\nBody text long enough to pass validation checks.\n`).data.description, 'line1\rline2');
+  assert.equal(
+    parseFrontmatter(
+      `---\nname: cr-demo\ndescription: ${rewritten}\n---\n\n# CR Demo\n\nBody text long enough to pass validation checks.\n`,
+    ).data.description,
+    'line1\rline2',
+  );
 });
 
 test('frontmatter rejects nested mapping and standalone dash values for scalar fields (P3)', () => {
-  const mapping = '---\nname: nested-map\ndescription:\n  text: wrong\n---\n\n# Nested Map\n\nBody text long enough to pass validation checks.\n';
+  const mapping =
+    '---\nname: nested-map\ndescription:\n  text: wrong\n---\n\n# Nested Map\n\nBody text long enough to pass validation checks.\n';
   assert.throws(() => validateSkillFiles(new Map([['SKILL.md', Buffer.from(mapping, 'utf8')]])), /description/);
-  const dash = '---\nname: dash-demo\ndescription: 描述文本\nlicense:\n  -\n---\n\n# Dash Demo\n\nBody text long enough to pass validation checks.\n';
+  const dash =
+    '---\nname: dash-demo\ndescription: 描述文本\nlicense:\n  -\n---\n\n# Dash Demo\n\nBody text long enough to pass validation checks.\n';
   assert.throws(() => validateSkillFiles(new Map([['SKILL.md', Buffer.from(dash, 'utf8')]])), /license/);
-  const noSpace = '---\nname: nospace-demo\ndescription:ok\n---\n\n# Nospace Demo\n\nBody text long enough to pass validation checks.\n';
+  const noSpace =
+    '---\nname: nospace-demo\ndescription:ok\n---\n\n# Nospace Demo\n\nBody text long enough to pass validation checks.\n';
   assert.equal(validateSkillFiles(new Map([['SKILL.md', Buffer.from(noSpace, 'utf8')]])).skill.description, 'ok');
 });
 
 test('frontmatter rejects quoted/non-ASCII nested mapping keys for scalar fields (P2)', () => {
   const cases = [
-    ['description', '---\nname: quoted-key\ndescription:\n  "text": wrong\n---\n\n# Quoted Key\n\nBody text long enough to pass validation checks.\n'],
-    ['description', '---\nname: cn-key\ndescription:\n  文本: wrong\n---\n\n# CN Key\n\nBody text long enough to pass validation checks.\n'],
-    ['name', '---\nname:\n  "text": wrong\ndescription: 合法描述文本\n---\n\n# Name Key\n\nBody text long enough to pass validation checks.\n'],
-    ['license', '---\nname: license-key\ndescription: 合法描述文本\nlicense:\n  "text": wrong\n---\n\n# License Key\n\nBody text long enough to pass validation checks.\n'],
+    [
+      'description',
+      '---\nname: quoted-key\ndescription:\n  "text": wrong\n---\n\n# Quoted Key\n\nBody text long enough to pass validation checks.\n',
+    ],
+    [
+      'description',
+      '---\nname: cn-key\ndescription:\n  文本: wrong\n---\n\n# CN Key\n\nBody text long enough to pass validation checks.\n',
+    ],
+    [
+      'name',
+      '---\nname:\n  "text": wrong\ndescription: 合法描述文本\n---\n\n# Name Key\n\nBody text long enough to pass validation checks.\n',
+    ],
+    [
+      'license',
+      '---\nname: license-key\ndescription: 合法描述文本\nlicense:\n  "text": wrong\n---\n\n# License Key\n\nBody text long enough to pass validation checks.\n',
+    ],
   ];
   for (const [field, md] of cases) {
     assert.throws(
@@ -288,7 +314,9 @@ test('frontmatter rejects quoted/non-ASCII nested mapping keys for scalar fields
 });
 
 test('frontmatter accepts empty quoted scalars and multiline quotes with blank lines/comments (P2)', () => {
-  const emptyLicense = parseFrontmatter("---\nname: empty-license\ndescription: 描述文本\nlicense: ''\n---\n\n# Empty\n");
+  const emptyLicense = parseFrontmatter(
+    "---\nname: empty-license\ndescription: 描述文本\nlicense: ''\n---\n\n# Empty\n",
+  );
   assert.equal(emptyLicense.data.license, '');
   const emptyNotes = parseFrontmatter("---\nname: empty-notes\ndescription: 描述文本\nnotes: ''\n---\n\n# Empty\n");
   assert.equal(emptyNotes.data.notes, '');
@@ -296,9 +324,15 @@ test('frontmatter accepts empty quoted scalars and multiline quotes with blank l
   assert.equal(emptyDouble.data.description, '');
   const multilineBlank = parseFrontmatter('---\nname: quote-blank\ndescription: "hello\n\n  world"\n---\n\n# Blank\n');
   assert.equal(multilineBlank.data.description, 'hello\nworld');
-  const multilineComment = parseFrontmatter('---\nname: quote-comment\ndescription: "hello\n  world" # note\n---\n\n# Comment\n');
+  const multilineComment = parseFrontmatter(
+    '---\nname: quote-comment\ndescription: "hello\n  world" # note\n---\n\n# Comment\n',
+  );
   assert.equal(multilineComment.data.description, 'hello world');
-  assert.equal(parseFrontmatter('---\nname: single-comment\ndescription: \'hello\'\nlicense: \'\' # none\n---\n\n# Single\n').data.license, '');
+  assert.equal(
+    parseFrontmatter("---\nname: single-comment\ndescription: 'hello'\nlicense: '' # none\n---\n\n# Single\n").data
+      .license,
+    '',
+  );
 });
 
 test('formatFrontmatterValue preserves leading/trailing spaces and block scalar edge whitespace (P2)', () => {
@@ -321,7 +355,8 @@ test('frontmatter rejects nested mapping keys containing colon or hash (P2)', ()
 });
 
 test('frontmatter allows multi-level nested metadata with repeated leaf names (P2)', () => {
-  const md = '---\nname: nested-meta\ndescription: 合法描述文本\nmetadata:\n  name: a\n  nested:\n    name: b\n  parent1:\n    x: 1\n  parent2:\n    x: 2\n---\n\n# Nested Meta\n\nBody text long enough to pass validation checks.\n';
+  const md =
+    '---\nname: nested-meta\ndescription: 合法描述文本\nmetadata:\n  name: a\n  nested:\n    name: b\n  parent1:\n    x: 1\n  parent2:\n    x: 2\n---\n\n# Nested Meta\n\nBody text long enough to pass validation checks.\n';
   const validated = validateSkillFiles(new Map([['SKILL.md', Buffer.from(md, 'utf8')]]));
   assert.equal(validated.frontmatter.name, 'nested-meta');
   assert.equal(typeof validated.frontmatter.metadata, 'object');
@@ -337,7 +372,8 @@ test('frontmatter decodes double-quoted multiline escapes and line continuation 
 });
 
 test('frontmatter rejects explicit ?/: mapping and keeps backslash+blank line semantics (P2)', () => {
-  const explicit = '---\nname: explicit-map\ndescription:\n  ? key\n  : wrong\n---\n\n# Explicit Map\n\nBody text long enough to pass validation checks.\n';
+  const explicit =
+    '---\nname: explicit-map\ndescription:\n  ? key\n  : wrong\n---\n\n# Explicit Map\n\nBody text long enough to pass validation checks.\n';
   assert.throws(() => validateSkillFiles(new Map([['SKILL.md', Buffer.from(explicit, 'utf8')]])), /description/);
   assert.equal(parseFrontmatter('---\nname: dq-blank-bs\ndescription: "a\\\n\n  b"\n---\n').data.description, 'a\nb');
   assert.equal(parseFrontmatter('---\nname: dq-space-bs\ndescription: "a\\\n  \n  b"\n---\n').data.description, 'a\nb');
@@ -345,7 +381,8 @@ test('frontmatter rejects explicit ?/: mapping and keeps backslash+blank line se
 });
 
 test('frontmatter strips inline comments on scalar continuations (P2)', () => {
-  const md = '---\nname: comment-cont\ndescription: Good\n  more # note: extra\n---\n\n# Comment Cont\n\nBody text long enough to pass validation checks.\n';
+  const md =
+    '---\nname: comment-cont\ndescription: Good\n  more # note: extra\n---\n\n# Comment Cont\n\nBody text long enough to pass validation checks.\n';
   assert.equal(parseFrontmatter(md).data.description, 'Good more');
   assert.doesNotThrow(() => validateSkillFiles(new Map([['SKILL.md', Buffer.from(md, 'utf8')]])));
 });
@@ -353,27 +390,40 @@ test('frontmatter strips inline comments on scalar continuations (P2)', () => {
 test('frontmatter keeps legal ? continuation and apostrophe comments (P2)', () => {
   const question = '---\nname: q-cont\ndescription: Good\n  ? really\n---\n\n# Q\n';
   assert.equal(parseFrontmatter(question).data.description, 'Good ? really');
-  assert.equal(parseFrontmatter("---\nname: apostrophe\ndescription: don't # note: extra\n---\n").data.description, "don't");
-  assert.equal(parseFrontmatter("---\nname: apostrophe-cont\ndescription: Good\n  don't # note: extra\n---\n").data.description, "Good don't");
+  assert.equal(
+    parseFrontmatter("---\nname: apostrophe\ndescription: don't # note: extra\n---\n").data.description,
+    "don't",
+  );
+  assert.equal(
+    parseFrontmatter("---\nname: apostrophe-cont\ndescription: Good\n  don't # note: extra\n---\n").data.description,
+    "Good don't",
+  );
 });
 
 test('frontmatter parses explicit metadata keys and keeps prototype-like keys as own properties (P2)', () => {
   const explicit = '---\nname: explicit-meta\ndescription: d\nmetadata:\n  ? a\n  : first\n---\n';
   assert.deepEqual(parseFrontmatter(explicit).data.metadata, { a: 'first' });
   assert.throws(
-    () => parseFrontmatter('---\nname: explicit-dup\ndescription: d\nmetadata:\n  ? a\n  : first\n  "a": second\n---\n'),
+    () =>
+      parseFrontmatter('---\nname: explicit-dup\ndescription: d\nmetadata:\n  ? a\n  : first\n  "a": second\n---\n'),
     /字段重复/,
   );
-  const proto = parseFrontmatter('---\nname: proto-meta\ndescription: d\nmetadata:\n  __proto__:\n    x: 1\n  constructor: c\n  toString: t\n---\n').data.metadata;
+  const proto = parseFrontmatter(
+    '---\nname: proto-meta\ndescription: d\nmetadata:\n  __proto__:\n    x: 1\n  constructor: c\n  toString: t\n---\n',
+  ).data.metadata;
   assert.equal(Object.prototype.hasOwnProperty.call(proto, '__proto__'), true);
   assert.equal(Object.prototype.hasOwnProperty.call(proto, 'constructor'), true);
   assert.equal(Object.prototype.hasOwnProperty.call(proto, 'toString'), true);
-  assert.deepEqual(JSON.parse(JSON.stringify(proto)), JSON.parse('{"__proto__":{"x":"1"},"constructor":"c","toString":"t"}'));
-  assert.equal(({}).x, undefined);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(proto)),
+    JSON.parse('{"__proto__":{"x":"1"},"constructor":"c","toString":"t"}'),
+  );
+  assert.equal({}.x, undefined);
 });
 
 test('frontmatter builds nested metadata objects and detects normalized duplicate keys (P2)', () => {
-  const nested = '---\nname: nested-tree\ndescription: d\nmetadata:\n  name: a\n  nested:\n    name: b\n  parent1:\n    x: 1\n  parent2:\n    x: 2\n---\n';
+  const nested =
+    '---\nname: nested-tree\ndescription: d\nmetadata:\n  name: a\n  nested:\n    name: b\n  parent1:\n    x: 1\n  parent2:\n    x: 2\n---\n';
   assert.deepEqual(parseFrontmatter(nested).data.metadata, {
     name: 'a',
     nested: { name: 'b' },
@@ -397,7 +447,18 @@ test('frontmatter rejects illegal explicit question continuations and closed-quo
     "description: 'Good'\n  ? really\n",
   ]) {
     assert.throws(
-      () => validateSkillFiles(new Map([['SKILL.md', Buffer.from(`---\nname: illegal-q\ndescription: ok\n${block}---\n\n# Illegal Q\n\nBody text long enough to pass validation checks.\n`, 'utf8')]])),
+      () =>
+        validateSkillFiles(
+          new Map([
+            [
+              'SKILL.md',
+              Buffer.from(
+                `---\nname: illegal-q\ndescription: ok\n${block}---\n\n# Illegal Q\n\nBody text long enough to pass validation checks.\n`,
+                'utf8',
+              ),
+            ],
+          ]),
+        ),
       /BAD_FRONTMATTER|description|续行|引号|无法解析/,
       JSON.stringify(block),
     );
@@ -405,7 +466,9 @@ test('frontmatter rejects illegal explicit question continuations and closed-quo
 });
 
 test('frontmatter keeps hashes in explicit quoted keys and detects cross-form duplicates (P2)', () => {
-  const parsed = parseFrontmatter('---\nname: explicit-hash\ndescription: d\nmetadata:\n  ? "a # x"\n  : 1\n  ? "a # y"\n  : 2\n---\n');
+  const parsed = parseFrontmatter(
+    '---\nname: explicit-hash\ndescription: d\nmetadata:\n  ? "a # x"\n  : 1\n  ? "a # y"\n  : 2\n---\n',
+  );
   assert.deepEqual(parsed.data.metadata, { 'a # x': '1', 'a # y': '2' });
   assert.throws(
     () => parseFrontmatter('---\nname: explicit-hash-dup\ndescription: d\nmetadata:\n  "a": 1\n  ? "a"\n  : 2\n---\n'),
@@ -420,18 +483,25 @@ test('frontmatter keeps hashes in explicit quoted keys and detects cross-form du
 test('frontmatter parses empty keys as null, object lists, and root prototype-like nested objects (P2)', () => {
   const empty = parseFrontmatter('---\nname: empty-keys\ndescription: d\nmetadata:\n  empty:\n  ? nothing\n---\n');
   assert.deepEqual(empty.data.metadata, { empty: null, nothing: null });
-  const list = parseFrontmatter('---\nname: obj-list\ndescription: d\nmetadata:\n  items:\n    - name: a\n      value: b\n    - name: c\n      value: d\n---\n');
+  const list = parseFrontmatter(
+    '---\nname: obj-list\ndescription: d\nmetadata:\n  items:\n    - name: a\n      value: b\n    - name: c\n      value: d\n---\n',
+  );
   assert.deepEqual(list.data.metadata, {
-    items: [{ name: 'a', value: 'b' }, { name: 'c', value: 'd' }],
+    items: [
+      { name: 'a', value: 'b' },
+      { name: 'c', value: 'd' },
+    ],
   });
   const topList = parseFrontmatter('---\nname: top-list\ndescription: d\ntags:\n  - name: a\n    value: b\n---\n');
   assert.deepEqual(topList.data.tags, [{ name: 'a', value: 'b' }]);
-  const proto = parseFrontmatter('---\nname: root-proto\ndescription: d\n__proto__:\n  polluted: yes\nconstructor:\n  prototype: nope\n---\n');
+  const proto = parseFrontmatter(
+    '---\nname: root-proto\ndescription: d\n__proto__:\n  polluted: yes\nconstructor:\n  prototype: nope\n---\n',
+  );
   assert.equal(Object.prototype.hasOwnProperty.call(proto.data, '__proto__'), true);
   assert.equal(Object.prototype.hasOwnProperty.call(proto.data, 'constructor'), true);
   assert.deepEqual(JSON.parse(JSON.stringify(proto.data.__proto__)), { polluted: 'yes' });
   assert.deepEqual(JSON.parse(JSON.stringify(proto.data.constructor)), { prototype: 'nope' });
-  assert.equal(({}).polluted, undefined);
+  assert.equal({}.polluted, undefined);
 });
 
 test('frontmatter supports explicit mappings inside top-level object lists (P2)', () => {
@@ -440,40 +510,59 @@ test('frontmatter supports explicit mappings inside top-level object lists (P2)'
 });
 
 test('frontmatter parses quoted list scalars, nested block scalars and multiline quotes (P1)', () => {
-  const parsed = parseFrontmatter('---\nname: p1-demo\ndescription: d\ntags:\n  - "a: b"\n  - \'c: d\'\nmetadata:\n  note: |\n    hello\n    world\n  author: bob\n  quote: "hello\n    world"\n---\n');
+  const parsed = parseFrontmatter(
+    '---\nname: p1-demo\ndescription: d\ntags:\n  - "a: b"\n  - \'c: d\'\nmetadata:\n  note: |\n    hello\n    world\n  author: bob\n  quote: "hello\n    world"\n---\n',
+  );
   assert.deepEqual(parsed.data.tags, ['a: b', 'c: d']);
   assert.deepEqual(parsed.data.metadata, {
     note: 'hello\nworld\n',
     author: 'bob',
     quote: 'hello world',
   });
-  const list = parseFrontmatter('---\nname: p1-list\ndescription: d\ntags:\n  - "hello\n    world"\n  - name:\n      sub: a\n  - name:\n    value: b\n  - ? a\n    : b\n---\n');
+  const list = parseFrontmatter(
+    '---\nname: p1-list\ndescription: d\ntags:\n  - "hello\n    world"\n  - name:\n      sub: a\n  - name:\n    value: b\n  - ? a\n    : b\n---\n',
+  );
   assert.deepEqual(list.data.tags, ['hello world', { name: { sub: 'a' } }, { name: null, value: 'b' }, { a: 'b' }]);
 });
 
 test('frontmatter keeps nested sequences and nested block scalars intact (P1)', () => {
-  const seq = parseFrontmatter('---\nname: p1-seq\ndescription: d\nmetadata:\n  tags:\n  - a\n  - b\n  author: bob\n---\n');
+  const seq = parseFrontmatter(
+    '---\nname: p1-seq\ndescription: d\nmetadata:\n  tags:\n  - a\n  - b\n  author: bob\n---\n',
+  );
   assert.deepEqual(seq.data.metadata, { tags: ['a', 'b'], author: 'bob' });
-  const block = parseFrontmatter('---\nname: p1-block\ndescription: d\nmetadata:\n  summary: |-\n    hello\n  author: bob\n---\n');
+  const block = parseFrontmatter(
+    '---\nname: p1-block\ndescription: d\nmetadata:\n  summary: |-\n    hello\n  author: bob\n---\n',
+  );
   assert.deepEqual(block.data.metadata, { summary: 'hello', author: 'bob' });
 });
 
 test('frontmatter rejects flow sequence description and non-string version (P1)', () => {
-  const flow = '---\nname: flow-demo\ndescription: [one, two]\n---\n\n# Flow Demo\n\nBody text long enough to pass validation checks.\n';
+  const flow =
+    '---\nname: flow-demo\ndescription: [one, two]\n---\n\n# Flow Demo\n\nBody text long enough to pass validation checks.\n';
   assert.throws(() => validateSkillFiles(new Map([['SKILL.md', Buffer.from(flow, 'utf8')]])), /description/);
-  const badVersion = '---\nname: version-demo\ndescription: 合法描述\nversion:\n  - 1\n---\n\n# Version Demo\n\nBody text long enough to pass validation checks.\n';
+  const badVersion =
+    '---\nname: version-demo\ndescription: 合法描述\nversion:\n  - 1\n---\n\n# Version Demo\n\nBody text long enough to pass validation checks.\n';
   assert.throws(() => validateSkillFiles(new Map([['SKILL.md', Buffer.from(badVersion, 'utf8')]])), /version/);
 });
 
 test('writeZip writes directory entries and valid DOS timestamps, ignores fake EOCD in comments (P2)', () => {
-  const zip = writeZip(new Map([
-    ['dir/', ''],
-    ['dir/a.md', 'hello'],
-  ]));
+  const zip = writeZip(
+    new Map([
+      ['dir/', ''],
+      ['dir/a.md', 'hello'],
+    ]),
+  );
   const files = readZip(zip);
   assert.deepEqual([...files.keys()], ['dir/a.md']);
   assert.ok(zip.readUInt16LE(12) > 0, 'local header DOS date must be non-zero');
-  assert.throws(() => writeZip([['a', 'x'], ['a', 'y']]), /重复条目/);
+  assert.throws(
+    () =>
+      writeZip([
+        ['a', 'x'],
+        ['a', 'y'],
+      ]),
+    /重复条目/,
+  );
 
   const fake = Buffer.alloc(22);
   fake.writeUInt32LE(0x06054b50, 0);
@@ -487,11 +576,15 @@ test('writeZip writes directory entries and valid DOS timestamps, ignores fake E
 });
 
 test('frontmatter accepts next-line quoted scalars and preserves paragraph breaks in plain scalars (P3)', () => {
-  const nextLine = parseFrontmatter('---\nname: next-quote\ndescription:\n  "hello: world"\nlicense:\n  \'MIT\'\n---\n');
+  const nextLine = parseFrontmatter(
+    '---\nname: next-quote\ndescription:\n  "hello: world"\nlicense:\n  \'MIT\'\n---\n',
+  );
   assert.equal(nextLine.data.description, 'hello: world');
   assert.equal(nextLine.data.license, 'MIT');
 
-  const paragraph = parseFrontmatter('---\nname: plain-para\ndescription: first line\n  second line\n\n  next paragraph\ntags:\n  - one\n    two\n\n    three\n---\n');
+  const paragraph = parseFrontmatter(
+    '---\nname: plain-para\ndescription: first line\n  second line\n\n  next paragraph\ntags:\n  - one\n    two\n\n    three\n---\n',
+  );
   assert.equal(paragraph.data.description, 'first line second line\nnext paragraph');
   assert.deepEqual(paragraph.data.tags, ['one two\nthree']);
 });

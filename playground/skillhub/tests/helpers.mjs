@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import zlib from 'node:zlib';
 import { crc32 } from '../lib/zip.mjs';
 
@@ -7,7 +11,8 @@ export function makeZip(entries, { method = 8 } = {}) {
   let offset = 0;
   for (const raw of entries) {
     const name = typeof raw === 'string' ? raw : raw.name;
-    const data = typeof raw === 'string' ? Buffer.from(raw.endsWith('/') ? '' : `content of ${raw}`) : Buffer.from(raw.data || '');
+    const data =
+      typeof raw === 'string' ? Buffer.from(raw.endsWith('/') ? '' : `content of ${raw}`) : Buffer.from(raw.data || '');
     const nameBuf = Buffer.from(name, 'utf8');
     const comp = method === 8 ? zlib.deflateRawSync(data) : data;
     const crc = crc32(data);
@@ -48,7 +53,7 @@ export function makeZip(entries, { method = 8 } = {}) {
   return Buffer.concat([...localParts, centralBuf, end]);
 }
 
-export const VALID_SKILL_MD = `---\nname: demo-skill\ndescription: A demo skill for validating zip installs and CLI flows\nversion: v1\n---\n\n# Demo Skill\n\nUse this skill to validate SkillHub CLI installs. It has enough body text to pass minimum length checks.\n`;
+export const VALID_SKILL_MD = `---\nname: demo-skill\ndescription: A demo skill for validating zip installs and CLI flows\nversion: v1\n---\n\n# Demo Skill\n\nUse this skill to validate AgentKit SkillHub CLI installs. It has enough body text to pass minimum length checks.\n`;
 
 export function validEntries(prefix = '') {
   return [

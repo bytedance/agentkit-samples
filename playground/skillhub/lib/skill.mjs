@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import fs from 'node:fs';
 import path from 'node:path';
 import { ZipError, readZip } from './zip.mjs';
@@ -10,11 +14,29 @@ export class SkillValidationError extends Error {
   }
 }
 
-const TEXT_EXT = new Set(['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.toml', '.js', '.mjs', '.cjs', '.ts', '.py', '.sh', '.css', '.html']);
+const TEXT_EXT = new Set([
+  '.md',
+  '.markdown',
+  '.txt',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.toml',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.ts',
+  '.py',
+  '.sh',
+  '.css',
+  '.html',
+]);
 export const MAX_SKILL_MD = 1024 * 1024;
 
 export function parseFrontmatter(text) {
-  const normalized = String(text ?? '').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  const normalized = String(text ?? '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n');
   const allLines = normalized.split('\n');
   if (!/^---[ \t]*(?:#.*)?$/.test(allLines[0] || '')) {
     throw new SkillValidationError('NO_FRONTMATTER', 'SKILL.md 必须以 --- frontmatter 开头');
@@ -33,7 +55,6 @@ export function parseFrontmatter(text) {
   const data = {};
   let pos = 0;
 
-  const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
   const setOwn = (obj, key, value) => {
     Object.defineProperty(obj, key, { value, enumerable: true, configurable: true, writable: true });
   };
@@ -67,7 +88,7 @@ export function parseFrontmatter(text) {
       }
       if (ch === '"' || ch === "'") {
         const before = rawValue.slice(0, i);
-        const atScalarStart = !before.trim() || /[:\[,\-?]\s*$/.test(before);
+        const atScalarStart = !before.trim() || /[:[,?-]\s*$/.test(before);
         if (atScalarStart) {
           quote = ch;
           continue;
@@ -125,24 +146,58 @@ export function parseFrontmatter(text) {
       }
       i += 1;
       switch (next) {
-        case '0': out += '\0'; break;
-        case 'a': out += '\x07'; break;
-        case 'b': out += '\b'; break;
+        case '0':
+          out += '\0';
+          break;
+        case 'a':
+          out += '\x07';
+          break;
+        case 'b':
+          out += '\b';
+          break;
         case 't':
-        case '\t': out += '\t'; break;
-        case 'n': out += '\n'; break;
-        case 'v': out += '\v'; break;
-        case 'f': out += '\f'; break;
-        case 'r': out += '\r'; break;
-        case 'e': out += '\x1b'; break;
-        case ' ': out += ' '; break;
-        case '"': out += '"'; break;
-        case '/': out += '/'; break;
-        case '\\': out += '\\'; break;
-        case 'N': out += '\u0085'; break;
-        case '_': out += '\u00a0'; break;
-        case 'L': out += '\u2028'; break;
-        case 'P': out += '\u2029'; break;
+        case '\t':
+          out += '\t';
+          break;
+        case 'n':
+          out += '\n';
+          break;
+        case 'v':
+          out += '\v';
+          break;
+        case 'f':
+          out += '\f';
+          break;
+        case 'r':
+          out += '\r';
+          break;
+        case 'e':
+          out += '\x1b';
+          break;
+        case ' ':
+          out += ' ';
+          break;
+        case '"':
+          out += '"';
+          break;
+        case '/':
+          out += '/';
+          break;
+        case '\\':
+          out += '\\';
+          break;
+        case 'N':
+          out += '\u0085';
+          break;
+        case '_':
+          out += '\u00a0';
+          break;
+        case 'L':
+          out += '\u2028';
+          break;
+        case 'P':
+          out += '\u2029';
+          break;
         case 'x': {
           const hex = content.slice(i + 1, i + 3);
           if (/^[0-9a-fA-F]{2}$/.test(hex)) {
@@ -401,16 +456,31 @@ export function parseFrontmatter(text) {
       for (let i = 0; i < t.length; i += 1) {
         const ch = t[i];
         if (q) {
-          if (q === '"' && ch === '\\' && !esc) { esc = true; continue; }
-          if (esc) { esc = false; continue; }
+          if (q === '"' && ch === '\\' && !esc) {
+            esc = true;
+            continue;
+          }
+          if (esc) {
+            esc = false;
+            continue;
+          }
           if (ch === q) {
             q = '';
-            if (i + 1 < t.length && t[i + 1] === ':') { colon = i + 1; break; }
+            if (i + 1 < t.length && t[i + 1] === ':') {
+              colon = i + 1;
+              break;
+            }
           }
           continue;
         }
-        if (ch === '"' || ch === "'") { q = ch; continue; }
-        if (ch === ':' && (i + 1 === t.length || /\s/.test(t[i + 1]))) { colon = i; break; }
+        if (ch === '"' || ch === "'") {
+          q = ch;
+          continue;
+        }
+        if (ch === ':' && (i + 1 === t.length || /\s/.test(t[i + 1]))) {
+          colon = i;
+          break;
+        }
       }
       if (colon < 0) continue;
       const key = normalizeMappingKey(t.slice(0, colon));
@@ -816,8 +886,11 @@ export function formatFrontmatterValue(value) {
   if (/[\r\n\t]/.test(raw)) return JSON.stringify(raw);
   const s = raw.trim();
   if (!s) return JSON.stringify(raw);
-  const nonStringScalar = /^(?:~|null|true|false|yes|no|on|off|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|0x[0-9a-fA-F]+|0o[0-7]+|\.inf|\.nan)$/i.test(s);
-  if (nonStringScalar || /[:#]/.test(s) || /^\s|\s$/.test(raw) || /^[\-\[\]{}&*!|>'"%@`]/.test(s)) {
+  const nonStringScalar =
+    /^(?:~|null|true|false|yes|no|on|off|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|0x[0-9a-fA-F]+|0o[0-7]+|\.inf|\.nan)$/i.test(
+      s,
+    );
+  if (nonStringScalar || /[:#]/.test(s) || /^\s|\s$/.test(raw) || /^[-[\]{}&*!|>'"%@`]/.test(s)) {
     return JSON.stringify(raw);
   }
   return raw;
@@ -856,7 +929,8 @@ export function validateSkillFiles(files) {
     }
     if (roots.size !== 1) throw new SkillValidationError('NO_SKILL_MD', '根目录缺少 SKILL.md，且不是单一顶层目录结构');
     rootPrefix = `${[...roots][0]}/`;
-    if (!files.has(`${rootPrefix}SKILL.md`)) throw new SkillValidationError('NO_SKILL_MD', `顶层目录 ${rootPrefix} 缺少 SKILL.md`);
+    if (!files.has(`${rootPrefix}SKILL.md`))
+      throw new SkillValidationError('NO_SKILL_MD', `顶层目录 ${rootPrefix} 缺少 SKILL.md`);
   }
   const skillMdBuf = files.get(`${rootPrefix}SKILL.md`);
   if (skillMdBuf.length > MAX_SKILL_MD) throw new SkillValidationError('LIMIT', 'SKILL.md 超过 1MB 限制');
@@ -943,7 +1017,10 @@ export function writeSkillFilesAtomic(files, meta, targetDir, { force = false } 
   if (fs.existsSync(target) && !force) {
     throw new SkillValidationError('EXISTS', `目标目录已存在: ${target}（使用 --force 覆盖）`);
   }
-  const tmp = path.join(parent, `.skillhub-tmp-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+  const tmp = path.join(
+    parent,
+    `.skillhub-tmp-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+  );
   try {
     fs.mkdirSync(tmp, { recursive: true });
     const prefix = meta.rootPrefix || '';

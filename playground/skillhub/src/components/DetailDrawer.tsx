@@ -1,19 +1,19 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   ChevronRight,
-  Clipboard,
-  Code2,
   Copy,
   Download,
-  ExternalLink,
   FileCode2,
   Heart,
   Layers,
   Loader2,
-  Lock,
   PencilLine,
   RefreshCw,
   ScanSearch,
@@ -23,6 +23,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
+import { Select, SelectItem } from './Select';
 import { api, ApiError } from '../api';
 import type { AppMode, SecurityResult, SkillDetail, SkillSpace, SkillSummary } from '../types';
 import {
@@ -110,9 +111,7 @@ function parseIssues(security: SecurityResult | undefined): ParsedIssue[] {
           : {};
       const nested = parsed.data;
       const d: Record<string, unknown> =
-        nested && typeof nested === 'object' && !Array.isArray(nested)
-          ? (nested as Record<string, unknown>)
-          : parsed;
+        nested && typeof nested === 'object' && !Array.isArray(nested) ? (nested as Record<string, unknown>) : parsed;
       const rawCodes: unknown[] = Array.isArray(d.vul_code) ? d.vul_code : [];
       const codes = rawCodes
         .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === 'object' && !Array.isArray(c))
@@ -244,16 +243,14 @@ export function DetailDrawer({
   }, [skill, editOpen]);
 
   const issues = useMemo(() => parseIssues(detail?.security), [detail]);
-  const failedRules = useMemo(
-    () => (detail?.quality.ruleResults || []).filter((r) => !r.passed),
-    [detail],
+  const failedRules = useMemo(() => (detail?.quality.ruleResults || []).filter((r) => !r.passed), [detail]);
+  const qualityHasError = Boolean(
+    detail &&
+    !detail.quality.unavailable &&
+    (detail.quality.error || !Array.isArray(detail.quality.ruleResults) || detail.quality.ruleResults.length === 0),
   );
-  const qualityHasError = Boolean(detail && !detail.quality.unavailable && (
-    detail.quality.error ||
-    !Array.isArray(detail.quality.ruleResults) ||
-    detail.quality.ruleResults.length === 0
-  ));
-  const activeVersion = version || normalizeVersion(detail?.version?.version) || normalizeVersion(skill?.latestVersion) || 'v1';
+  const activeVersion =
+    version || normalizeVersion(detail?.version?.version) || normalizeVersion(skill?.latestVersion) || 'v1';
   const { initialSpaceVersions, ambiguousSpaceIds } = useMemo(() => {
     const counts = new Map<string, number>();
     for (const sp of detail?.spaces || []) counts.set(sp.spaceId, (counts.get(sp.spaceId) || 0) + 1);
@@ -373,29 +370,31 @@ export function DetailDrawer({
             key: 'quality' as TabKey,
             label: '质量检查',
             icon: <Sparkles size={15} />,
-            badge: detail && !detail.quality.unavailable
-              ? qualityHasError
-                ? '!'
-                : failedRules.length
-                  ? String(failedRules.length)
-                  : '✓'
-              : undefined,
+            badge:
+              detail && !detail.quality.unavailable
+                ? qualityHasError
+                  ? '!'
+                  : failedRules.length
+                    ? String(failedRules.length)
+                    : '✓'
+                : undefined,
           },
           {
             key: 'security' as TabKey,
             label: '安全扫描',
             icon: <ShieldCheck size={15} />,
-            badge: detail && !detail.security.unavailable
-              ? detail.security.error
-                ? '!'
-                : issues.length
-                  ? String(issues.length)
-                  : detail.security.blocked ||
-                      (Number(detail.security.report?.Total ?? 0) || 0) > 0 ||
-                      (Number(detail.security.report?.ErrorCode ?? 0) || 0) !== 0
-                    ? '!'
-                    : undefined
-              : undefined,
+            badge:
+              detail && !detail.security.unavailable
+                ? detail.security.error
+                  ? '!'
+                  : issues.length
+                    ? String(issues.length)
+                    : detail.security.blocked ||
+                        (Number(detail.security.report?.Total ?? 0) || 0) > 0 ||
+                        (Number(detail.security.report?.ErrorCode ?? 0) || 0) !== 0
+                      ? '!'
+                      : undefined
+                : undefined,
           },
         ]),
     { key: 'integration', label: '接入方式', icon: <Terminal size={15} /> },
@@ -481,19 +480,21 @@ export function DetailDrawer({
                       : ' · 当前版本不在最近列表'
                   : ''}
               </span>
-              <div className="select-wrap version-select">
-                <select
+              <div className="skill-select-field version-select">
+                <Select
+                  size="large"
                   value={activeVersion}
+                  placeholder="选择版本"
                   aria-label="选择版本"
                   disabled={loading || !detail}
-                  onChange={(event) => switchVersion(event.currentTarget.value)}
+                  onChange={(event) => switchVersion(String(event.detail.value))}
                 >
                   {versionOptions.options.map((v) => (
-                    <option key={v} value={v}>
+                    <SelectItem key={v} value={v}>
                       {v}
-                    </option>
+                    </SelectItem>
                   ))}
-                </select>
+                </Select>
               </div>
             </div>
           ) : null}
@@ -525,7 +526,9 @@ export function DetailDrawer({
                   {skill.bindingInvalid ? (
                     <div className="info-banner">
                       <AlertTriangle size={16} />
-                      <span>{skill.bindingError || '空间绑定版本信息异常，当前展示的版本不代表空间实际绑定，请重新核对。'}</span>
+                      <span>
+                        {skill.bindingError || '空间绑定版本信息异常，当前展示的版本不代表空间实际绑定，请重新核对。'}
+                      </span>
                     </div>
                   ) : null}
                   <div className="cmd-bar">
@@ -562,7 +565,9 @@ export function DetailDrawer({
                         </div>
                         <div className="fact">
                           <span className="kicker">来源</span>
-                          <strong className="fact-ellipsis">{detail.source || detail.project || (fallback ? '内置 Mock' : 'FindSkill')}</strong>
+                          <strong className="fact-ellipsis">
+                            {detail.source || detail.project || (fallback ? '内置 Mock' : 'FindSkill')}
+                          </strong>
                         </div>
                       </>
                     ) : (
@@ -679,7 +684,9 @@ export function DetailDrawer({
                     <div className="info-banner">
                       <AlertTriangle size={16} />
                       <span>
-                        {detail.versionsListError?.message || detail.spacesListError?.message || '版本或空间列表读取失败'}
+                        {detail.versionsListError?.message ||
+                          detail.spacesListError?.message ||
+                          '版本或空间列表读取失败'}
                         ；当前仅展示已读取到的数据，请稍后重试。
                       </span>
                     </div>
@@ -755,9 +762,9 @@ export function DetailDrawer({
                   <p className="panel-desc">
                     {isSquare
                       ? fallback
-                        ? '当前 FindSkill 暂不可用，展示的是内置 Mock 演示技能；仍可使用开源 CLI 通过当前 SkillHub 端点拉取演示技能包。'
+                        ? '当前 FindSkill 暂不可用，展示的是内置 Mock 演示技能；仍可使用开源 CLI 通过当前 AgentKit SkillHub 端点拉取演示技能包。'
                         : '使用开源 CLI 从 FindSkill 拉取公共技能包，校验 frontmatter、UTF-8 与路径安全后原子落盘。'
-                      : '使用开源 CLI 从当前 SkillHub 端点拉取指定版本，校验 frontmatter、UTF-8 与路径安全后原子落盘。'}
+                      : '使用开源 CLI 从当前 AgentKit SkillHub 端点拉取指定版本，校验 frontmatter、UTF-8 与路径安全后原子落盘。'}
                   </p>
                   <div className="code-card">
                     <div className="code-card-head">
@@ -780,7 +787,14 @@ export function DetailDrawer({
                   </div>
                   <div className="code-card">
                     <div className="code-card-head">
-                      <span>2 · {isSquare ? (fallback ? '按关键词检索演示技能并安装' : '按关键词检索 FindSkill 并安装') : '以指定空间检索并安装'}</span>
+                      <span>
+                        2 ·{' '}
+                        {isSquare
+                          ? fallback
+                            ? '按关键词检索演示技能并安装'
+                            : '按关键词检索 FindSkill 并安装'
+                          : '以指定空间检索并安装'}
+                      </span>
                       <button
                         type="button"
                         className="copy-inline"
@@ -797,26 +811,38 @@ export function DetailDrawer({
                         {copiedKey === 'int-2' ? '已复制' : '复制'}
                       </button>
                     </div>
-                    <pre>{isSquare
-                      ? `$ skillhub search "${skill.name}" --source square
+                    <pre>
+                      {isSquare
+                        ? `$ skillhub search "${skill.name}" --source square
 $ skillhub install ${skill.id} --source square --host claude-code`
-                      : `$ skillhub search "${skill.name}" --space <spaceId>
-$ skillhub install ${skill.id} --version ${activeVersion} --host claude-code`}</pre>
+                        : `$ skillhub search "${skill.name}" --space <spaceId>
+$ skillhub install ${skill.id} --version ${activeVersion} --host claude-code`}
+                    </pre>
                   </div>
                   <div className="code-card">
                     <div className="code-card-head">
-                      <span>3 · {isSquare ? (fallback ? '内置演示技能包与详情接口' : 'FindSkill 技能包与详情接口') : '签名下载地址（需写入/下载权限）'}</span>
+                      <span>
+                        3 ·{' '}
+                        {isSquare
+                          ? fallback
+                            ? '内置演示技能包与详情接口'
+                            : 'FindSkill 技能包与详情接口'
+                          : '签名下载地址（需写入/下载权限）'}
+                      </span>
                     </div>
-                    <pre>{isSquare
-                      ? `GET /api/square/${skill.id}
+                    <pre>
+                      {isSquare
+                        ? `GET /api/square/${skill.id}
 GET /api/square/${skill.id}/package`
-                      : `GET /api/download/${skill.id}/${activeVersion}
-Authorization: HMAC-SHA256 · STS / AK-SK`}</pre>
+                        : `GET /api/download/${skill.id}/${activeVersion}
+Authorization: HMAC-SHA256 · STS / AK-SK`}
+                    </pre>
                   </div>
                   <div className="info-banner">
                     <Sparkles size={16} />
                     <span>
-                      内置 Agent Skill 位于仓库 <code>skills/skillhub/SKILL.md</code>，加载后即可用自然语言检索、拉取并消费企业空间内的技能。
+                      内置 Agent Skill 位于仓库 <code>skills/skillhub/SKILL.md</code>
+                      ，加载后即可用自然语言检索、拉取并消费企业空间内的技能。
                     </span>
                   </div>
                 </div>
@@ -850,7 +876,13 @@ Authorization: HMAC-SHA256 · STS / AK-SK`}</pre>
   );
 }
 
-function QualityPanel({ detail, failedRules }: { detail: SkillDetail; failedRules: SkillDetail['quality']['ruleResults'] }) {
+function QualityPanel({
+  detail,
+  failedRules,
+}: {
+  detail: SkillDetail;
+  failedRules: SkillDetail['quality']['ruleResults'];
+}) {
   if (detail.quality.unavailable) {
     return (
       <div className="state-block soft-block">
@@ -873,7 +905,9 @@ function QualityPanel({ detail, failedRules }: { detail: SkillDetail; failedRule
           <div className="report-hero-text">
             <div className="eyebrow">QUALITY CHECK · {detail.version.version}</div>
             <h3>质量检查未完成</h3>
-            <p>检查失败（{code}）：{message}</p>
+            <p>
+              检查失败（{code}）：{message}
+            </p>
           </div>
         </div>
         <div className="info-banner">
@@ -891,9 +925,7 @@ function QualityPanel({ detail, failedRules }: { detail: SkillDetail; failedRule
   return (
     <>
       <div className={`report-hero ${hasIssues ? 'warn' : 'ok'}`}>
-        <div className="report-hero-icon">
-          {hasIssues ? <AlertTriangle size={22} /> : <CheckCircle2 size={22} />}
-        </div>
+        <div className="report-hero-icon">{hasIssues ? <AlertTriangle size={22} /> : <CheckCircle2 size={22} />}</div>
         <div className="report-hero-text">
           <div className="eyebrow">QUALITY CHECK · {detail.version.version}</div>
           <h3>{hasIssues ? `发现 ${failedRules.length} 项可优化规则` : '质量检查全部通过'}</h3>
@@ -1006,9 +1038,7 @@ function SecurityPanel({
         <div className="info-banner">
           <AlertTriangle size={16} />
           <span>
-            {reportIssue
-              ? '报告缺失不代表扫描通过，请重新扫描确认结果。'
-              : '读取失败不代表扫描失败，请稍后重试。'}
+            {reportIssue ? '报告缺失不代表扫描通过，请重新扫描确认结果。' : '读取失败不代表扫描失败，请稍后重试。'}
           </span>
         </div>
       </>
@@ -1050,7 +1080,8 @@ function SecurityPanel({
   const displayReportTotal = reportStructureValid ? reportTotal : rawReportTotal;
   const displayReportErrorCode = reportStructureValid ? reportErrorCode : rawReportErrorCode;
   // 任何扫描 error、Blocked=true、报告结构异常、Total>0 或引擎错误码非 0 时，都不能视为「安全」。
-  const hasRiskSignal = Boolean(sec.error) || sec.blocked || !reportStructureValid || reportTotal > 0 || reportErrorCode !== 0;
+  const hasRiskSignal =
+    Boolean(sec.error) || sec.blocked || !reportStructureValid || reportTotal > 0 || reportErrorCode !== 0;
   const ok =
     state === 'succeeded' &&
     !sec.error &&
@@ -1099,20 +1130,20 @@ function SecurityPanel({
                   : failedWithoutReport
                     ? '安全扫描失败，尚无报告'
                     : !reportStructureValid
-                  ? `安全扫描报告数据异常，无法判定为安全${rawDataCount !== null || rawReportTotal !== null ? `（明细 ${rawDataCount ?? '—'} 条、总数 ${rawReportTotal ?? '—'}）` : ''}`
-                  : reportErrorCode !== 0
-                    ? sec.blocked || issues.length || reportTotal > 0
-                      ? `扫描引擎返回错误（错误码 ${reportErrorCode}），且${sec.blocked ? '扫描判定为阻断' : `命中 ${issues.length || reportTotal} 项安全提示`}，无法判定为安全`
-                      : `扫描引擎返回错误（错误码 ${reportErrorCode}），无法判定为安全`
-                    : sec.error
-                      ? `安全扫描异常，无法判定为安全${sec.error.message ? `：${sec.error.message}` : ''}`
-                      : issues.length
-                        ? `命中 ${issues.length} 项安全提示${reportTotal !== issues.length ? `（报告总数 ${reportTotal}）` : ''}`
-                        : hasRiskSignal
-                      ? sec.blocked
-                        ? `扫描判定为阻断${reportTotal ? `（报告总数 ${reportTotal}）` : ''}，但未返回风险明细`
-                        : `报告显示命中 ${reportTotal} 项风险，但未返回风险明细`
-                      : `扫描状态：${statusLabel(state)}`}
+                      ? `安全扫描报告数据异常，无法判定为安全${rawDataCount !== null || rawReportTotal !== null ? `（明细 ${rawDataCount ?? '—'} 条、总数 ${rawReportTotal ?? '—'}）` : ''}`
+                      : reportErrorCode !== 0
+                        ? sec.blocked || issues.length || reportTotal > 0
+                          ? `扫描引擎返回错误（错误码 ${reportErrorCode}），且${sec.blocked ? '扫描判定为阻断' : `命中 ${issues.length || reportTotal} 项安全提示`}，无法判定为安全`
+                          : `扫描引擎返回错误（错误码 ${reportErrorCode}），无法判定为安全`
+                        : sec.error
+                          ? `安全扫描异常，无法判定为安全${sec.error.message ? `：${sec.error.message}` : ''}`
+                          : issues.length
+                            ? `命中 ${issues.length} 项安全提示${reportTotal !== issues.length ? `（报告总数 ${reportTotal}）` : ''}`
+                            : hasRiskSignal
+                              ? sec.blocked
+                                ? `扫描判定为阻断${reportTotal ? `（报告总数 ${reportTotal}）` : ''}，但未返回风险明细`
+                                : `报告显示命中 ${reportTotal} 项风险，但未返回风险明细`
+                              : `扫描状态：${statusLabel(state)}`}
           </h3>
           <p>
             {sec.lastScanTriggeredAt
@@ -1128,12 +1159,7 @@ function SecurityPanel({
               </button>
             ) : null}
             {isWritableMode(mode) && sec.canRetry ? (
-              <button
-                type="button"
-                className="btn outline"
-                onClick={onRetry}
-                disabled={retrying}
-              >
+              <button type="button" className="btn outline" onClick={onRetry} disabled={retrying}>
                 <RefreshCw size={14} className={retrying ? 'spin' : ''} />
                 {retrying ? '提交中…' : '重新扫描'}
               </button>
@@ -1156,7 +1182,8 @@ function SecurityPanel({
         <div className="info-banner danger-banner">
           <AlertTriangle size={16} />
           <span>
-            安全扫描报告数据不完整或数量不一致（明细条数={rawDataCount ?? '—'}、总数={rawReportTotal ?? '—'}、错误码={rawReportErrorCode ?? '—'}），不能据此判定为安全，请重新扫描。
+            安全扫描报告数据不完整或数量不一致（明细条数={rawDataCount ?? '—'}、总数={rawReportTotal ?? '—'}、错误码=
+            {rawReportErrorCode ?? '—'}），不能据此判定为安全，请重新扫描。
           </span>
         </div>
       ) : !ok && reportErrorCode !== 0 && reportStructureValid ? (
@@ -1172,9 +1199,7 @@ function SecurityPanel({
       ) : !ok && hasRiskSignal && reportStructureValid && !issues.length ? (
         <div className="info-banner danger-banner">
           <AlertTriangle size={16} />
-          <span>
-            扫描报告标记为阻断或存在风险，但未返回风险明细；不能据此判定为安全，请重新扫描。
-          </span>
+          <span>扫描报告标记为阻断或存在风险，但未返回风险明细；不能据此判定为安全，请重新扫描。</span>
         </div>
       ) : null}
 

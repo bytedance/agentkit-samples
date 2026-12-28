@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sanitizeSecurityReport } from '../server/security-report.mjs';
@@ -51,8 +55,6 @@ test('sanitizeSecurityReport rejects explicit null ErrorCode and Data longer tha
   assert.equal(tooMany.error?.code, 'SCAN_REPORT_INVALID');
 });
 
-
-
 test('sanitizeSecurityReport preserves raw invalid values instead of rewriting them as clean zeros (P1)', () => {
   const nullCode = sanitizeSecurityReport({ Report: { Data: [], Total: 0, ErrorCode: null } });
   assert.equal(nullCode.error?.code, 'SCAN_REPORT_INVALID');
@@ -69,7 +71,6 @@ test('sanitizeSecurityReport preserves raw invalid values instead of rewriting t
   assert.equal(missingTotal.error?.code, 'SCAN_REPORT_INVALID');
   assert.equal(missingTotal.report.Total, undefined);
 });
-
 
 test('sanitizeSecurityReport rejects null report, unsafe integers and invalid JSON details (P3)', () => {
   const nullReport = sanitizeSecurityReport({ Report: null });
@@ -88,7 +89,6 @@ test('sanitizeSecurityReport rejects null report, unsafe integers and invalid JS
   assert.equal(badJson.error?.code, 'SCAN_REPORT_INVALID');
   assert.deepEqual(badJson.report.Data, ['not-json']);
 });
-
 
 test('sanitizeSecurityReport rejects a succeeded task without Report (P3)', () => {
   const missing = sanitizeSecurityReport({ Status: 'succeeded' });

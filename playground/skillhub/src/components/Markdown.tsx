@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import React from 'react';
 
 interface Props {
@@ -15,7 +19,11 @@ function inline(text: string, keyPrefix: string): React.ReactNode[] {
     const token = match[0];
     const key = `${keyPrefix}-${i++}`;
     if (token.startsWith('`')) {
-      nodes.push(<code key={key} className="md-inline-code">{token.slice(1, -1)}</code>);
+      nodes.push(
+        <code key={key} className="md-inline-code">
+          {token.slice(1, -1)}
+        </code>,
+      );
     } else if (token.startsWith('**')) {
       nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>);
     } else {
@@ -130,7 +138,12 @@ export function Markdown({ source }: Props) {
     }
     if (line.includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
       const splitRow = (row: string) =>
-        row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+        row
+          .trim()
+          .replace(/^\|/, '')
+          .replace(/\|$/, '')
+          .split('|')
+          .map((c) => c.trim());
       const headers = splitRow(line);
       i += 2;
       const rows: string[][] = [];
@@ -164,11 +177,7 @@ export function Markdown({ source }: Props) {
     }
     const paragraph: string[] = [line];
     i += 1;
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !/^(#{1,4}\s|```|\s*[-*+]\s|\s*\d+\.\s|\s*>\s?)/.test(lines[i])
-    ) {
+    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\s*[-*+]\s|\s*\d+\.\s|\s*>\s?)/.test(lines[i])) {
       paragraph.push(lines[i]);
       i += 1;
     }

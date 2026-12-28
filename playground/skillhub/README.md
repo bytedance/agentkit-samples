@@ -1,111 +1,189 @@
-# SkillHub 企业技能中心样板间
+# AgentKit SkillHub
 
-## 概述
+English | [简体中文](README.zh_CN.md)
 
-用一个 Web 应用管理团队技能，再通过 CLI 把指定版本安装到 Agent。默认使用演示数据，无需火山引擎账号。接入 AgentKit 后，可以管理自己账号下的私有技能和技能空间。
+An open-source AgentKit SkillHub sample consisting of a **web frontend, a lightweight BFF, a companion CLI, and a built-in Agent Skill**. The UI uses a monochrome, minimal black-and-white style: white canvas, hairline separators, and dark primary buttons. All frontend components are implemented inside this repository — no private npm registry or internal component library is required.
 
-## 核心功能
+![AgentKit SkillHub UI screenshot](docs/screenshot.png)
 
-| 入口 | 可以体验的操作 |
-| --- | --- |
-| 技能广场 | 搜索公开技能，查看 SKILL.md，收藏或导入私有库 |
-| 私有技能 | 编写或导入技能，切换版本，查看质量检查和安全扫描报告 |
-| 技能空间 | 选择技能版本，核对发布变更，逐项查看发布结果 |
-| CLI | 按名称检索，查看指定版本，校验并安装技能包 |
+## Features
 
-## Agent 能力
+- **Skill Square**: Connects to the public FindSkill API (`https://skills.volces.com` by default), with paged search, `SKILL.md` preview, package download, and one-click import into the private library. Falls back to built-in demo data when the API is unreachable.
+- **Private Skills**: Grid/list views, search, status filter, and sorting. Create skills from a description, a ZIP upload, or a TOS URL; edit an existing skill to produce a new version.
+- **Skill Details**: Version switching and description/source views. Private skills show quality-check and security-scan reports; Skill Square entries only show description and usage instructions.
+- **Skill Spaces**: Two-column desktop layout with a three-step single-skill publishing flow (select → review changes → per-item receipts).
+- **Favorites**: Filter by square/private source, persisted in `localStorage`.
+- **Safe Validation & Atomic Install**: The CLI ships with built-in ZIP parsing and strict validation for path traversal, symlinks, UTF-8, and frontmatter, then installs atomically.
 
-[配套 Agent Skill](skills/skillhub/SKILL.md) 指导 Agent 通过 CLI 搜索、查看和安装技能。Web 和 CLI 共用同一个 Node.js 服务，云凭据由服务端管理。
+## Architecture
 
-```mermaid
-flowchart LR
-  Web[Web 管理界面] --> API[SkillHub 服务]
-  Agent --> CLI --> API
-  API --> FindSkill[FindSkill 公共广场]
-  API -->|演示模式| Local[内存中的私有技能和空间]
-  API -->|云端模式| Cloud[AgentKit 私有技能和空间]
-```
-
-## 目录结构说明
+![Architecture](docs/architecture.svg)
 
 ```text
-src/              React 管理界面
-server/           Node.js 服务、演示数据和 AgentKit 客户端
-bin/skillhub.mjs  CLI 入口
-lib/              技能包校验、解压与版本处理
-skills/skillhub/  配套 Agent Skill
-tests/            自动化测试
+Browser (React + Vite) ──┐
+                         ├──▶ BFF (Node.js http) ──┬──▶ Mock Store (default, in-memory)
+CLI + Agent Skill ───────┘                        ├──▶ FindSkill (public API, optional)
+                                                   └──▶ AgentKit OpenAPI (explicit opt-in)
 ```
 
-## 本地运行
+- The BFF runs in **Mock mode** by default, listens on `127.0.0.1` only, and requires no cloud credentials. Data lives in process memory and resets on restart.
+- Real cloud reads/writes must be enabled explicitly via `SKILLHUB_MODE`, credentials, and an explicit listen address. Before production deployment, plug enterprise SSO / OIDC / gateway authentication into `server/auth.mjs`.
 
-准备 Node.js 22 或更高版本和 npm，在仓库根目录执行以下命令。
+## Quick Start
+
+Requirements: Node.js ≥ 22 and npm. All dependencies resolve from the public npm registry.
 
 ```bash
-cd playground/skillhub
-npm ci
+npm install
 npm run build
 npm start
 ```
 
-打开 [本地技能中心](http://127.0.0.1:4173)。在「私有技能」中搜索 `release-notes-writer`，打开详情并切换到 v2，查看技能说明和检查报告。
+Open <http://127.0.0.1:4173/>. The default Mock mode reads the public FindSkill API for the Skill Square (with built-in fallback data), while private skills and spaces come from in-memory demo data. All writes stay in process memory.
 
-演示模式下，私有技能和空间的变更只保存在内存里，重启后重置。技能广场会把搜索词发送到公共 FindSkill 服务，请勿输入敏感信息。服务不可达时会显示内置样例。
-
-在同一目录打开第二个终端，试用 CLI。
+Development mode (Vite 5173 with `/api` proxied to the BFF on 4173):
 
 ```bash
-node bin/skillhub.mjs search release --source private
-node bin/skillhub.mjs show mock-release-notes --version v2
-node bin/skillhub.mjs install mock-release-notes --version v2 --dir ./demo-skills
+npm start
+npm run dev
 ```
 
-安装前请核对技能来源和文件内容。要让 Agent 调用 CLI，可在此目录运行 `npm link`，然后将 `skills/skillhub/` 复制到宿主的技能目录。
+## Runtime Modes
 
-## AgentKit 部署
+| `SKILLHUB_MODE` | Default | Description |
+| --- | --- | --- |
+| `mock` | ✅ | Pure Mock demo: no cloud credentials; Skill Square calls the public FindSkill API and falls back to built-in data; private data and spaces are in-memory |
+| `readonly` | | Read-only cloud access; non-whitelisted write APIs return `403 READONLY_MODE_BLOCKED` |
+| `preview` | | Explicitly enables cloud reads and writes (commonly used for preview deployments) |
+| `admin` | | Same cloud read/write capability as `preview`, with an `admin` role label |
 
-本示例可独立运行，接入云端时由 Node.js 服务调用 [AgentKit OpenAPI](https://api.volcengine.com/api-docs/view/overview?serviceCode=agentkit&version=2025-10-30)。先停止本地演示服务，通过服务端环境变量注入专用 IAM 身份的凭据，再以只读模式启动。
+> **Security note**: This sample has no real authentication. `x-skillhub-user` is an unverified display name and must not be used for authorization; the effective role is derived only from the server-side `SKILLHUB_MODE`. Do not expose `preview` / `admin` to public or untrusted networks without an authenticating gateway.
+
+## Cloud Credentials
+
+Only public AK/SK and STS AssumeRole are supported. No internal CLI tooling is required.
+
+| `SKILLHUB_CREDENTIAL_MODE` | Trigger | Description |
+| --- | --- | --- |
+| `static` | Default (non-Mock modes) | Uses `SKILLHUB_ACCESS_KEY`, `SKILLHUB_SECRET_KEY`, and optional `SKILLHUB_SESSION_TOKEN` |
+| `assume-role` | `SKILLHUB_ROLE_TRN` is set or explicitly selected | Uses AK/SK to call STS `AssumeRole` and refreshes temporary credentials automatically |
+
+Example (replace with real values; never commit secrets):
 
 ```bash
-SKILLHUB_MODE=readonly npm start
+SKILLHUB_MODE=readonly \
+SKILLHUB_ACCESS_KEY=<ak> \
+SKILLHUB_SECRET_KEY=<sk> \
+SKILLHUB_REGION=cn-beijing \
+npm start
 ```
 
-| 环境变量 | 用途 |
+See [.env.example](.env.example) for all variables:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `SKILLHUB_MODE` | `mock` | `mock` / `readonly` / `preview` / `admin` |
+| `HOST` | `127.0.0.1` | Listen address; set explicitly for containers or serverless platforms |
+| `PORT` | `4173` | Listen port |
+| `SKILLHUB_REGION` | `cn-beijing` | Cloud region |
+| `SKILLHUB_SERVICE` | `agentkit` | Cloud service name |
+| `SKILLHUB_ENDPOINT` | `https://agentkit.cn-beijing.volcengineapi.com` | OpenAPI endpoint |
+| `SKILLHUB_API_VERSION` | `2025-10-30` | OpenAPI version |
+| `SKILLHUB_FINDSKILL_BASE_URL` | `https://skills.volces.com` | Public FindSkill API base URL |
+| `SKILLHUB_DIST` | `dist` | Built frontend asset directory |
+| `SKILLHUB_ROLE_TRN` | — | Role TRN for AssumeRole |
+| `SKILLHUB_ROLE_SESSION_NAME` | `agentkit-skillhub-sample` | AssumeRole session name |
+
+Cloud credentials stay in BFF process memory only and are never written to the repository, frontend, or logs. Account/role information returned by `/api/meta` is masked.
+
+## Deployment
+
+1. Build: `npm ci && npm run build`.
+2. Run: `npm start`.
+3. The default Mock mode listens on `127.0.0.1` only, suitable for local evaluation. For external service:
+   - terminate TLS at Nginx / Envoy and integrate enterprise SSO / OIDC authentication at the gateway;
+   - for real cloud access, set `SKILLHUB_MODE` and credentials explicitly, and set `HOST` as required by the platform (e.g. `HOST=0.0.0.0` in a container);
+   - keep `SKILLHUB_MODE=mock` for public demos to avoid accidental cloud writes;
+   - `SKILLHUB_DIST` can point to the build output directory, which the BFF serves directly.
+4. This project does not include a real authentication implementation. Add authentication in `server/auth.mjs` or in front of the service before exposing it.
+
+## CLI
+
+```bash
+node bin/skillhub.mjs --help
+# or after npm link
+skillhub --help
+```
+
+| Command | Purpose |
 | --- | --- |
-| `SKILLHUB_ACCESS_KEY`、`SKILLHUB_SECRET_KEY` | 云端模式使用的访问密钥，使用临时凭据时同时设置 `SKILLHUB_SESSION_TOKEN` |
-| `SKILLHUB_ROLE_TRN` | 可选，设置后使用上述身份调用 AssumeRole |
-| `SKILLHUB_REGION`、`SKILLHUB_ENDPOINT` | 默认使用 `cn-beijing` 和 `https://agentkit.cn-beijing.volcengineapi.com`，切换地域时同步调整 |
-| `SKILLHUB_MODE` | 默认 `mock`。云端 `readonly` 禁止写入和私有包下载，`preview` 和 `admin` 均会写入真实资源 |
-| `HOST`、`PORT` | 默认监听 `127.0.0.1:4173` |
+| `skillhub search [query] [--source all\|square\|private] [--space <id>] [--limit N] [--json]` | Search Skill Square / private library / a specific space |
+| `skillhub show <skillId> [--version <v>] [--source square\|private] [--json]` | Show versions, quality/security status, and `SKILL.md` |
+| `skillhub install <skillId> [--version <v>] [--source square\|private] [--host claude-code] [--dir <path>] [--as <name>] [--force] [--json]` | Download, validate, and atomically install; `--source square` uses the FindSkill proxy |
+| `skillhub validate <zip\|dir> [--json]` | Strict local validation of a skill package |
+| `skillhub hosts` | Print installation directories for supported hosts |
+| `skillhub config set-url <url>` | Write `~/.config/skillhub/config.json` |
 
-**共享部署前请先接入企业身份认证和权限控制。** [认证示例](server/auth.mjs) 按进程配置分配角色，所有访问者共用服务端云身份。`x-skillhub-user` 仅用于展示，不能用来验证身份。请勿将带云凭据的示例服务直接暴露在公网。
+The CLI reads `SKILLHUB_URL` or `~/.config/skillhub/config.json`, defaulting to `http://127.0.0.1:4173`. Supported hosts: Claude Code, Trae, Codex, Cursor, OpenCode.
 
-## 示例提示词
+### Install Validation
 
-配置好 CLI 和配套 Skill 后，可以向 Agent 提问。
+- Built-in ZIP parser (`lib/zip.mjs`, `node:zlib` only): validates EOCD / central directory / local headers and CRC32, supports store/deflate only, rejects encryption and ZIP64, and limits archives to 2,000 entries, 20 MB per entry, and 50 MB total.
+- Path safety: rejects absolute paths, `..` / `.` segments, backslashes, NUL, duplicate entries, and Unix symlinks.
+- Content validation (`lib/skill.mjs`): requires `SKILL.md` at the root or in a single top-level directory, decodes UTF-8 fatally, requires valid `name` and non-empty `description` in frontmatter, requires at least 20 characters of body text, and rejects NUL/invalid UTF-8 in text files.
+- Atomic install: writes to a temporary sibling directory and renames it into place; overwriting preserves the old directory until the new one is ready and cleans up on failure.
 
-> 帮我在私有库里找到 release-notes-writer，查看 v2 的技能说明和检查报告，先不要安装。
+## BFF API
 
-## 效果展示
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/health` | Health check and current mode |
+| `GET` | `/api/meta` | Mode, role, credential mode, and stats |
+| `GET` | `/api/square` | Skill Square listing (paged/search) |
+| `GET` | `/api/square/:id` | Skill Square detail |
+| `GET` | `/api/square/:id/package` | Skill Square package download |
+| `GET` | `/api/skills` | Private skill listing |
+| `GET` | `/api/skills/:id` | Private skill detail (versions, quality, security report) |
+| `GET` | `/api/spaces` | Skill space listing |
+| `GET` | `/api/spaces/:id` | Skill space detail |
+| `POST` | `/api/skills` | Create a skill or import a package |
+| `POST` | `/api/skills/:id/versions` | Edit and create a new version |
+| `POST` | `/api/publish` | Publish a skill to spaces |
+| `POST` | `/api/skills/:id/security/retry` | Retry a security scan |
+| `GET` | `/api/download/:id/:version` | Get a download URL |
 
-在演示模式下，搜索结果显示最新版本 v3。指定 v2 安装后，打开 `demo-skills/release-notes-writer/SKILL.md` 即可核对版本。
+Write APIs are blocked server-side in `readonly` mode; `preview` / `admin` enable reads and writes — add authentication before exposing them.
+
+## Testing
+
+```bash
+npm test
+npm run typecheck
+npm run lint
+npm run format
+npm run build
+```
+
+Tests cover ZIP parsing and path safety, UTF-8 / frontmatter validation, atomic install, CLI subcommands, configuration defaults and mode validation, the Mock data read/write loop, security-report sanitization, and version confirmation logic.
+
+## Project Layout
 
 ```text
-release-notes-writer  (mock-release-notes)
-版本: v2  来源: private  状态: running
-描述: 根据提交记录与需求清单生成分组清晰的发布说明。
-质量检查: 通过
-安全扫描: succeeded
+server/            BFF (Node built-in http), OpenAPI client, credentials, auth and config
+src/               React + TypeScript + Vite frontend (including local Select component)
+lib/               Shared CLI libraries: zip.mjs / skill.mjs
+bin/skillhub.mjs   Companion CLI
+skills/skillhub/   Built-in Agent Skill
+tests/             node:test suites
+docs/              Architecture diagram and screenshot
+.github/workflows/ CI
 ```
 
-## 常见问题
+## Open Source Governance
 
-**配置凭据后为何仍显示演示数据？** 默认模式固定为 `mock`。显式设置 `SKILLHUB_MODE=readonly` 并重启服务，再核对地域和权限。
-
-**如何调试前端？** 保持服务运行，在另一个终端执行 `npm run dev`。Vite 默认把 API 请求转发到本机 4173 端口。
-
-**如何验证改动？** 在样例目录依次运行 `npm test`、`npx tsc --noEmit` 和 `npm run build`。
-
-## 代码许可
-
-本示例遵循仓库的 [Apache License 2.0](../../LICENSE)。配套 Agent Skill 的许可见其 [SKILL.md](skills/skillhub/SKILL.md)。
+- License: [MIT](LICENSE)
+- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Code of Conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- Security Policy: [SECURITY.md](SECURITY.md)
+- Contributor License Agreement: [CLA.md](CLA.md) (signed through the ByteDance CLA Assistant check)
+- External CI: GitHub Actions runs install, unit tests, typecheck, lint, format check, and build.

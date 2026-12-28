@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 

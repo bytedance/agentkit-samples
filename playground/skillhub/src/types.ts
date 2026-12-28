@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 export type AppMode = 'preview' | 'readonly' | 'admin' | 'mock' | 'unknown';
 
 export interface SkillSummary {

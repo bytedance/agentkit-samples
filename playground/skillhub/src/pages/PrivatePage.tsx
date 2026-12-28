@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { useMemo, useState } from 'react';
 import {
   ArrowDownUp,
@@ -12,6 +16,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { Select, SelectItem } from '../components/Select';
 import type { AppMode, SkillSummary } from '../types';
 import { isWritableMode } from '../utils';
 import { SkillCard } from '../components/SkillCard';
@@ -143,32 +148,32 @@ export function PrivatePage({
           <div className="filter-item">
             <Filter size={14} />
             <span className="kicker">STATUS</span>
-            <div className="select-wrap">
-              <select
+            <div className="skill-select-field">
+              <Select
                 value={status}
-                aria-label="筛选状态"
-                onChange={(event) => setStatus(event.currentTarget.value as StatusFilter)}
+                placeholder="全部状态"
+                onChange={(event) => setStatus(String(event.detail.value) as StatusFilter)}
               >
-                <option value="all">全部状态</option>
-                <option value="running">运行中 / 可用</option>
-                <option value="creating">创建中</option>
-                <option value="failed">失败</option>
-              </select>
+                <SelectItem value="all">全部状态</SelectItem>
+                <SelectItem value="running">运行中 / 可用</SelectItem>
+                <SelectItem value="creating">创建中</SelectItem>
+                <SelectItem value="failed">失败</SelectItem>
+              </Select>
             </div>
           </div>
           <div className="filter-item">
             <ArrowDownUp size={14} />
             <span className="kicker">SORT</span>
-            <div className="select-wrap">
-              <select
+            <div className="skill-select-field">
+              <Select
                 value={sort}
-                aria-label="排序方式"
-                onChange={(event) => setSort(event.currentTarget.value as SortKey)}
+                placeholder="最近更新"
+                onChange={(event) => setSort(String(event.detail.value) as SortKey)}
               >
-                <option value="updated">最近更新</option>
-                <option value="name">名称 A → Z</option>
-                <option value="versions">版本数最多</option>
-              </select>
+                <SelectItem value="updated">最近更新</SelectItem>
+                <SelectItem value="name">名称 A → Z</SelectItem>
+                <SelectItem value="versions">版本数最多</SelectItem>
+              </Select>
             </div>
           </div>
           <div className="view-switch" role="group" aria-label="视图切换">
@@ -196,7 +201,9 @@ export function PrivatePage({
         <div className="result-line">
           <div>
             {query ? (
-              <>搜索 <strong>“{query}”</strong> · </>
+              <>
+                搜索 <strong>“{query}”</strong> ·{' '}
+              </>
             ) : null}
             显示 <strong>{visible.length}</strong> / {total} 个私有技能
             {total !== allTotal ? <span className="sync-note">· 库内共 {allTotal} 个</span> : null}
@@ -215,7 +222,9 @@ export function PrivatePage({
           <Wrench size={22} />
           <h4>私有技能加载失败</h4>
           <p>{error}</p>
-          <button type="button" className="btn ghost" onClick={onRefresh}>重试</button>
+          <button type="button" className="btn ghost" onClick={onRefresh}>
+            重试
+          </button>
         </div>
       ) : visible.length === 0 ? (
         <div className="state-block">
@@ -254,7 +263,7 @@ export function PrivatePage({
         </div>
       ) : view === 'grid' ? (
         <div className="card-grid">
-          {visible.map((skill, i) => (
+          {visible.map((skill) => (
             <SkillCard
               key={skill.id}
               skill={skill}

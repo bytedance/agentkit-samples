@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import zlib from 'node:zlib';
 
 const EOCD_SIG = 0x06054b50;
@@ -105,7 +109,7 @@ export function readZip(buffer) {
 
     const isDir = rawName.endsWith('/');
     const mode = (extAttr >>> 16) & 0o170000;
-    if ((madeBy >> 8) === 3 && mode === 0o120000) throw new ZipError('BAD_PATH', `禁止符号链接: ${rawName}`);
+    if (madeBy >> 8 === 3 && mode === 0o120000) throw new ZipError('BAD_PATH', `禁止符号链接: ${rawName}`);
     if (isDir) {
       sanitizeEntryPath(rawName);
     } else {
@@ -156,14 +160,17 @@ export function writeZip(files, { method = 8 } = {}) {
   let totalBytes = 0;
   const now = new Date();
   const dosTime = ((now.getHours() & 0x1f) << 11) | ((now.getMinutes() & 0x3f) << 5) | ((now.getSeconds() >> 1) & 0x1f);
-  const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) | (((now.getMonth() + 1) & 0x0f) << 5) | (now.getDate() & 0x1f);
+  const dosDate =
+    (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) |
+    (((now.getMonth() + 1) & 0x0f) << 5) |
+    (now.getDate() & 0x1f);
   for (const [rawName, rawData] of entries) {
     const isDir = typeof rawName === 'string' && rawName.endsWith('/');
     const baseName = sanitizeEntryPath(rawName);
     const name = isDir ? `${baseName}/` : baseName;
     if (seen.has(name)) throw new ZipError('DUPLICATE', `重复条目: ${name}`);
     seen.add(name);
-    const data = isDir ? Buffer.alloc(0) : (Buffer.isBuffer(rawData) ? rawData : Buffer.from(rawData ?? ''));
+    const data = isDir ? Buffer.alloc(0) : Buffer.isBuffer(rawData) ? rawData : Buffer.from(rawData ?? '');
     if (data.length > MAX_ENTRY_BYTES) throw new ZipError('LIMIT', `条目过大: ${name}`);
     totalBytes += data.length;
     if (totalBytes > MAX_TOTAL_BYTES) throw new ZipError('LIMIT', 'ZIP 解压后总大小超过限制');
@@ -201,7 +208,7 @@ export function writeZip(files, { method = 8 } = {}) {
     central.writeUInt32LE(comp.length, 20);
     central.writeUInt32LE(data.length, 24);
     central.writeUInt16LE(nameBuf.length, 28);
-    central.writeUInt32LE(isDir ? (((0o040755 << 16) | 0x10) >>> 0) : ((0o100644 << 16) >>> 0), 38);
+    central.writeUInt32LE(isDir ? ((0o040755 << 16) | 0x10) >>> 0 : (0o100644 << 16) >>> 0, 38);
     central.writeUInt32LE(offset, 42);
     centralParts.push(central, nameBuf);
     offset += local.length + nameBuf.length + comp.length;

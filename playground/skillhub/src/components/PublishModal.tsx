@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -219,17 +223,38 @@ export function PublishModal({
         if (!space) continue;
         const spaceInvalidReason = spaceInvalidReasons.get(spid.trim());
         if (spaceInvalidReason) {
-          out.push({ skill, space, version, expectedVersion: null, change: 'invalid', invalidReason: spaceInvalidReason });
+          out.push({
+            skill,
+            space,
+            version,
+            expectedVersion: null,
+            change: 'invalid',
+            invalidReason: spaceInvalidReason,
+          });
           continue;
         }
         if (duplicateSkillIds.has(sid.trim())) {
-          out.push({ skill, space, version, expectedVersion: null, change: 'invalid', invalidReason: '存在重复的技能记录，绑定不明确' });
+          out.push({
+            skill,
+            space,
+            version,
+            expectedVersion: null,
+            change: 'invalid',
+            invalidReason: '存在重复的技能记录，绑定不明确',
+          });
           continue;
         }
         const existingBinding = existing.get(`${spid.trim()}::${sid.trim()}`);
         const prev = existingBinding?.version || '';
         if (existingBinding?.invalid) {
-          out.push({ skill, space, version, expectedVersion: null, change: 'invalid', invalidReason: existingBinding.reason });
+          out.push({
+            skill,
+            space,
+            version,
+            expectedVersion: null,
+            change: 'invalid',
+            invalidReason: existingBinding.reason,
+          });
           continue;
         }
         let change: 'new' | 'upgrade' | 'downgrade' | 'change' | 'same' = 'new';
@@ -417,11 +442,18 @@ export function PublishModal({
       <div className="picker-head">
         <div>
           <div className="eyebrow">01 · SKILLS</div>
-          <h4>选择技能 <span className="picker-count">{pickedSkills.length} 已选</span></h4>
+          <h4>
+            选择技能 <span className="picker-count">{pickedSkills.length} 已选</span>
+          </h4>
         </div>
         <div className="picker-search">
           <Search size={14} />
-          <input placeholder="搜索技能名称 / ID" value={skillQ} onChange={(e) => setSkillQ(e.target.value)} disabled={!writable} />
+          <input
+            placeholder="搜索技能名称 / ID"
+            value={skillQ}
+            onChange={(e) => setSkillQ(e.target.value)}
+            disabled={!writable}
+          />
         </div>
       </div>
       <div className="picker-list">
@@ -444,7 +476,9 @@ export function PublishModal({
               <span className="check-box">{checked ? <Check size={12} /> : null}</span>
               <span className="check-main">
                 <strong>{s.name}</strong>
-                <em>{s.id} · {version || '无可用版本'}</em>
+                <em>
+                  {s.id} · {version || '无可用版本'}
+                </em>
               </span>
               <span className="check-count">{versionCount ? `${versionCount} 版本` : '不可发布'}</span>
             </label>
@@ -460,11 +494,18 @@ export function PublishModal({
       <div className="picker-head">
         <div>
           <div className="eyebrow">02 · SKILL SPACES</div>
-          <h4>选择技能空间 <span className="picker-count">{pickedSpaces.length} 已选</span></h4>
+          <h4>
+            选择技能空间 <span className="picker-count">{pickedSpaces.length} 已选</span>
+          </h4>
         </div>
         <div className="picker-search">
           <Search size={14} />
-          <input placeholder="搜索空间名称 / ID" value={spaceQ} onChange={(e) => setSpaceQ(e.target.value)} disabled={!writable} />
+          <input
+            placeholder="搜索空间名称 / ID"
+            value={spaceQ}
+            onChange={(e) => setSpaceQ(e.target.value)}
+            disabled={!writable}
+          />
         </div>
       </div>
       <div className="picker-list">
@@ -472,11 +513,18 @@ export function PublishModal({
           const checked = pickedSpaces.includes(sp.id);
           return (
             <label key={sp.id} className={`check-row ${checked ? 'checked' : ''}`}>
-              <input type="checkbox" checked={checked} disabled={!writable || !dataReady} onChange={() => toggle(pickedSpaces, sp.id, setPickedSpaces)} />
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={!writable || !dataReady}
+                onChange={() => toggle(pickedSpaces, sp.id, setPickedSpaces)}
+              />
               <span className="check-box">{checked ? <Check size={12} /> : null}</span>
               <span className="check-main">
                 <strong>{sp.name}</strong>
-                <em>{sp.id} · {sp.description || '暂无描述'}</em>
+                <em>
+                  {sp.id} · {sp.description || '暂无描述'}
+                </em>
               </span>
               <span className="check-count">{sp.skillCount} 技能</span>
             </label>
@@ -495,7 +543,11 @@ export function PublishModal({
           <div>
             <div className="eyebrow">PUBLISH TO SPACES</div>
             <h2>发布技能</h2>
-            <p>{fixedSpace ? `选择私有技能，发布到「${fixedSpace.name}」。` : '按技能分发到多个空间，或按空间补齐多个技能。'}</p>
+            <p>
+              {fixedSpace
+                ? `选择私有技能，发布到「${fixedSpace.name}」。`
+                : '按技能分发到多个空间，或按空间补齐多个技能。'}
+            </p>
           </div>
           <button type="button" className="icon-btn large" aria-label="关闭" disabled={submitting} onClick={onClose}>
             <X size={18} />
@@ -564,7 +616,10 @@ export function PublishModal({
                       disabled={!writable}
                     >
                       <PackageCheck size={16} />
-                      <span><strong>技能 → 多空间</strong><em>先选技能，再选目标空间</em></span>
+                      <span>
+                        <strong>技能 → 多空间</strong>
+                        <em>先选技能，再选目标空间</em>
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -573,7 +628,10 @@ export function PublishModal({
                       disabled={!writable}
                     >
                       <Layers size={16} />
-                      <span><strong>空间 → 多技能</strong><em>先选空间，再补齐技能</em></span>
+                      <span>
+                        <strong>空间 → 多技能</strong>
+                        <em>先选空间，再补齐技能</em>
+                      </span>
                     </button>
                   </div>
 
@@ -623,7 +681,10 @@ export function PublishModal({
                   <span>变更</span>
                 </div>
                 {pairs.map((p) => (
-                  <div className={`change-row ${p.change === 'same' || p.change === 'invalid' ? 'muted' : ''}`} key={`${p.skill.id}-${p.space.id}`}>
+                  <div
+                    className={`change-row ${p.change === 'same' || p.change === 'invalid' ? 'muted' : ''}`}
+                    key={`${p.skill.id}-${p.space.id}`}
+                  >
                     <span className="change-skill">
                       <strong>{p.skill.name}</strong>
                       <em>{p.skill.id}</em>
@@ -678,7 +739,9 @@ export function PublishModal({
 
           {step === 3 && (
             <div className="receipt-panel">
-              <div className={`receipt-hero ${submitting ? 'running' : receipts.some((r) => r.status !== 'success') ? 'warn' : 'ok'}`}>
+              <div
+                className={`receipt-hero ${submitting ? 'running' : receipts.some((r) => r.status !== 'success') ? 'warn' : 'ok'}`}
+              >
                 {submitting ? <Loader2 size={22} className="spin" /> : <CheckCircle2 size={22} />}
                 <div>
                   <h3>
@@ -686,9 +749,7 @@ export function PublishModal({
                       ? `正在发布 ${actionable.length || pairs.length} 项…`
                       : `发布完成 · ${receipts.filter((r) => r.status === 'success').length} 成功 / ${receipts.filter((r) => r.status !== 'success').length} 失败`}
                   </h3>
-                  <p>
-                    每个「技能 × 空间」都会给出成功或失败原因。
-                  </p>
+                  <p>每个「技能 × 空间」都会给出成功或失败原因。</p>
                 </div>
               </div>
               <div className="receipt-list">
@@ -699,11 +760,11 @@ export function PublishModal({
                     </span>
                     <span className="receipt-main">
                       <strong>{skillById.get(r.skillId)?.name || r.skillId}</strong>
-                      <em>→ {spaceById.get(r.spaceId)?.name || r.spaceId} · {r.version}</em>
+                      <em>
+                        → {spaceById.get(r.spaceId)?.name || r.spaceId} · {r.version}
+                      </em>
                     </span>
-                    <span className={`receipt-status ${r.status}`}>
-                      {r.status === 'success' ? '成功' : '失败'}
-                    </span>
+                    <span className={`receipt-status ${r.status}`}>{r.status === 'success' ? '成功' : '失败'}</span>
                     {r.message ? <span className="receipt-msg">{r.message}</span> : null}
                   </div>
                 ))}
@@ -728,7 +789,9 @@ export function PublishModal({
           <div className="modal-foot-actions">
             {step === 1 && (
               <>
-                <button type="button" className="btn ghost" onClick={onClose}>取消</button>
+                <button type="button" className="btn ghost" onClick={onClose}>
+                  取消
+                </button>
                 <button
                   type="button"
                   className="btn primary"
@@ -750,7 +813,12 @@ export function PublishModal({
                 <button
                   type="button"
                   className="btn primary"
-                  disabled={!dataReady || !pairs.length || (actionable.length === 0 && pairs.length > 0) || !isWritableMode(mode)}
+                  disabled={
+                    !dataReady ||
+                    !pairs.length ||
+                    (actionable.length === 0 && pairs.length > 0) ||
+                    !isWritableMode(mode)
+                  }
                   onClick={runPublish}
                   title={!isWritableMode(mode) ? '只读模式或服务状态未知，写入已禁用' : ''}
                 >

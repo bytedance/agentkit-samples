@@ -1,12 +1,9 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { useState } from 'react';
-import {
-  ChevronLeft,
-  ChevronRight,
-  RefreshCw,
-  Search,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import type { AppMode, SkillSummary } from '../types';
 import { isWritableMode } from '../utils';
 import { SkillCard } from '../components/SkillCard';
@@ -84,7 +81,9 @@ export function SquarePage({
             <input
               type="search"
               value={input}
-              placeholder={fallback ? '搜索内置演示技能名称或关键词，回车提交' : '搜索 FindSkill 技能名称或关键词，回车提交'}
+              placeholder={
+                fallback ? '搜索内置演示技能名称或关键词，回车提交' : '搜索 FindSkill 技能名称或关键词，回车提交'
+              }
               onChange={(e) => setInput(e.target.value)}
             />
             {input ? (
@@ -104,12 +103,7 @@ export function SquarePage({
           <button type="submit" className="btn primary compact-btn">
             <Search size={15} /> 搜索
           </button>
-          <button
-            type="button"
-            className="btn outline compact-btn"
-            onClick={onRefresh}
-            disabled={refreshing}
-          >
+          <button type="button" className="btn outline compact-btn" onClick={onRefresh} disabled={refreshing}>
             <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
             {refreshing ? '刷新中' : '刷新'}
           </button>
@@ -142,13 +136,26 @@ export function SquarePage({
               <>
                 搜索 <strong>“{query}”</strong>{' '}
                 {fallback ? (
-                  <>命中 <strong>{total}</strong> 个内置演示技能</>
+                  <>
+                    命中 <strong>{total}</strong> 个内置演示技能
+                  </>
                 ) : totalEstimated ? (
-                  <>至少命中 <strong>{total}</strong> 个 FindSkill 技能（可能还有更多）</>
+                  <>
+                    至少命中 <strong>{total}</strong> 个 FindSkill 技能（可能还有更多）
+                  </>
                 ) : (
-                  <>命中 <strong>{total}</strong> 个 FindSkill 技能</>
+                  <>
+                    命中 <strong>{total}</strong> 个 FindSkill 技能
+                  </>
                 )}
-                <button type="button" className="text-link" onClick={() => { setInput(''); onClearQuery(); }}>
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={() => {
+                    setInput('');
+                    onClearQuery();
+                  }}
+                >
                   清除
                 </button>
               </>
@@ -186,14 +193,24 @@ export function SquarePage({
           <Sparkles size={22} />
           <h4>技能广场加载失败</h4>
           <p>{error}</p>
-          <button type="button" className="btn ghost" onClick={onRefresh}>重试</button>
+          <button type="button" className="btn ghost" onClick={onRefresh}>
+            重试
+          </button>
         </div>
       ) : (
         <>
           {items.length === 0 ? (
             <div className="state-block">
               <Search size={22} />
-              <h4>{fallback ? (query ? '没有找到匹配的内置演示技能' : '暂时没有可展示的内置演示技能') : (query ? '没有找到匹配的 FindSkill 技能' : '暂时没有可展示的 FindSkill 技能')}</h4>
+              <h4>
+                {fallback
+                  ? query
+                    ? '没有找到匹配的内置演示技能'
+                    : '暂时没有可展示的内置演示技能'
+                  : query
+                    ? '没有找到匹配的 FindSkill 技能'
+                    : '暂时没有可展示的 FindSkill 技能'}
+              </h4>
               <p>
                 {totalPages > 1
                   ? `当前第 ${page} / ${totalPages} 页没有可见结果，可翻到其他页继续查看。`
@@ -204,7 +221,14 @@ export function SquarePage({
                       : '技能广场当前没有返回可展示的公共技能，可稍后刷新重试。'}
               </p>
               {query ? (
-                <button type="button" className="btn ghost" onClick={() => { setInput(''); onClearQuery(); }}>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => {
+                    setInput('');
+                    onClearQuery();
+                  }}
+                >
                   查看全部
                 </button>
               ) : (
@@ -255,7 +279,6 @@ export function SquarePage({
           ) : null}
         </>
       )}
-
     </div>
   );
 }

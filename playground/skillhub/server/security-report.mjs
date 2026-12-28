@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 function asText(value, fallback = '') {
   return typeof value === 'string' ? value : fallback;
 }
@@ -55,7 +59,8 @@ export function sanitizeSecurityReport(secRes) {
   const totalValid = typeof raw.Total === 'number' && Number.isSafeInteger(raw.Total) && raw.Total >= 0;
   // 显式出现 ErrorCode:null 也视为结构异常；只有字段缺省才按 0 处理。
   const codeProvided = Object.prototype.hasOwnProperty.call(raw, 'ErrorCode');
-  const codeValid = !codeProvided || (typeof raw.ErrorCode === 'number' && Number.isSafeInteger(raw.ErrorCode) && raw.ErrorCode >= 0);
+  const codeValid =
+    !codeProvided || (typeof raw.ErrorCode === 'number' && Number.isSafeInteger(raw.ErrorCode) && raw.ErrorCode >= 0);
   // 保留原始 Data/Total/ErrorCode，避免把非法值改写成 0/[] 后被误判为“干净报告”。
   const report = {
     ErrorCode: codeProvided ? raw.ErrorCode : 0,
@@ -64,9 +69,7 @@ export function sanitizeSecurityReport(secRes) {
     Total: raw.Total,
   };
   const inconsistent =
-    totalValid &&
-    dataIsArray &&
-    ((raw.Total === 0 && raw.Data.length > 0) || raw.Data.length > raw.Total);
+    totalValid && dataIsArray && ((raw.Total === 0 && raw.Data.length > 0) || raw.Data.length > raw.Total);
   if (dataInvalid || !totalValid || !codeValid || inconsistent) {
     return {
       report,

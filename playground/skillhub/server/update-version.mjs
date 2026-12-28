@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { normalizeVersion } from '../lib/version.mjs';
 
 export { normalizeVersion };
@@ -31,7 +35,12 @@ export function parseSkillHistory(skill) {
   }
   let latest = '';
   const latestStatus = skill.LatestVersionStatus;
-  if (latestStatus && typeof latestStatus === 'object' && !Array.isArray(latestStatus) && Object.prototype.hasOwnProperty.call(latestStatus, 'Version')) {
+  if (
+    latestStatus &&
+    typeof latestStatus === 'object' &&
+    !Array.isArray(latestStatus) &&
+    Object.prototype.hasOwnProperty.call(latestStatus, 'Version')
+  ) {
     const latestRaw = latestStatus.Version;
     if (latestRaw === undefined || latestRaw === null || latestRaw === '') {
       return { ok: false, error: 'LatestVersionStatus.Version 为空或结构异常' };
@@ -208,10 +217,10 @@ export async function confirmUpdatedVersion(
     const reason = !standardBase
       ? `非标准版本号 ${base} 需要 UpdateSkill 返回本次版本号确认`
       : `UpdateSkill 未返回高于当前版本 ${base || '无'} 的新版本号${reported ? `（返回 ${reported}）` : ''}，无法确认本次更新归属`;
-    throw Object.assign(
-      new Error(`更新已提交，但未能确认新版本号（${reason}，未执行空间发布；请稍后刷新确认）`),
-      { status: 502, code: 'UPDATE_VERSION_UNCONFIRMED' },
-    );
+    throw Object.assign(new Error(`更新已提交，但未能确认新版本号（${reason}，未执行空间发布；请稍后刷新确认）`), {
+      status: 502,
+      code: 'UPDATE_VERSION_UNCONFIRMED',
+    });
   }
 
   let lastSeen = '';

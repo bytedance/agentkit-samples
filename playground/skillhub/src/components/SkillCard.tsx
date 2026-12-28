@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { Heart, Plus } from 'lucide-react';
 import type { SkillSummary } from '../types';
 import { formatDate, normalizeVersion, skillVisual } from '../utils';
@@ -13,7 +17,16 @@ interface Props {
   fallback?: boolean;
 }
 
-export function SkillCard({ skill, source, favorite, onFavorite, onOpen, onImport, importDisabled = false, fallback = false }: Props) {
+export function SkillCard({
+  skill,
+  source,
+  favorite,
+  onFavorite,
+  onOpen,
+  onImport,
+  importDisabled = false,
+  fallback = false,
+}: Props) {
   const name = typeof skill.name === 'string' && skill.name ? skill.name : '未命名技能';
   const description = typeof skill.description === 'string' ? skill.description : '';
   const { tone, Icon } = skillVisual(name, description);
@@ -24,12 +37,14 @@ export function SkillCard({ skill, source, favorite, onFavorite, onOpen, onImpor
     : typeof skill.latestStatus === 'string' && skill.latestStatus
       ? skill.latestStatus
       : 'unknown';
-  const versionCount = typeof skill.versionCount === 'number' && Number.isFinite(skill.versionCount) ? skill.versionCount : 0;
-  const sourceLabel = typeof skill.source === 'string' && skill.source
-    ? skill.source
-    : typeof skill.project === 'string' && skill.project
-      ? skill.project
-      : 'AgentKit';
+  const versionCount =
+    typeof skill.versionCount === 'number' && Number.isFinite(skill.versionCount) ? skill.versionCount : 0;
+  const sourceLabel =
+    typeof skill.source === 'string' && skill.source
+      ? skill.source
+      : typeof skill.project === 'string' && skill.project
+        ? skill.project
+        : 'AgentKit';
   const license = typeof skill.license === 'string' ? skill.license : '';
   const sourceType = typeof skill.sourceType === 'string' ? skill.sourceType : '';
   const keywords = typeof skill.keywords === 'string' ? skill.keywords : '';
@@ -54,7 +69,9 @@ export function SkillCard({ skill, source, favorite, onFavorite, onOpen, onImpor
           <Icon size={21} strokeWidth={1.8} />
         </div>
         <div className="skill-card-source">
-          <span className="kicker">{source === 'square' ? (fallback ? 'MOCK DEMO' : 'FINDSKILL') : skill.isPublic ? 'PUBLIC' : 'PRIVATE'}</span>
+          <span className="kicker">
+            {source === 'square' ? (fallback ? 'MOCK DEMO' : 'FINDSKILL') : skill.isPublic ? 'PUBLIC' : 'PRIVATE'}
+          </span>
           <span className="source-line">{sourceLabel}</span>
         </div>
         <button

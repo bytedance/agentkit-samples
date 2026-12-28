@@ -1,5 +1,15 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import crypto from 'node:crypto';
-import { assertFrontmatterFieldTypes, formatFrontmatterValue, MAX_SKILL_MD, parseFrontmatter, validateSkillFiles } from '../lib/skill.mjs';
+import {
+  assertFrontmatterFieldTypes,
+  formatFrontmatterValue,
+  MAX_SKILL_MD,
+  parseFrontmatter,
+  validateSkillFiles,
+} from '../lib/skill.mjs';
 import { normalizeVersion } from '../lib/version.mjs';
 import { readZip, writeZip } from '../lib/zip.mjs';
 
@@ -37,7 +47,9 @@ function locateSkillMd(files) {
 }
 
 function rewriteSkillMdMetadata(skillMd, { name, description, version } = {}) {
-  const normalized = String(skillMd ?? '').replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+  const normalized = String(skillMd ?? '')
+    .replace(/^\ufeff/, '')
+    .replace(/\r\n?/g, '\n');
   const allLines = normalized.split('\n');
   if (!/^---[ \t]*(?:#.*)?$/.test(allLines[0] || '')) {
     throw httpError(400, 'BAD_SKILL_MD', 'SKILL.md 必须以 --- frontmatter 开头');
@@ -394,7 +406,8 @@ function squareSummary(skill) {
 function privateSummary(skill) {
   const latest = skill.versions[0];
   const versions = skill.versions.map((item) => item.version);
-  const latestLicense = typeof latest?.license === 'string' ? latest.license : (typeof skill.license === 'string' ? skill.license : '');
+  const latestLicense =
+    typeof latest?.license === 'string' ? latest.license : typeof skill.license === 'string' ? skill.license : '';
   return {
     id: skill.id,
     name: skill.name,
@@ -406,7 +419,7 @@ function privateSummary(skill) {
     latestStatus: latest.status || 'running',
     updatedAt: latest.updatedAt,
     createdAt: skill.createdAt,
-    source: skill.source || 'SkillHub Mock',
+    source: skill.source || 'AgentKit SkillHub Mock',
     repoUrl: skill.repoUrl || '',
     license: latestLicense,
     icon: skill.icon || '',
@@ -418,7 +431,9 @@ function privateSummary(skill) {
 }
 
 function normalizeQuery(value) {
-  return String(value || '').trim().toLowerCase();
+  return String(value || '')
+    .trim()
+    .toLowerCase();
 }
 
 function matchesQuery(parts, q) {
@@ -678,7 +693,13 @@ export function createMockStore() {
     });
     const files = new Map([
       ['SKILL.md', Buffer.from(skillMd, 'utf8')],
-      ['references/guide.md', Buffer.from(`# ${item.name} 参考说明\n\n- 适用场景：${item.sourceType}\n- 关键词：${item.keywords}\n- 本文件用于演示技能包内的参考资料。\n`, 'utf8')],
+      [
+        'references/guide.md',
+        Buffer.from(
+          `# ${item.name} 参考说明\n\n- 适用场景：${item.sourceType}\n- 关键词：${item.keywords}\n- 本文件用于演示技能包内的参考资料。\n`,
+          'utf8',
+        ),
+      ],
     ]);
     return {
       ...item,
@@ -803,7 +824,8 @@ export function createMockStore() {
           description: '按严重级别审查代码变更，给出可执行的修改建议与测试缺口。',
           body: '## 使用步骤\n\n1. 阅读变更摘要与相关上下文，确认改动目标。\n2. 按正确性、安全、性能和可维护性逐项检查。\n3. 标注 P0/P1/P2 级别，并给出最小修改建议与缺失测试。\n\n## 输出要求\n\n按严重级别排序输出问题列表，每条包含位置、原因与建议。\n\n## 示例\n\n输入：一段异步写入代码 diff。\n输出：指出并发覆盖风险，并建议增加写入前版本校验。',
           extraFiles: {
-            'scripts/review.sh': '#!/usr/bin/env bash\nset -euo pipefail\n\n# 演示用审查脚本\nTARGET="${1:-.}"\necho "reviewing ${TARGET}"\n',
+            'scripts/review.sh':
+              '#!/usr/bin/env bash\nset -euo pipefail\n\n# 演示用审查脚本\nTARGET="${1:-.}"\necho "reviewing ${TARGET}"\n',
           },
           failedRules: [
             {
@@ -835,7 +857,8 @@ export function createMockStore() {
           description: '分析销售明细，识别增长驱动、异常波动与可跟进的机会。',
           body: '## 使用步骤\n\n1. 确认销售明细的字段口径与时间窗口。\n2. 按区域、产品与渠道拆分，定位增长贡献项。\n3. 标记异常波动并给出验证建议。\n\n## 输出要求\n\n输出核心指标、增长驱动、异常列表与三条跟进建议。',
           extraFiles: {
-            'references/metrics.md': '# 销售指标口径\n\n- GMV：成交金额，不含退款。\n- 转化率：成交客户数 / 有效线索数。\n',
+            'references/metrics.md':
+              '# 销售指标口径\n\n- GMV：成交金额，不含退款。\n- 转化率：成交客户数 / 有效线索数。\n',
           },
         },
       ],
@@ -873,7 +896,8 @@ export function createMockStore() {
           description: '检查依赖清单与许可证信息，标记高风险组件和升级优先级。',
           body: '## 使用步骤\n\n1. 读取依赖清单与锁文件，识别直接依赖与传递依赖。\n2. 核对已知风险、许可证与维护状态。\n3. 按影响范围和升级成本排出优先级。\n\n## 输出要求\n\n输出风险组件表、许可证提示与升级顺序。',
           extraFiles: {
-            'scripts/audit.sh': '#!/usr/bin/env bash\nset -euo pipefail\n\nTARGET="${1:-package.json}"\n# 演示脚本：直接拼接参数，安全扫描会给出提示\nbash -c "audit $TARGET"\n',
+            'scripts/audit.sh':
+              '#!/usr/bin/env bash\nset -euo pipefail\n\nTARGET="${1:-package.json}"\n# 演示脚本：直接拼接参数，安全扫描会给出提示\nbash -c "audit $TARGET"\n',
           },
           failedRules: [
             {
@@ -1113,11 +1137,16 @@ export function createMockStore() {
       const skillMdKey = locateSkillMd(nextFiles);
       validateSkillMap(nextFiles);
       const currentMd = String(skillMd || '').trim() || nextFiles.get(skillMdKey).toString('utf8');
-      const nextMd = rewriteSkillMdMetadata(currentMd, { name: finalName, description: finalDescription, version: 'v1' });
+      const nextMd = rewriteSkillMdMetadata(currentMd, {
+        name: finalName,
+        description: finalDescription,
+        version: 'v1',
+      });
       nextFiles.set(skillMdKey, Buffer.from(nextMd, 'utf8'));
       validateSkillMap(nextFiles);
       const requestedSpaces = normalizeSpaceIds(skillSpaces);
-      const normalizedLicense = (typeof license === 'string' ? license.trim() : '') || extractPackageLicense(nextMd, nextFiles);
+      const normalizedLicense =
+        (typeof license === 'string' ? license.trim() : '') || extractPackageLicense(nextMd, nextFiles);
       const id = uniqueSkillId(finalName);
       const now = Date.now();
       const version = buildVersionRecord({
@@ -1154,7 +1183,10 @@ export function createMockStore() {
       const size = Math.min(Math.max(Number(pageSize) || 24, 1), 48);
       const pageNumber = Math.max(Number(page) || 1, 1);
       const filtered = squareSkills.filter((skill) =>
-        matchesQuery([skill.name, skill.description, skill.id, skill.slug, skill.sourceType, skill.keywords, skill.source], q),
+        matchesQuery(
+          [skill.name, skill.description, skill.id, skill.slug, skill.sourceType, skill.keywords, skill.source],
+          q,
+        ),
       );
       const start = (pageNumber - 1) * size;
       const items = filtered.slice(start, start + size).map(squareSummary);
@@ -1245,9 +1277,7 @@ export function createMockStore() {
       if (!skill) throw httpError(404, 'SKILL_NOT_FOUND', `技能不存在: ${id}`);
       const requested = version ? normalizeVersion(version) : '';
       if (version && !requested) throw httpError(404, 'VERSION_NOT_FOUND', `版本不存在: ${version}`);
-      const selected = requested
-        ? skill.versions.find((item) => item.version === requested)
-        : skill.versions[0];
+      const selected = requested ? skill.versions.find((item) => item.version === requested) : skill.versions[0];
       if (!selected) throw httpError(404, 'VERSION_NOT_FOUND', `版本不存在: ${requested || version}`);
 
       const versionsInfo = skill.versions.map((entry) => ({
@@ -1258,7 +1288,9 @@ export function createMockStore() {
         description: entry.description,
         errorMessage: entry.errorMessage || '',
         spaces: spaces
-          .filter((space) => space.bindings.some((binding) => binding.skillId === id && binding.version === entry.version))
+          .filter((space) =>
+            space.bindings.some((binding) => binding.skillId === id && binding.version === entry.version),
+          )
           .map((space) => ({ spaceId: space.id, spaceName: space.name, version: entry.version })),
       }));
 
@@ -1275,9 +1307,12 @@ export function createMockStore() {
         });
 
       const summary = privateSummary(skill);
-      const selectedLicense = typeof selected.license === 'string'
-        ? selected.license
-        : (typeof skill.license === 'string' ? skill.license : '');
+      const selectedLicense =
+        typeof selected.license === 'string'
+          ? selected.license
+          : typeof skill.license === 'string'
+            ? skill.license
+            : '';
       return {
         ...summary,
         license: selectedLicense,
@@ -1461,7 +1496,10 @@ export function createMockStore() {
         if (existing) {
           return { Id: existing.id, IdempotentId: existing.id, name: existing.name, description: existing.description };
         }
-        name = sanitizeCloudSkillName(name || square.name, `findskill-${squareId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`);
+        name = sanitizeCloudSkillName(
+          name || square.name,
+          `findskill-${squareId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        );
         description = description || square.description;
         const squareVersion = square.versions[0];
         files = cloneFiles(squareVersion.files);
@@ -1472,7 +1510,8 @@ export function createMockStore() {
         files.set(skillMdKey, Buffer.from(skillMd, 'utf8'));
         validateSkillMap(files);
         importedFrom = squareId;
-        license = extractPackageLicense(skillMd, files) || (typeof square.license === 'string' ? square.license.trim() : '');
+        license =
+          extractPackageLicense(skillMd, files) || (typeof square.license === 'string' ? square.license.trim() : '');
       } else if (source === 'write' || (!source && body.skillMd)) {
         const rawMd = String(body.skillMd || '');
         validateRawFrontmatterTypes(rawMd);
@@ -1537,7 +1576,7 @@ export function createMockStore() {
         name,
         description,
         status: 'running',
-        source: importedFrom ? 'FindSkill Mock' : 'SkillHub Mock',
+        source: importedFrom ? 'FindSkill Mock' : 'AgentKit SkillHub Mock',
         repoUrl: '',
         license,
         icon: '',
@@ -1577,7 +1616,10 @@ export function createMockStore() {
         }
         expectedSpaceVersions = new Map();
         for (const spaceId of requestedSpaces) {
-          if (!normalizedProvided.has(spaceId) || (normalizedProvided.get(spaceId) !== null && typeof normalizedProvided.get(spaceId) !== 'string')) {
+          if (
+            !normalizedProvided.has(spaceId) ||
+            (normalizedProvided.get(spaceId) !== null && typeof normalizedProvided.get(spaceId) !== 'string')
+          ) {
             throw httpError(400, 'BAD_REQUEST', `缺少空间 ${spaceId} 的期望绑定版本（已确认未绑定请传 null）`);
           }
           const rawExpected = normalizedProvided.get(spaceId);
@@ -1585,7 +1627,8 @@ export function createMockStore() {
             expectedSpaceVersions.set(spaceId, null);
           } else {
             const trimmed = rawExpected.trim();
-            if (!trimmed) throw httpError(400, 'BAD_REQUEST', `空间 ${spaceId} 的期望绑定版本不能为空串，已确认未绑定请传 null`);
+            if (!trimmed)
+              throw httpError(400, 'BAD_REQUEST', `空间 ${spaceId} 的期望绑定版本不能为空串，已确认未绑定请传 null`);
             const normalized = normalizeVersion(trimmed);
             if (!normalized) throw httpError(400, 'BAD_REQUEST', `空间 ${spaceId} 的期望绑定版本非法`);
             expectedSpaceVersions.set(spaceId, normalized);
@@ -1603,9 +1646,7 @@ export function createMockStore() {
           expectedSpaceVersions.set(spaceId, getBinding(spaceId, id) || null);
         }
       }
-      let description = body.description !== undefined
-        ? preserveText(body.description)
-        : skill.description;
+      let description = body.description !== undefined ? preserveText(body.description) : skill.description;
       const source = asText(body.source).trim();
       let nextFiles;
       let nextSkillMd;
@@ -1629,9 +1670,10 @@ export function createMockStore() {
         }
         const provisional = rewriteSkillMdMetadata(nextRaw, { name: skill.name, description });
         validateSkillMap(new Map([['SKILL.md', Buffer.from(provisional, 'utf8')]]));
-        unchanged = baseVersion.version === current.version
-          && nextRaw.trim() === currentMd.trim()
-          && description === skill.description;
+        unchanged =
+          baseVersion.version === current.version &&
+          nextRaw.trim() === currentMd.trim() &&
+          description === skill.description;
         if (unchanged) {
           return { id, version: current.version, unchanged: true, publishedTo: [], publishError: '' };
         }
@@ -1642,9 +1684,16 @@ export function createMockStore() {
         nextFiles = files;
       } else if (source === 'zip' || body.zipBase64) {
         const zipBuffer = decodeSkillZipBase64(body.zipBase64 || body.zipFile);
-        const comparable = buildSkillPackageFromZip(zipBuffer, { name: skill.name, description, version: current.version });
-        const sameFiles = comparable.files.size === current.files.size
-          && [...comparable.files.entries()].every(([name, data]) => current.files.has(name) && Buffer.compare(current.files.get(name), data) === 0);
+        const comparable = buildSkillPackageFromZip(zipBuffer, {
+          name: skill.name,
+          description,
+          version: current.version,
+        });
+        const sameFiles =
+          comparable.files.size === current.files.size &&
+          [...comparable.files.entries()].every(
+            ([name, data]) => current.files.has(name) && Buffer.compare(current.files.get(name), data) === 0,
+          );
         unchanged = sameFiles && description === skill.description;
         if (unchanged) {
           return { id, version: current.version, unchanged: true, publishedTo: [], publishError: '' };
@@ -1696,7 +1745,9 @@ export function createMockStore() {
             const currentBinding = getBinding(spaceId, id) || null;
             const expected = expectedSpaceVersions.get(spaceId) ?? null;
             if (currentBinding !== expected) {
-              publishErrors.push(`${spaceId}：空间当前绑定已变化（核对时为 ${expected || '未绑定'}，当前为 ${currentBinding || '未绑定'}），未发布，请刷新后重新核对`);
+              publishErrors.push(
+                `${spaceId}：空间当前绑定已变化（核对时为 ${expected || '未绑定'}，当前为 ${currentBinding || '未绑定'}），未发布，请刷新后重新核对`,
+              );
               continue;
             }
           }

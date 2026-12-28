@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Heart, RotateCcw, Trash2 } from 'lucide-react';
 import type { FavoriteItem } from '../types';
@@ -16,10 +20,7 @@ interface Props {
 export function FavoritesPage({ items, loadError, onOpen, onRemove, onReset }: Props) {
   const [filter, setFilter] = useState<SourceFilter>('all');
 
-  const visible = useMemo(
-    () => items.filter((f) => filter === 'all' || f.source === filter),
-    [items, filter],
-  );
+  const visible = useMemo(() => items.filter((f) => filter === 'all' || f.source === filter), [items, filter]);
   const squareCount = items.filter((f) => f.source === 'square').length;
   const privateCount = items.filter((f) => f.source === 'private').length;
 
@@ -61,11 +62,13 @@ export function FavoritesPage({ items, loadError, onOpen, onRemove, onReset }: P
         <>
           <div className="control-bar">
             <div className="segmented wide">
-              {([
-                ['all', `全部 ${items.length}`],
-                ['square', `技能广场 ${squareCount}`],
-                ['private', `私有技能 ${privateCount}`],
-              ] as Array<[SourceFilter, string]>).map(([key, label]) => (
+              {(
+                [
+                  ['all', `全部 ${items.length}`],
+                  ['square', `技能广场 ${squareCount}`],
+                  ['private', `私有技能 ${privateCount}`],
+                ] as Array<[SourceFilter, string]>
+              ).map(([key, label]) => (
                 <button
                   key={key}
                   type="button"

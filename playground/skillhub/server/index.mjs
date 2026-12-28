@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -8,8 +12,20 @@ import { loadConfig } from './config.mjs';
 import { createMockStore } from './mock.mjs';
 import { sanitizeSecurityReport } from './security-report.mjs';
 import { readZip, writeZip } from '../lib/zip.mjs';
-import { assertFrontmatterFieldTypes, formatFrontmatterValue, MAX_SKILL_MD, parseFrontmatter, parseRulePassed, validateSkillFiles } from '../lib/skill.mjs';
-import { confirmUpdatedVersion, normalizeVersion, parseReadableSkillHistory, parseSkillHistory } from './update-version.mjs';
+import {
+  assertFrontmatterFieldTypes,
+  formatFrontmatterValue,
+  MAX_SKILL_MD,
+  parseFrontmatter,
+  parseRulePassed,
+  validateSkillFiles,
+} from '../lib/skill.mjs';
+import {
+  confirmUpdatedVersion,
+  normalizeVersion,
+  parseReadableSkillHistory,
+  parseSkillHistory,
+} from './update-version.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -76,7 +92,10 @@ function mapSkill(item, { forcePublic = false } = {}) {
   }
   // 显式 latest（含空串/null）结构非法时标记异常并禁用发布，不能退回旧历史；只有未提供 latest 字段时才相信 Versions 首项。
   const latestStatusProvided = sourceItem.LatestVersionStatus !== undefined && sourceItem.LatestVersionStatus !== null;
-  const latestStatusIsObject = latestStatusProvided && typeof sourceItem.LatestVersionStatus === 'object' && !Array.isArray(sourceItem.LatestVersionStatus);
+  const latestStatusIsObject =
+    latestStatusProvided &&
+    typeof sourceItem.LatestVersionStatus === 'object' &&
+    !Array.isArray(sourceItem.LatestVersionStatus);
   const hasLatestVersionField = latestStatusIsObject && Object.prototype.hasOwnProperty.call(latest, 'Version');
   let latestVersion = '';
   let latestVersionInvalid = false;
@@ -160,9 +179,9 @@ function mapSpace(item) {
       else seenSkillIds.add(skillId);
     }
   }
-  const members = relations.map(mapSpaceMember).map((member) =>
-    duplicateSkillIds.has(member.skillId) ? { ...member, versionInvalid: true } : member,
-  );
+  const members = relations
+    .map(mapSpaceMember)
+    .map((member) => (duplicateSkillIds.has(member.skillId) ? { ...member, versionInvalid: true } : member));
   return {
     id: asText(sourceItem.Id).trim(),
     name: asText(sourceItem.Name) || '未命名空间',
@@ -178,13 +197,22 @@ function mapSpace(item) {
 }
 
 function normalizeQuery(value) {
-  return String(value || '').trim().toLowerCase();
+  return String(value || '')
+    .trim()
+    .toLowerCase();
 }
 
 function matchesQuery(skill, q) {
   const needle = normalizeQuery(q);
   if (!needle) return true;
-  const haystack = [skill.name, skill.description, skill.id, skill.source, ...(skill.tags || []), ...(skill.customTags || [])]
+  const haystack = [
+    skill.name,
+    skill.description,
+    skill.id,
+    skill.source,
+    ...(skill.tags || []),
+    ...(skill.customTags || []),
+  ]
     .join(' ')
     .toLowerCase();
   return needle.split(/\s+/).every((word) => haystack.includes(word));
@@ -229,7 +257,10 @@ async function fetchFindSkillJson(url) {
       signal: AbortSignal.timeout(20000),
     });
   } catch (error) {
-    throw Object.assign(new Error(`FindSkill 接口不可达: ${error.message}`), { status: 502, code: 'FINDSKILL_UNAVAILABLE' });
+    throw Object.assign(new Error(`FindSkill 接口不可达: ${error.message}`), {
+      status: 502,
+      code: 'FINDSKILL_UNAVAILABLE',
+    });
   }
   if (!response.ok) {
     const upstreamStatus = response.status;
@@ -250,9 +281,11 @@ async function fetchFindSkillJson(url) {
     throw Object.assign(new Error('FindSkill 返回非对象响应'), { status: 502, code: 'FINDSKILL_BAD_RESPONSE' });
   }
   const errorObj =
-    asObject(data.Error) && Object.keys(asObject(data.Error)).length ? asObject(data.Error) :
-    asObject(data.error) && Object.keys(asObject(data.error)).length ? asObject(data.error) :
-    asObject(asObject(data.ResponseMetadata).Error);
+    asObject(data.Error) && Object.keys(asObject(data.Error)).length
+      ? asObject(data.Error)
+      : asObject(data.error) && Object.keys(asObject(data.error)).length
+        ? asObject(data.error)
+        : asObject(asObject(data.ResponseMetadata).Error);
   if (errorObj && Object.keys(errorObj).length) {
     const code = asText(errorObj.Code) || asText(errorObj.code);
     const message = asText(errorObj.Message) || asText(errorObj.message) || 'FindSkill 返回错误对象';
@@ -265,10 +298,7 @@ async function fetchFindSkillJson(url) {
   // 兼容部分上游在 HTTP 200 里混入错误字段的响应：显式非零 ErrorCode / Code 必须视为错误，
   // 否则 /api/square 会把它当成空列表，无法触发内置数据回退。
   const hasExplicitErrorCode = (value) =>
-    value !== undefined &&
-    value !== null &&
-    String(value).trim() !== '' &&
-    String(value).trim() !== '0';
+    value !== undefined && value !== null && String(value).trim() !== '' && String(value).trim() !== '0';
   if (Object.prototype.hasOwnProperty.call(data, 'ErrorCode') && hasExplicitErrorCode(data.ErrorCode)) {
     const code = String(data.ErrorCode);
     const message = asText(data.Message) || asText(data.ErrMsg) || 'FindSkill 返回错误码';
@@ -318,7 +348,10 @@ async function fetchSquare({ q = '', page = 1, pageSize = 24, refresh = false })
       });
       const data = await fetchFindSkillJson(`${config.findSkillBaseUrl}/v1/skills?${params}`);
       if (!Array.isArray(data.Skills)) {
-        throw Object.assign(new Error('FindSkill 响应缺少 Skills 数组'), { status: 502, code: 'FINDSKILL_BAD_RESPONSE' });
+        throw Object.assign(new Error('FindSkill 响应缺少 Skills 数组'), {
+          status: 502,
+          code: 'FINDSKILL_BAD_RESPONSE',
+        });
       }
       const rawSkills = data.Skills;
       const items = rawSkills.filter((s) => !s.Banned).map(mapFindSkill);
@@ -351,16 +384,21 @@ async function fetchFindSkillZip(id) {
   return cached(`square-zip:${id}`, 120_000, async () => {
     let response;
     try {
-      response = await fetch(
-        `${config.findSkillBaseUrl}/v1/skills/by-id/${encodeURIComponent(id)}/download`,
-        { signal: AbortSignal.timeout(30000) },
-      );
+      response = await fetch(`${config.findSkillBaseUrl}/v1/skills/by-id/${encodeURIComponent(id)}/download`, {
+        signal: AbortSignal.timeout(30000),
+      });
     } catch (error) {
-      throw Object.assign(new Error(`FindSkill 技能包下载失败: ${error.message}`), { status: 502, code: 'FINDSKILL_UNAVAILABLE' });
+      throw Object.assign(new Error(`FindSkill 技能包下载失败: ${error.message}`), {
+        status: 502,
+        code: 'FINDSKILL_UNAVAILABLE',
+      });
     }
     if (!response.ok) {
       if (response.status === 404) {
-        throw Object.assign(new Error(`FindSkill 技能包不存在（HTTP ${response.status}）`), { status: 404, code: 'FINDSKILL_NOT_FOUND' });
+        throw Object.assign(new Error(`FindSkill 技能包不存在（HTTP ${response.status}）`), {
+          status: 404,
+          code: 'FINDSKILL_NOT_FOUND',
+        });
       }
       throw Object.assign(new Error(`FindSkill 技能包下载失败（HTTP ${response.status}）`), {
         status: 502,
@@ -374,7 +412,10 @@ async function fetchFindSkillZip(id) {
       throw Object.assign(new Error('FindSkill 技能包超过 30MB 限制'), { status: 413, code: 'FINDSKILL_TOO_LARGE' });
     }
     if (buf.length < 2 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
-      throw Object.assign(new Error('FindSkill 技能包响应不是有效 ZIP'), { status: 502, code: 'FINDSKILL_BAD_PACKAGE' });
+      throw Object.assign(new Error('FindSkill 技能包响应不是有效 ZIP'), {
+        status: 502,
+        code: 'FINDSKILL_BAD_PACKAGE',
+      });
     }
     return buf;
   });
@@ -399,12 +440,16 @@ function extractFindSkillFiles(buf) {
     const any = [...files.keys()].find((k) => k.endsWith('SKILL.md'));
     if (any) skillMdKey = any;
   }
-  if (!skillMdKey) throw Object.assign(new Error('FindSkill 技能包中缺少 SKILL.md'), { status: 502, code: 'FINDSKILL_BAD_PACKAGE' });
+  if (!skillMdKey)
+    throw Object.assign(new Error('FindSkill 技能包中缺少 SKILL.md'), { status: 502, code: 'FINDSKILL_BAD_PACKAGE' });
   let skillMd = '';
   try {
     skillMd = new TextDecoder('utf-8', { fatal: true }).decode(files.get(skillMdKey));
   } catch {
-    throw Object.assign(new Error('FindSkill SKILL.md 不是有效的 UTF-8'), { status: 502, code: 'FINDSKILL_BAD_PACKAGE' });
+    throw Object.assign(new Error('FindSkill SKILL.md 不是有效的 UTF-8'), {
+      status: 502,
+      code: 'FINDSKILL_BAD_PACKAGE',
+    });
   }
   let meta = {};
   let metaKey = files.has('_meta.json') ? '_meta.json' : '';
@@ -447,30 +492,32 @@ async function fetchFindSkillDetail(id) {
   const metaSlug = asText(meta.slug);
   const metaDisplayName = asText(meta.displayName);
   const latestMeta = asObject(meta.latest);
-  const base = listItem ? mapFindSkill(listItem) : {
-    id,
-    name: fmName || metaSlug || id,
-    description: '',
-    status: 'running',
-    versions: [],
-    latestVersion: '',
-    latestStatus: 'running',
-    updatedAt: finiteNumber(latestMeta.publishedAt, 0),
-    createdAt: finiteNumber(latestMeta.publishedAt, 0),
-    source: asText(meta.owner) || fmField('author') || fmField('owner') || 'FindSkill',
-    repoUrl: '',
-    license: '',
-    icon: '',
-    isPublic: true,
-    project: 'FindSkill',
-    digest: '',
-    versionCount: 0,
-    slug: fmName || metaSlug || '',
-    sourceType: fmField('category') || '',
-    keywords: fmField('category') || '',
-    downloads: 0,
-    displayDescription: '',
-  };
+  const base = listItem
+    ? mapFindSkill(listItem)
+    : {
+        id,
+        name: fmName || metaSlug || id,
+        description: '',
+        status: 'running',
+        versions: [],
+        latestVersion: '',
+        latestStatus: 'running',
+        updatedAt: finiteNumber(latestMeta.publishedAt, 0),
+        createdAt: finiteNumber(latestMeta.publishedAt, 0),
+        source: asText(meta.owner) || fmField('author') || fmField('owner') || 'FindSkill',
+        repoUrl: '',
+        license: '',
+        icon: '',
+        isPublic: true,
+        project: 'FindSkill',
+        digest: '',
+        versionCount: 0,
+        slug: fmName || metaSlug || '',
+        sourceType: fmField('category') || '',
+        keywords: fmField('category') || '',
+        downloads: 0,
+        displayDescription: '',
+      };
   if (!base.name && fmName) base.name = fmName;
   if (!base.description && fmDescription) base.description = fmDescription;
   if (!base.license && fmField('license')) base.license = fmField('license');
@@ -568,16 +615,13 @@ async function listAllPages(action, params = {}, { pageSize = 100, maxPages = 10
     if (!batch.length || batch.length < pageSize) break;
     if (total && items.length >= total) break;
     if (page === maxPages) {
-      throw Object.assign(
-        new Error(`${action} 返回条目超过分页上限（${maxPages * pageSize}），拒绝静默截断`),
-        {
-          status: 502,
-          code: 'LIST_TRUNCATED',
-          partialItems: items,
-          partialTotal: total || items.length,
-          truncated: true,
-        },
-      );
+      throw Object.assign(new Error(`${action} 返回条目超过分页上限（${maxPages * pageSize}），拒绝静默截断`), {
+        status: 502,
+        code: 'LIST_TRUNCATED',
+        partialItems: items,
+        partialTotal: total || items.length,
+        truncated: true,
+      });
     }
   }
   return { items, total: total || items.length };
@@ -676,10 +720,10 @@ async function fetchSkillDetail(id, version) {
   const versions = history.versions;
   const requestedVersion = version ? normalizeVersion(version) : '';
   if (history.latestInvalid && !requestedVersion) {
-    throw Object.assign(
-      new Error('无法确定技能最新版本，请使用 --version 显式指定版本后查看或安装'),
-      { status: 409, code: 'LATEST_VERSION_UNKNOWN' },
-    );
+    throw Object.assign(new Error('无法确定技能最新版本，请使用 --version 显式指定版本后查看或安装'), {
+      status: 409,
+      code: 'LATEST_VERSION_UNKNOWN',
+    });
   }
   if (version && !requestedVersion) {
     throw Object.assign(new Error(`版本不存在: ${version}`), { status: 404, code: 'VERSION_NOT_FOUND' });
@@ -802,8 +846,20 @@ async function fetchSkillDetail(id, version) {
                 filename: asText(d.Filename),
                 range: hasRange
                   ? {
-                      start: Number.isFinite(Number(range.Start ?? range.start)) && range.Start !== null && range.Start !== undefined ? Number(range.Start ?? range.start) : (Number.isFinite(Number(range.start)) ? Number(range.start) : null),
-                      end: Number.isFinite(Number(range.End ?? range.end)) && range.End !== null && range.End !== undefined ? Number(range.End ?? range.end) : (Number.isFinite(Number(range.end)) ? Number(range.end) : null),
+                      start:
+                        Number.isFinite(Number(range.Start ?? range.start)) &&
+                        range.Start !== null &&
+                        range.Start !== undefined
+                          ? Number(range.Start ?? range.start)
+                          : Number.isFinite(Number(range.start))
+                            ? Number(range.start)
+                            : null,
+                      end:
+                        Number.isFinite(Number(range.End ?? range.end)) && range.End !== null && range.End !== undefined
+                          ? Number(range.End ?? range.end)
+                          : Number.isFinite(Number(range.end))
+                            ? Number(range.end)
+                            : null,
                     }
                   : null,
               };
@@ -944,7 +1000,6 @@ async function fetchSpaceDetail(id) {
   return mapSpace({ ...asObject(spaceRes), Relations: relations });
 }
 
-
 const MAX_SKILL_PACKAGE_BYTES = 20 * 1024 * 1024;
 
 function httpBadRequest(code, message) {
@@ -979,7 +1034,9 @@ function validateRawFrontmatterTypes(skillMd) {
 }
 
 function rewriteSkillMdMetadata(skillMd, { name, description }) {
-  const normalized = String(skillMd ?? '').replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+  const normalized = String(skillMd ?? '')
+    .replace(/^\ufeff/, '')
+    .replace(/\r\n?/g, '\n');
   const allLines = normalized.split('\n');
   if (!/^---[ \t]*(?:#.*)?$/.test(allLines[0] || '')) {
     throw httpBadRequest('BAD_SKILL_MD', 'SKILL.md 必须以 --- frontmatter 开头');
@@ -1121,10 +1178,16 @@ async function uploadSkillZipToTos({ name, projectName, zipBuffer }) {
       signal: AbortSignal.timeout(60000),
     });
   } catch (error) {
-    throw Object.assign(new Error(`上传技能包到 TOS 失败: ${error.message}`), { status: 502, code: 'TOS_UPLOAD_FAILED' });
+    throw Object.assign(new Error(`上传技能包到 TOS 失败: ${error.message}`), {
+      status: 502,
+      code: 'TOS_UPLOAD_FAILED',
+    });
   }
   if (!uploaded.ok) {
-    throw Object.assign(new Error(`上传技能包到 TOS 失败（HTTP ${uploaded.status}）`), { status: 502, code: 'TOS_UPLOAD_FAILED' });
+    throw Object.assign(new Error(`上传技能包到 TOS 失败（HTTP ${uploaded.status}）`), {
+      status: 502,
+      code: 'TOS_UPLOAD_FAILED',
+    });
   }
   return temp.TosUrl;
 }
@@ -1132,15 +1195,22 @@ async function uploadSkillZipToTos({ name, projectName, zipBuffer }) {
 async function fetchSkillPackageZip(id, version) {
   const dl = await client.call('GenDownloadUrl', { SkillId: id, SkillVersion: version });
   const signedUrl = dl.SignedUrl || dl.signedUrl || dl.url;
-  if (!signedUrl) throw Object.assign(new Error('未获取到技能包下载地址'), { status: 502, code: 'DOWNLOAD_URL_FAILED' });
+  if (!signedUrl)
+    throw Object.assign(new Error('未获取到技能包下载地址'), { status: 502, code: 'DOWNLOAD_URL_FAILED' });
   let response;
   try {
     response = await fetch(signedUrl, { signal: AbortSignal.timeout(30000) });
   } catch (error) {
-    throw Object.assign(new Error(`下载当前技能包失败: ${error.message}`), { status: 502, code: 'SKILL_PACKAGE_DOWNLOAD_FAILED' });
+    throw Object.assign(new Error(`下载当前技能包失败: ${error.message}`), {
+      status: 502,
+      code: 'SKILL_PACKAGE_DOWNLOAD_FAILED',
+    });
   }
   if (!response.ok) {
-    throw Object.assign(new Error(`下载当前技能包失败（HTTP ${response.status}）`), { status: 502, code: 'SKILL_PACKAGE_DOWNLOAD_FAILED' });
+    throw Object.assign(new Error(`下载当前技能包失败（HTTP ${response.status}）`), {
+      status: 502,
+      code: 'SKILL_PACKAGE_DOWNLOAD_FAILED',
+    });
   }
   const buf = Buffer.from(await response.arrayBuffer());
   if (buf.length > MAX_SKILL_PACKAGE_BYTES) {
@@ -1372,10 +1442,20 @@ async function handleMockApi(req, res, url, user) {
         projectName: String(body.projectName || '').trim() || 'default',
         skillSpaces: normalizeSpaceIds(body.skillSpaces),
       });
-      return sendJson(res, 200, { ...result, id: result.Id || result.IdempotentId || '', name: result.name, description: result.description });
+      return sendJson(res, 200, {
+        ...result,
+        id: result.Id || result.IdempotentId || '',
+        name: result.name,
+        description: result.description,
+      });
     }
     const result = mockStore.createSkill(body);
-    return sendJson(res, 200, { ...result, id: result.Id || result.IdempotentId || '', name: result.name, description: result.description });
+    return sendJson(res, 200, {
+      ...result,
+      id: result.Id || result.IdempotentId || '',
+      name: result.name,
+      description: result.description,
+    });
   }
 
   const skillVersionsMatch = pathname.match(/^\/api\/skills\/([^/]+)\/versions$/);
@@ -1410,7 +1490,6 @@ async function handleMockApi(req, res, url, user) {
 
   return sendError(res, 404, 'NOT_FOUND', '接口不存在');
 }
-
 
 let publishChain = Promise.resolve();
 function serializePublish(task) {
@@ -1741,7 +1820,12 @@ async function handleApi(req, res, url) {
   if (!isAllowedRead(method, pathname) && rejectIfWriteBlocked(res, user)) return;
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: config.mode, service: config.cloud.service, region: config.cloud.region });
+    return sendJson(res, 200, {
+      ok: true,
+      mode: config.mode,
+      service: config.cloud.service,
+      region: config.cloud.region,
+    });
   }
 
   if (method === 'GET' && pathname === '/api/meta') {
@@ -1866,9 +1950,7 @@ async function handleApi(req, res, url) {
       return sendError(res, 400, 'BAD_REQUEST', '需要提供有效的技能、版本与目标空间');
     }
     const sortReceipts = (items) =>
-      [...items]
-        .sort((a, b) => a.order - b.order)
-        .map(({ order: _order, ...receipt }) => receipt);
+      [...items].sort((a, b) => a.order - b.order).map(({ order: _order, ...receipt }) => receipt);
     if (!parsed.pairs.length) {
       return sendJson(res, 200, { receipts: sortReceipts(parsed.invalidReceipts) });
     }
@@ -1904,7 +1986,12 @@ async function handleApi(req, res, url) {
       const fm = parseFrontmatterData(extracted.skillMd);
       const fmName = trimText(fm.name);
       const fmDesc = preserveText(fm.description);
-      name = sanitizeCloudSkillName(name || fmName || asText(extracted.meta.slug), `findskill-${String(body.squareId).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`);
+      name = sanitizeCloudSkillName(
+        name || fmName || asText(extracted.meta.slug),
+        `findskill-${String(body.squareId)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')}`,
+      );
       description = description || fmDesc || asText(extracted.meta.displayName) || name;
       packageBuffer = buildSkillPackageFromZip(zip, { name, description });
     } else if (source === 'write' || (!source && body.skillMd)) {
@@ -1992,7 +2079,10 @@ async function handleApi(req, res, url) {
           normalizedProvided.set(key, rawValue);
         }
         for (const spaceId of spaces) {
-          if (!normalizedProvided.has(spaceId) || (normalizedProvided.get(spaceId) !== null && typeof normalizedProvided.get(spaceId) !== 'string')) {
+          if (
+            !normalizedProvided.has(spaceId) ||
+            (normalizedProvided.get(spaceId) !== null && typeof normalizedProvided.get(spaceId) !== 'string')
+          ) {
             return sendError(res, 400, 'BAD_REQUEST', `缺少空间 ${spaceId} 的期望绑定版本（已确认未绑定请传 null）`);
           }
           const rawExpected = normalizedProvided.get(spaceId);
@@ -2001,7 +2091,12 @@ async function handleApi(req, res, url) {
           } else {
             const trimmed = rawExpected.trim();
             if (!trimmed) {
-              return sendError(res, 400, 'BAD_REQUEST', `空间 ${spaceId} 的期望绑定版本不能为空串，已确认未绑定请传 null`);
+              return sendError(
+                res,
+                400,
+                'BAD_REQUEST',
+                `空间 ${spaceId} 的期望绑定版本不能为空串，已确认未绑定请传 null`,
+              );
             }
             const normalized = normalizeVersion(trimmed);
             if (!normalized) return sendError(res, 400, 'BAD_REQUEST', `空间 ${spaceId} 的期望绑定版本非法`);
@@ -2034,9 +2129,8 @@ async function handleApi(req, res, url) {
         }
       }
     }
-    let description = body.description !== undefined
-      ? preserveText(body.description)
-      : preserveText(existing.Description);
+    let description =
+      body.description !== undefined ? preserveText(body.description) : preserveText(existing.Description);
     const source = String(body.source || '').trim();
     let tosUrl = String(body.tosUrl || '').trim();
     let packageBuffer = null;
@@ -2047,7 +2141,12 @@ async function handleApi(req, res, url) {
       if (body.baseVersion !== undefined && body.baseVersion !== null && body.baseVersion !== '') {
         const normalizedBase = normalizeVersion(body.baseVersion);
         if (!normalizedBase || !knownVersions.includes(normalizedBase)) {
-          return sendError(res, 404, 'VERSION_NOT_FOUND', `版本不存在: ${typeof body.baseVersion === 'string' ? body.baseVersion : ''}`);
+          return sendError(
+            res,
+            404,
+            'VERSION_NOT_FOUND',
+            `版本不存在: ${typeof body.baseVersion === 'string' ? body.baseVersion : ''}`,
+          );
         }
         baseVersion = normalizedBase;
       }
@@ -2082,7 +2181,11 @@ async function handleApi(req, res, url) {
 
     if (rejectIfWriteBlocked(res, user)) return;
     if (packageBuffer) {
-      tosUrl = await uploadSkillZipToTos({ name: existingName, projectName: existing.ProjectName || body.projectName || 'default', zipBuffer: packageBuffer });
+      tosUrl = await uploadSkillZipToTos({
+        name: existingName,
+        projectName: existing.ProjectName || body.projectName || 'default',
+        zipBuffer: packageBuffer,
+      });
     }
     if (rejectIfWriteBlocked(res, user)) return;
     // 版本写入、确认与附带发布必须和 /api/publish 共用同一串行队列，避免并发发布把空间绑回旧版本。

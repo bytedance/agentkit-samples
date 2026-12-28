@@ -1,6 +1,15 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmUpdatedVersion, normalizeVersion, parseReadableSkillHistory, parseSkillHistory } from '../server/update-version.mjs';
+import {
+  confirmUpdatedVersion,
+  normalizeVersion,
+  parseReadableSkillHistory,
+  parseSkillHistory,
+} from '../server/update-version.mjs';
 
 test('confirmUpdatedVersion uses the version returned by UpdateSkill', async () => {
   let calls = 0;
@@ -188,7 +197,8 @@ test('confirmUpdatedVersion rejects ambiguous competing non-standard readback ve
       retries: 2,
       delayMs: 0,
     }),
-    (err) => err.code === 'UPDATE_VERSION_AMBIGUOUS' && /无法确认归属/.test(err.message) && /未执行空间发布/.test(err.message),
+    (err) =>
+      err.code === 'UPDATE_VERSION_AMBIGUOUS' && /无法确认归属/.test(err.message) && /未执行空间发布/.test(err.message),
   );
 });
 
@@ -268,11 +278,18 @@ test('confirmUpdatedVersion rejects malformed result or readback version structu
 });
 
 test('parseSkillHistory rejects non-string version structures and explicit empty latest', () => {
-  assert.equal(parseSkillHistory({ LatestVersionStatus: { Version: 'release-2' }, Versions: ['release-2', 'release-1'] }).currentVersion, 'release-2');
+  assert.equal(
+    parseSkillHistory({ LatestVersionStatus: { Version: 'release-2' }, Versions: ['release-2', 'release-1'] })
+      .currentVersion,
+    'release-2',
+  );
   assert.deepEqual(parseSkillHistory({ Versions: [' v2 ', 'v1'] }).versions, ['v2', 'v1']);
   assert.equal(parseSkillHistory({ Versions: 'v2' }).ok, false);
   assert.equal(parseSkillHistory({ Versions: [{ Version: 'release-1' }] }).ok, false);
-  assert.equal(parseSkillHistory({ LatestVersionStatus: { Version: { value: 'release-2' } }, Versions: ['release-2'] }).ok, false);
+  assert.equal(
+    parseSkillHistory({ LatestVersionStatus: { Version: { value: 'release-2' } }, Versions: ['release-2'] }).ok,
+    false,
+  );
   for (const badLatest of ['', null, undefined, '   ']) {
     assert.equal(parseSkillHistory({ LatestVersionStatus: { Version: badLatest }, Versions: ['v2', 'v1'] }).ok, false);
   }
@@ -560,17 +577,14 @@ test('confirmUpdatedVersion timeout messages do not claim an unverified current 
   );
 
   await assert.rejects(
-    confirmUpdatedVersion(
-      async () => ({ LatestVersionStatus: { Version: 'release-2' }, Versions: ['release-2'] }),
-      {
-        id: 's1',
-        result: { Version: 'release-3' },
-        currentVersion: 'release-2',
-        knownVersions: ['release-2'],
-        retries: 4,
-        delayMs: 0,
-      },
-    ),
+    confirmUpdatedVersion(async () => ({ LatestVersionStatus: { Version: 'release-2' }, Versions: ['release-2'] }), {
+      id: 's1',
+      result: { Version: 'release-3' },
+      currentVersion: 'release-2',
+      knownVersions: ['release-2'],
+      retries: 4,
+      delayMs: 0,
+    }),
     (err) =>
       err.code === 'UPDATE_VERSION_UNCONFIRMED' &&
       /最近读回为 release-2/.test(err.message) &&
@@ -617,24 +631,20 @@ test('confirmUpdatedVersion compares large standard vN versions without Number p
 
 test('confirmUpdatedVersion timeout lists the returned non-standard credential alongside readback (P3)', async () => {
   await assert.rejects(
-    confirmUpdatedVersion(
-      async () => ({ LatestVersionStatus: { Version: 'release-2' }, Versions: ['release-2'] }),
-      {
-        id: 's1',
-        result: { Version: 'release-3' },
-        currentVersion: 'release-2',
-        knownVersions: ['release-2'],
-        retries: 4,
-        delayMs: 0,
-      },
-    ),
+    confirmUpdatedVersion(async () => ({ LatestVersionStatus: { Version: 'release-2' }, Versions: ['release-2'] }), {
+      id: 's1',
+      result: { Version: 'release-3' },
+      currentVersion: 'release-2',
+      knownVersions: ['release-2'],
+      retries: 4,
+      delayMs: 0,
+    }),
     (err) =>
       err.code === 'UPDATE_VERSION_UNCONFIRMED' &&
       /本次回包为 release-3/.test(err.message) &&
       /最近读回为 release-2/.test(err.message),
   );
 });
-
 
 test('confirmUpdatedVersion reports the last readback even when it matched the credential (P3)', async () => {
   const seen = [
@@ -643,17 +653,14 @@ test('confirmUpdatedVersion reports the last readback even when it matched the c
   ];
   let calls = 0;
   await assert.rejects(
-    confirmUpdatedVersion(
-      async () => seen[Math.min(calls++, seen.length - 1)],
-      {
-        id: 's1',
-        result: { Version: 'release-3' },
-        currentVersion: 'release-2',
-        knownVersions: ['release-2', 'release-1'],
-        retries: 1,
-        delayMs: 0,
-      },
-    ),
+    confirmUpdatedVersion(async () => seen[Math.min(calls++, seen.length - 1)], {
+      id: 's1',
+      result: { Version: 'release-3' },
+      currentVersion: 'release-2',
+      knownVersions: ['release-2', 'release-1'],
+      retries: 1,
+      delayMs: 0,
+    }),
     (err) =>
       err.code === 'UPDATE_VERSION_UNCONFIRMED' &&
       /本次回包为 release-3/.test(err.message) &&

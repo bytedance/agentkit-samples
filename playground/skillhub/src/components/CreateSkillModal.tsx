@@ -1,15 +1,9 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Check,
-  FileArchive,
-  FileCode2,
-  Link2,
-  Loader2,
-  Lock,
-  Plus,
-  UploadCloud,
-  X,
-} from 'lucide-react';
+import { Check, FileArchive, FileCode2, Link2, Loader2, Lock, Plus, UploadCloud, X } from 'lucide-react';
 import { api } from '../api';
 import type { AppMode, SkillSpace } from '../types';
 import { isWritableMode } from '../utils';
@@ -304,7 +298,9 @@ export function CreateSkillModal({ open, mode, spaces, onClose, onToast, onCreat
                 onChange={(e) => patch({ tosUrl: e.target.value })}
                 disabled={!writable}
               />
-              <span className="field-hint">TOS 地址会作为技能包来源；若填写了名称与描述，需与包内 SKILL.md 保持一致。</span>
+              <span className="field-hint">
+                TOS 地址会作为技能包来源；若填写了名称与描述，需与包内 SKILL.md 保持一致。
+              </span>
             </div>
           ) : null}
 

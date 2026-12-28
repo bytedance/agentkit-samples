@@ -1,22 +1,15 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowUpRight,
-  Clock,
-  Layers,
-  Loader2,
-  Plus,
-  RefreshCw,
-  Search,
-  Sparkles,
-} from 'lucide-react';
-import type { AppMode, SkillSpace, SkillSummary } from '../types';
+import { AlertTriangle, ArrowUpRight, Layers, Loader2, Plus, RefreshCw, Search, Sparkles } from 'lucide-react';
+import type { AppMode, SkillSpace } from '../types';
 import { formatDate, formatFullDate, isWritableMode, skillVisual } from '../utils';
 
 interface Props {
   mode: AppMode;
   spaces: SkillSpace[];
-  total: number;
   allTotal: number;
   loading: boolean;
   refreshing: boolean;
@@ -32,7 +25,6 @@ interface Props {
 export function SpacesPage({
   mode,
   spaces,
-  total,
   allTotal,
   loading,
   refreshing,
@@ -90,7 +82,9 @@ export function SpacesPage({
           <Layers size={22} />
           <h4>技能空间加载失败</h4>
           <p>{error}</p>
-          <button type="button" className="btn ghost" onClick={onRefresh}>重试</button>
+          <button type="button" className="btn ghost" onClick={onRefresh}>
+            重试
+          </button>
         </div>
       ) : (
         <div className="spaces-layout">
@@ -98,7 +92,9 @@ export function SpacesPage({
             <div className="directory-head">
               <div>
                 <div className="eyebrow">DIRECTORY</div>
-                <h3>空间目录 <span>{q.trim() ? `${filtered.length} / ${allTotal}` : allTotal}</span></h3>
+                <h3>
+                  空间目录 <span>{q.trim() ? `${filtered.length} / ${allTotal}` : allTotal}</span>
+                </h3>
               </div>
             </div>
             <div className="directory-search">
@@ -180,7 +176,10 @@ export function SpacesPage({
                   {active.bindingInvalid ? (
                     <div className="info-banner">
                       <AlertTriangle size={16} />
-                      <span>该空间绑定信息异常：{active.bindingError || '存在重复或异常绑定记录'}，已发布技能与版本可能不完整，请重新核对。</span>
+                      <span>
+                        该空间绑定信息异常：{active.bindingError || '存在重复或异常绑定记录'}
+                        ，已发布技能与版本可能不完整，请重新核对。
+                      </span>
                     </div>
                   ) : null}
                   <div className="panel-head">
@@ -222,7 +221,8 @@ export function SpacesPage({
                             </span>
                             <span>
                               <span className={`status-pill status-${m.status}`}>
-                                <i />{m.status === 'running' ? '可用' : m.status}
+                                <i />
+                                {m.status === 'running' ? '可用' : m.status}
                               </span>
                             </span>
                             <span>
@@ -230,7 +230,9 @@ export function SpacesPage({
                                 {m.isPublic ? '公开' : '私有'}
                               </span>
                             </span>
-                            <span className="member-arrow"><ArrowUpRight size={16} /></span>
+                            <span className="member-arrow">
+                              <ArrowUpRight size={16} />
+                            </span>
                           </button>
                         );
                       })}

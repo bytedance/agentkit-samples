@@ -1,15 +1,9 @@
+/*
+ * Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
+ * SPDX-License-Identifier: MIT
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Check,
-  FileArchive,
-  FileCode2,
-  Link2,
-  Loader2,
-  Lock,
-  RefreshCw,
-  UploadCloud,
-  X,
-} from 'lucide-react';
+import { Check, FileArchive, FileCode2, Link2, Loader2, Lock, RefreshCw, UploadCloud, X } from 'lucide-react';
 import { api } from '../api';
 import type { AppMode, SkillSpace } from '../types';
 import { isWritableMode, normalizeVersion } from '../utils';
@@ -134,9 +128,7 @@ export function EditSkillModal({
   const ambiguousSpaceSet = useMemo(() => new Set(ambiguousSpaceIds), [ambiguousSpaceIds]);
 
   type ExpectedBinding =
-    | { state: 'bound'; version: string }
-    | { state: 'unbound' }
-    | { state: 'ambiguous'; reason: string };
+    { state: 'bound'; version: string } | { state: 'unbound' } | { state: 'ambiguous'; reason: string };
 
   const expectedForSpace = (spaceId: string): ExpectedBinding => {
     if (ambiguousSpaceSet.has(spaceId)) {
@@ -202,13 +194,17 @@ export function EditSkillModal({
     setError('');
     try {
       if (ambiguousPicked.length) {
-        throw new Error(`目标空间 ${ambiguousPicked.map((item) => spaceLabel(item.spaceId)).join('、')} 绑定信息不明确，已禁止附带发布，请刷新详情重新核对或取消勾选这些空间`);
+        throw new Error(
+          `目标空间 ${ambiguousPicked.map((item) => spaceLabel(item.spaceId)).join('、')} 绑定信息不明确，已禁止附带发布，请刷新详情重新核对或取消勾选这些空间`,
+        );
       }
       const expectedSpaceVersions: Record<string, string | null> = {};
       for (const spaceId of pickedSpaces) {
         const expected = expectedForSpace(spaceId);
         if (expected.state === 'ambiguous') {
-          throw new Error(`目标空间 ${spaceLabel(spaceId)} 绑定信息不明确（${expected.reason}），已禁止附带发布，请刷新详情重新核对或取消勾选该空间`);
+          throw new Error(
+            `目标空间 ${spaceLabel(spaceId)} 绑定信息不明确（${expected.reason}），已禁止附带发布，请刷新详情重新核对或取消勾选该空间`,
+          );
         }
         expectedSpaceVersions[spaceId] = expected.state === 'unbound' ? null : expected.version;
       }
@@ -239,7 +235,9 @@ export function EditSkillModal({
       const result = await api.updateSkill(skillId, payload);
       if (result.publishError) {
         const succeeded = (result.publishedTo || []).map((spaceId) => spaceLabel(spaceId));
-        onToast(`已生成新版本 ${result.version}${succeeded.length ? `；已成功发布到 ${succeeded.join('、')}` : ''}；发布失败：${result.publishError}`);
+        onToast(
+          `已生成新版本 ${result.version}${succeeded.length ? `；已成功发布到 ${succeeded.join('、')}` : ''}；发布失败：${result.publishError}`,
+        );
       } else if (result.unchanged) {
         onToast('技能包内容未变化，未生成新版本');
       } else {
@@ -387,7 +385,9 @@ export function EditSkillModal({
                 onChange={(e) => setTosUrl(e.target.value)}
                 disabled={locked}
               />
-              <span className="field-hint">TOS 地址会作为新版本技能包来源；若填写了描述，需与包内 SKILL.md 保持一致。</span>
+              <span className="field-hint">
+                TOS 地址会作为新版本技能包来源；若填写了描述，需与包内 SKILL.md 保持一致。
+              </span>
             </div>
           ) : null}
 
@@ -435,7 +435,8 @@ export function EditSkillModal({
 
           {ambiguousPicked.length ? (
             <div className="form-error">
-              目标空间 {ambiguousPicked.map((item) => spaceLabel(item.spaceId)).join('、')} 绑定信息不明确，已禁止附带发布；请刷新详情重新核对，或取消勾选这些空间后再保存。
+              目标空间 {ambiguousPicked.map((item) => spaceLabel(item.spaceId)).join('、')}{' '}
+              绑定信息不明确，已禁止附带发布；请刷新详情重新核对，或取消勾选这些空间后再保存。
             </div>
           ) : null}
           {!isWritableMode(mode) ? (
