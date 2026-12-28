@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" role="img" aria-label="AgentKit SkillHub architecture diagram">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#52525b"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #d4d4d8; stroke-width: 1.5; rx: 12; }
+      .box-dark { fill: #18181b; stroke: #18181b; rx: 12; }
+      .title { font: 600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #18181b; }
+      .title-light { font: 600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #ffffff; }
+      .sub { font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #71717a; }
+      .sub-light { font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #d4d4d8; }
+      .label { font: 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #52525b; }
+      .line { stroke: #52525b; stroke-width: 1.5; fill: none; marker-end: url(#arrow); }
+      .line-dash { stroke: #a1a1aa; stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="960" height="520" fill="#fafafa"/>
+  <text x="40" y="42" class="title" font-size="20">AgentKit SkillHub — Web, BFF, CLI and Agent Skill</text>
+
+  <rect x="40" y="80" width="230" height="100" class="box"/>
+  <text x="60" y="112" class="title">Web UI</text>
+  <text x="60" y="136" class="sub">React 18 · TypeScript · Vite</text>
+  <text x="60" y="156" class="sub">Square / Private / Spaces / Favorites</text>
+
+  <rect x="40" y="260" width="230" height="100" class="box-dark"/>
+  <text x="60" y="292" class="title-light">CLI + Agent Skill</text>
+  <text x="60" y="316" class="sub-light">skillhub search / show / install</text>
+  <text x="60" y="336" class="sub-light">ZIP validation · atomic install</text>
+
+  <rect x="370" y="150" width="230" height="140" class="box"/>
+  <text x="390" y="184" class="title">BFF</text>
+  <text x="390" y="208" class="sub">Node.js built-in http</text>
+  <text x="390" y="228" class="sub">Mode gate · auth hook · API</text>
+  <text x="390" y="248" class="sub">Static dist/ serving</text>
+  <text x="390" y="270" class="label">default: mock + 127.0.0.1</text>
+
+  <rect x="700" y="70" width="220" height="100" class="box"/>
+  <text x="720" y="102" class="title">Mock Store</text>
+  <text x="720" y="126" class="sub">In-memory demo data</text>
+  <text x="720" y="146" class="sub">Default · no credentials</text>
+
+  <rect x="700" y="210" width="220" height="100" class="box"/>
+  <text x="720" y="242" class="title">FindSkill</text>
+  <text x="720" y="266" class="sub">Public skill square API</text>
+  <text x="720" y="286" class="sub">Fallback to mock data</text>
+
+  <rect x="700" y="350" width="220" height="110" class="box"/>
+  <text x="720" y="382" class="title">AgentKit OpenAPI</text>
+  <text x="720" y="406" class="sub">Explicit read/write mode</text>
+  <text x="720" y="426" class="sub">Static AK/SK or AssumeRole</text>
+  <text x="720" y="446" class="sub">Never enabled by default</text>
+
+  <path d="M 270 130 C 320 130, 330 190, 370 195" class="line"/>
+  <text x="286" y="150" class="label">/api</text>
+  <path d="M 270 300 C 320 300, 330 250, 370 245" class="line"/>
+  <text x="286" y="316" class="label">/api</text>
+
+  <path d="M 600 190 C 640 190, 660 120, 700 120" class="line-dash"/>
+  <text x="615" y="132" class="label">mock</text>
+  <path d="M 600 220 C 640 220, 660 260, 700 260" class="line-dash"/>
+  <text x="615" y="242" class="label">public</text>
+  <path d="M 600 260 C 650 300, 660 400, 700 405" class="line-dash"/>
+  <text x="615" y="330" class="label">explicit mode</text>
+</svg>

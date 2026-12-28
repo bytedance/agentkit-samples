@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.state/
+.oc/
+
+# Keep the shared CLI and server sources tracked in agentkit-samples.
+!/lib/
