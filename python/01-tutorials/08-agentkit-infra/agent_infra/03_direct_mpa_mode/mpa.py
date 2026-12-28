@@ -17,7 +17,7 @@ import webbrowser
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import requests
 
@@ -451,7 +451,7 @@ def select_exclusive_gateway(
 
 
 def _configured_vpc(raw: dict[str, Any], section: str) -> dict[str, Any] | None:
-    """03 忽略共享模板的入口开关。Main 可单独指定安全组，创建时补齐网关网络。"""
+    """03 忽略共享模板的入口开关。Main 和 Worker 各自指定安全组，创建时补齐网关网络。"""
     label = f"{section}.network"
     network = _mapping(raw[section].get("network", {}), label)
     has_vpc = bool(network.get("vpc_id"))
@@ -461,17 +461,14 @@ def _configured_vpc(raw: dict[str, Any], section: str) -> dict[str, Any] | None:
             f"{label} 必须同时填写 vpc_id 和 subnet_id 或 subnet_ids，也可全部留空沿用专享网关"
         )
     result: dict[str, Any] = {}
-    if section == "runtime_template":
-        group_label = f"{label}.security_group_ids"
-        network = network.copy()
-        groups = _list(network.pop("security_group_ids", []), group_label)
-        if groups:
-            group = _string(groups[0], f"{group_label}[0]")
-            if len(groups) != 1 or not re.fullmatch(r"sg-[a-zA-Z0-9-]+", group):
-                raise RuntimeError(
-                    f"{group_label} 只能填写一个有效的安全组 ID（sg-...）"
-                )
-            result["SecurityGroupIds"] = [group]
+    group_label = f"{label}.security_group_ids"
+    network = network.copy()
+    groups = _list(network.pop("security_group_ids", []), group_label)
+    if groups:
+        group = _string(groups[0], f"{group_label}[0]")
+        if len(groups) != 1 or not re.fullmatch(r"sg-[a-zA-Z0-9-]+", group):
+            raise RuntimeError(f"{group_label} 只能填写一个有效的安全组 ID（sg-...）")
+        result["SecurityGroupIds"] = [group]
     if has_vpc:
         parsed = _network_config(
             {**network, "use_private_network": True}, label, allow_subnet_list=True
@@ -1066,8 +1063,9 @@ def step_create_environment(
     worker_vpc = recorded_env.get("vpc_configuration")
     if not eid and not recorded_env.get("intent"):
         worker_vpc = settings.get("worker_vpc")
-    if not worker_vpc:
+    if not worker_vpc or "VpcId" not in worker_vpc:
         worker_vpc = {
+            **(worker_vpc or {}),
             "VpcId": gateway["vpc_id"],
             "SubnetIds": list(gateway["subnet_ids"]),
             "EnableSharedInternetAccess": False,
@@ -1170,6 +1168,13 @@ def step_create_environment(
                 f"SubnetIds={worker_vpc['SubnetIds']}；实际 VpcId={actual_vpc.get('VpcId')}, "
                 f"SubnetIds={subnets}）。入口须为{'仅私网' if private_only else '公私网同时开启'}、共享公网出口须关闭。"
                 "如需切换网络，请新建 Worker Environment"
+            )
+        expected_groups = worker_vpc.get("SecurityGroupIds")
+        if expected_groups and actual_vpc.get("SecurityGroupIds") != expected_groups:
+            raise RuntimeError(
+                f"Worker Environment 出口安全组不一致（预期 SecurityGroupIds={expected_groups}，"
+                f"实际 SecurityGroupIds={actual_vpc.get('SecurityGroupIds')}）。"
+                "如需切换安全组，请新建 Worker Environment"
             )
         return env
 
@@ -2877,6 +2882,42 @@ def step_bind_feishu(
     emit("completed", "飞书绑定校验通过", json_output=json_output, app_id=app_id)
 
 
+_PRIVATE_IMAGE_TIMEOUT = "RequestTimeout.CreatePrivateImageSession"
+
+
+class _RetryableWorkerError(RuntimeError):
+    """本次验收会话需要重建。"""
+
+
+def _private_image_timed_out(
+    http: MpaRuntimeClient, session_id: str, invocation_id: str
+) -> bool:
+    # Main 可能仍在等待沙箱恢复，/events 尚未返回终态。
+    query = urlencode({"invocationId": invocation_id})
+    try:
+        lifecycle = http.request(
+            "GET",
+            f"/api/v1/runtime-console/sessions/{quote(session_id, safe='')}/lifecycle?{query}",
+            timeout=(3, 5),
+        )
+    except RuntimeError:
+        # 旧版 Main 或无诊断权限时，保留原有事件轮询。
+        return False
+    if (
+        lifecycle.get("sessionId") != session_id
+        or lifecycle.get("invocationId") != invocation_id
+    ):
+        return False
+    return any(
+        stage.get("key") == "sandbox.retry"
+        and re.search(
+            rf"(?<![\w.]){re.escape(_PRIVATE_IMAGE_TIMEOUT)}(?![\w.])",
+            str((stage.get("details") or {}).get("errorReason", "")),
+        )
+        for stage in lifecycle.get("stages") or []
+    )
+
+
 def step_verify_worker(
     client: VolcServiceClient,
     state: dict[str, Any],
@@ -2887,9 +2928,41 @@ def step_verify_worker(
     emit("step", "验收 Main → Worker 执行", json_output=json_output)
     runtime = _get_ready_runtime(client, state)
     mpa_http = MpaRuntimeClient(runtime, private_only=_private_only(state))
+    try:
+        return _verify_worker_once(mpa_http, json_output=json_output)
+    except _RetryableWorkerError as exc:
+        emit(
+            "warning",
+            f"{exc}，5 秒后新建会话重试一次",
+            json_output=json_output,
+            retry=1,
+        )
+        time.sleep(5)
+        return _verify_worker_once(mpa_http, json_output=json_output)
+
+
+def _verify_worker_once(
+    mpa_http: MpaRuntimeClient, *, json_output: bool
+) -> dict[str, Any]:
     session_id = str(mpa_http.create_session().get("sessionId") or "")
     if not session_id:
         raise RuntimeError("Main POST /api/v1/sessions 未返回 sessionId")
+    try:
+        return _verify_worker_turn(mpa_http, session_id, json_output=json_output)
+    finally:
+        try:
+            mpa_http.request(
+                "DELETE",
+                f"/api/v1/sessions/{quote(session_id, safe='')}",
+                allowed=(404,),
+            )
+        except RuntimeError:
+            emit("warning", "清理 Worker 验收会话失败", json_output=json_output)
+
+
+def _verify_worker_turn(
+    mpa_http: MpaRuntimeClient, session_id: str, *, json_output: bool
+) -> dict[str, Any]:
     run_res = mpa_http.run_turn(
         session_id,
         "请让 Worker 沙箱实际运行命令计算 317 * 29，并执行 uname -s，回复结果。",
@@ -2906,8 +2979,11 @@ def step_verify_worker(
         for evt in mpa_http.get_events(session_id):
             if evt.get("invocationId") != invocation_id:
                 continue
-            if evt.get("errorCode"):
-                raise RuntimeError(f"Worker 验收轮次执行失败：{evt.get('errorCode')}")
+            code = evt.get("errorCode")
+            if code in ("main_runtime_cancelled", _PRIVATE_IMAGE_TIMEOUT):
+                raise _RetryableWorkerError(f"Worker 验收轮次执行失败：{code}")
+            if code:
+                raise RuntimeError(f"Worker 验收轮次执行失败：{code}")
             for part in (evt.get("content") or {}).get("parts") or []:
                 resp = part.get("functionResponse") or {}
                 item = resp.get("response") or {}
@@ -2924,6 +3000,14 @@ def step_verify_worker(
                     completed = True
                     if isinstance(part.get("text"), str):
                         texts.append(part["text"])
+        if (
+            not completed
+            and not commands
+            and _private_image_timed_out(mpa_http, session_id, invocation_id)
+        ):
+            raise _RetryableWorkerError(
+                f"Worker 验收沙箱创建超时：{_PRIVATE_IMAGE_TIMEOUT}"
+            )
         return {
             "completed": completed,
             "commands": commands,
@@ -2951,10 +3035,6 @@ def step_verify_worker(
         raise RuntimeError(
             "Worker 验收未观察到完整的 commandExecution 成功回执或计算结果"
         )
-    try:
-        mpa_http.request("DELETE", f"/api/v1/sessions/{session_id}", allowed=(404,))
-    except RuntimeError:
-        pass
     emit("completed", "Main → Worker 命令验收通过", json_output=json_output, **result)
     return result
 

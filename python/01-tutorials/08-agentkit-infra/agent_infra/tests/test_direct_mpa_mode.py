@@ -1933,8 +1933,27 @@ class DirectMpaModeTests(unittest.TestCase):
         )
         self.assertNotIn("SecurityGroupIds", settings["worker_vpc"])
 
+    def test_main_and_worker_keep_separate_security_groups(self):
+        for section, group in (
+            ("environment", "sg-worker"),
+            ("runtime_template", "sg-main"),
+        ):
+            self.raw_yaml[section]["network"] = {"security_group_ids": [group]}
+        self.config_file.write_text(yaml.safe_dump(self.raw_yaml), encoding="utf-8")
+        settings = mpa.load_mpa_settings(
+            SimpleNamespace(command="create-mpa"), _fake_config()
+        )
+        self.assertEqual(settings["worker_vpc"]["SecurityGroupIds"], ["sg-worker"])
+        self.assertEqual(
+            settings["runtime_egress_vpc"]["SecurityGroupIds"], ["sg-main"]
+        )
+
     def test_worker_network_validation_is_scoped_to_worker_commands(self):
         for network in (
+            {"security_group_ids": "sg-worker"},
+            {"security_group_ids": ["sg-a", "sg-b"]},
+            {"security_group_ids": [123]},
+            {"security_group_ids": ["invalid"]},
             {"vpc_id": "vpc-worker"},
             {"subnet_id": "subnet-c"},
             {
@@ -2001,6 +2020,28 @@ class DirectMpaModeTests(unittest.TestCase):
             ["subnet-c", "subnet-d"],
         )
 
+    def test_create_worker_with_independent_security_group(self):
+        self._check_worker_creation(
+            {"security_group_ids": ["sg-worker"]},
+            "vpc-gw-1",
+            ["subnet-a", "subnet-b"],
+            expected_group="sg-worker",
+        )
+        self._check_worker_creation(
+            {
+                "vpc_id": "vpc-worker",
+                "subnet_id": "subnet-c",
+                "security_group_ids": ["sg-private"],
+            },
+            "vpc-worker",
+            ["subnet-c"],
+            private_only=True,
+            expected_group="sg-private",
+        )
+        self._check_worker_creation(
+            {"security_group_ids": []}, "vpc-gw-1", ["subnet-a", "subnet-b"]
+        )
+
     def _check_worker_creation(
         self,
         network,
@@ -2009,11 +2050,13 @@ class DirectMpaModeTests(unittest.TestCase):
         *,
         private_only=False,
         public_after_update=False,
+        expected_group=None,
     ):
         """从 CLI 核对 Worker 创建、状态记录、回读及 Tool 配置。"""
         self.raw_yaml["runtime_template"]["network"] = {
             "vpc_id": "vpc-main",
             "subnet_id": "subnet-main",
+            "security_group_ids": ["sg-main"],
         }
         self.raw_yaml["environment"]["network"] = network
         self.raw_yaml["mpa"].update(
@@ -2048,6 +2091,10 @@ class DirectMpaModeTests(unittest.TestCase):
                 },
             },
         }
+        if expected_group:
+            expected_agentkit["Networking"]["VpcConfiguration"]["SecurityGroupIds"] = [
+                expected_group
+            ]
         returned = deepcopy(expected_agentkit)
         returned["Networking"]["VpcConfiguration"]["SubnetIds"].reverse()
         created_cfg: dict = {}
@@ -2258,6 +2305,7 @@ class DirectMpaModeTests(unittest.TestCase):
         )
         original = {
             "VpcId": "vpc-worker",
+            "SecurityGroupIds": ["sg-original"],
             "SubnetIds": ["subnet-c"],
             "EnableSharedInternetAccess": False,
         }
@@ -2279,6 +2327,9 @@ class DirectMpaModeTests(unittest.TestCase):
             {"VpcId": "vpc-other"},
             {"SubnetIds": ["subnet-d"]},
             {"EnableSharedInternetAccess": True},
+            {"SecurityGroupIds": ["sg-new"]},
+            {"SecurityGroupIds": []},
+            {"SecurityGroupIds": None},
         ):
             if change:
                 worker["Config"]["AgentKit"]["Networking"] = {
@@ -2286,13 +2337,20 @@ class DirectMpaModeTests(unittest.TestCase):
                     "EnablePrivateNetwork": True,
                     "VpcConfiguration": {**original, **change},
                 }
+                if change.get("SecurityGroupIds", True) is None:
+                    del worker["Config"]["AgentKit"]["Networking"]["VpcConfiguration"][
+                        "SecurityGroupIds"
+                    ]
+            error = (
+                "SecurityGroupIds.*sg-original"
+                if change and "SecurityGroupIds" in change
+                else "预期 VpcId=vpc-worker.*subnet-c.*实际"
+            )
             with (
                 self.subTest(change=change),
                 patch.object(client, "call", return_value={"AccountId": "210001"}),
                 patch.object(client, "call_agentkit", return_value=worker) as agentkit,
-                self.assertRaisesRegex(
-                    RuntimeError, "预期 VpcId=vpc-worker.*subnet-c.*实际"
-                ),
+                self.assertRaisesRegex(RuntimeError, error),
             ):
                 mpa.step_create_environment(
                     client,
@@ -2301,6 +2359,7 @@ class DirectMpaModeTests(unittest.TestCase):
                     {
                         "main_image": "registry.example/mpa:v1",
                         "worker_image": "registry.example/worker:v1",
+                        "worker_vpc": {**original, "SecurityGroupIds": ["sg-new"]},
                     },
                 )
             agentkit.assert_called_once_with(
@@ -3383,6 +3442,145 @@ class DirectMpaModeTests(unittest.TestCase):
         ):
             mpa._ensure_skill_space(client, state, "210001", "mi-123")
         ak_mock.assert_called_once()
+
+    def _verify_http(self):
+        client = MagicMock()
+        client.call_agentkit.return_value = {"Status": "Ready"}
+        state = {"resources": {"runtime": {"id": "rt-1", "status": "Ready"}}}
+        http = MagicMock()
+        http.create_session.side_effect = [{"sessionId": "s1"}, {"sessionId": "s2"}]
+        http.run_turn.side_effect = [{"invocationId": "i1"}, {"invocationId": "i2"}]
+        self.stack.enter_context(
+            patch.object(mpa, "MpaRuntimeClient", return_value=http)
+        )
+        return http, lambda: mpa.step_verify_worker(client, state, json_output=True)
+
+    @staticmethod
+    def _worker_success(invocation):
+        return [
+            {
+                "invocationId": invocation,
+                "turnComplete": True,
+                "content": {
+                    "parts": [
+                        {
+                            "functionResponse": {
+                                "name": "exec_command",
+                                "response": {
+                                    "commandId": "cmd",
+                                    "status": "completed",
+                                    "exitCode": 0,
+                                },
+                            }
+                        },
+                        {"text": "9193 Linux"},
+                    ]
+                },
+            }
+        ]
+
+    def test_verify_worker_retries_cancellation_with_new_session(self):
+        http, verify = self._verify_http()
+        http.get_events.side_effect = [
+            [{"invocationId": "i1", "errorCode": "main_runtime_cancelled"}],
+            [
+                {"invocationId": "i1", "errorCode": "main_runtime_cancelled"},
+                *self._worker_success("i2"),
+            ],
+        ]
+        self.assertTrue(verify()["completed"])
+        self.assertEqual(
+            http.request.call_args_list,
+            [
+                call("DELETE", "/api/v1/sessions/s1", allowed=(404,)),
+                call("DELETE", "/api/v1/sessions/s2", allowed=(404,)),
+            ],
+        )
+        first, second = http.run_turn.call_args_list
+        self.assertEqual([first.args[0], second.args[0]], ["s1", "s2"])
+        self.assertNotEqual(first.args[2], second.args[2])
+        mpa.time.sleep.assert_called_once_with(5)
+
+    def test_verify_worker_detects_private_image_timeout_while_main_is_waiting(self):
+        http, verify = self._verify_http()
+        http.get_events.side_effect = [[], self._worker_success("i2")]
+        http.request.side_effect = [
+            {
+                "sessionId": "s1",
+                "invocationId": "i1",
+                "stages": [
+                    {
+                        "key": "sandbox.retry",
+                        "details": {
+                            "errorReason": 'Failed to CreateSession: {"Error":{"Code":"RequestTimeout.CreatePrivateImageSession"}}'
+                        },
+                    },
+                ],
+            },
+            RuntimeError("cleanup failed"),
+            {},
+        ]
+        self.assertTrue(verify()["containsLinux"])
+        self.assertEqual(
+            http.request.call_args_list[0],
+            call(
+                "GET",
+                "/api/v1/runtime-console/sessions/s1/lifecycle?invocationId=i1",
+                timeout=(3, 5),
+            ),
+        )
+        self.assertEqual(http.get_events.call_args_list, [call("s1"), call("s2")])
+
+    def test_verify_worker_retry_budget_is_shared(self):
+        http, verify = self._verify_http()
+        http.get_events.side_effect = [
+            [
+                {
+                    "invocationId": "i1",
+                    "errorCode": "RequestTimeout.CreatePrivateImageSession",
+                }
+            ],
+            [{"invocationId": "i2", "errorCode": "main_runtime_cancelled"}],
+        ]
+        with self.assertRaisesRegex(RuntimeError, "main_runtime_cancelled"):
+            verify()
+        self.assertEqual(http.create_session.call_count, 2)
+        mpa.time.sleep.assert_called_once_with(5)
+
+    def test_verify_worker_lifecycle_is_optional_and_scoped(self):
+        http, verify = self._verify_http()
+        reason = "RequestTimeout.CreatePrivateImageSession"
+        retry = {"key": "sandbox.retry", "details": {"errorReason": reason}}
+        http.request.side_effect = [
+            RuntimeError("404"),
+            {"sessionId": "other", "invocationId": "i1", "stages": [retry]},
+            {"sessionId": "s1", "invocationId": "old", "stages": [retry]},
+            {
+                "sessionId": "s1",
+                "invocationId": "i1",
+                "stages": [
+                    {**retry, "key": "other"},
+                    {
+                        "key": "sandbox.retry",
+                        "details": {"errorReason": reason + "Other"},
+                    },
+                ],
+            },
+            {},
+        ]
+        http.get_events.side_effect = [[], [], [], [], self._worker_success("i1")]
+        self.assertTrue(verify()["completed"])
+        http.create_session.assert_called_once()
+
+    def test_verify_worker_does_not_retry_other_failures(self):
+        http, verify = self._verify_http()
+        http.get_events.return_value = [
+            {"invocationId": "i1", "errorCode": "access_denied"}
+        ]
+        with self.assertRaisesRegex(RuntimeError, "access_denied"):
+            verify()
+        http.create_session.assert_called_once()
+        mpa.time.sleep.assert_not_called()
 
     def test_verify_worker_accepts_exec_command_and_legacy_command_execution(
         self,

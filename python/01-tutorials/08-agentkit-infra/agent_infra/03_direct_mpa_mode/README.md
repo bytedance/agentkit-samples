@@ -114,20 +114,31 @@ python run.py status                                    # 查看本轮绑定记�
 
 ### 指定 Worker 网络（可选）
 
-默认情况下，Worker 使用专享网关的 VPC 和全部子网。若要单独指定 Worker 网络，在首次执行 `create-mpa` 或 `create-environment` 前，修改 `config.yaml` 中的 `environment.network`。
+Worker 沙箱的出口安全组与 Main Runtime 分开配置。在首次执行 `create-mpa` 或 `create-environment` 前，在 `config.yaml` 中设置 `environment.network.security_group_ids`。只填安全组时，Worker 使用专享网关的 VPC 和全部子网。
 
 ```yaml
 environment:
   network:
+    security_group_ids: ["sg-xxx"]
+```
+
+如需指定 Worker 的 VPC 和子网，可同时填写以下字段。
+
+```yaml
+environment:
+  network:
+    security_group_ids: ["sg-xxx"]
     vpc_id: "vpc-xxx"
     subnet_ids:
       - "subnet-xxx"
       - "subnet-yyy"
 ```
 
+- 最多指定一个可用安全组，须属于 Worker 实际使用的 VPC。省略或填写 `[]` 时，03 不发送 `SecurityGroupIds`，由平台托管。若希望 Main 和 Worker 使用同一个安全组，在两个网络配置中分别填写同一 ID，且两者须使用同一 VPC。
+- 指定的安全组作用于沙箱出向流量，私网入口仍由平台管理。03 在创建和续跑时通过 `GetEnvironment.Config.AgentKit.Networking.VpcConfiguration` 检查指定的安全组；回读缺失或不一致时报错。
 - 单个子网也可写成 `subnet_id: "subnet-xxx"`。与 `subnet_ids` 二选一，子网须属于所填 VPC。只填 VPC 或只填子网会在创建前报错。
 - 03 填齐 VPC 和子网即生效，无需设置 `use_private_network`。Worker 默认同时开启公私网入口，两种模式均关闭共享公网出口。访问外部服务时，请确认所选子网有相应的出口路由。
-- Worker 网络独立于 `runtime_template.network`。续跑按首次创建记录核验，旧记录默认按专享网关网络核验。修改 YAML 不会切换已有 Worker 的网络，换网需新建 Worker Environment。
+- Worker 网络独立于 `runtime_template.network`。续跑按首次创建记录核验，旧记录默认按专享网关网络核验。修改 YAML 不会切换已有 Worker 的网络，切换网络或安全组需新建 Worker Environment。
 
 ### 复用 Agent 和 SkillSpace
 
@@ -139,6 +150,10 @@ python run.py create-runtime-template --agent-id <YOUR_AGENT_ID> --skill-space-i
 ```
 
 ## 验收、对话与查看状态
+
+`create-mpa` 的默认 Worker 验收和单独的 `verify-worker` 遇到 `main_runtime_cancelled` 或 `RequestTimeout.CreatePrivateImageSession` 时，会尝试清理本次验收会话，等待 5 秒，再用新会话执行一次固定验收命令。两种错误合计最多重试一次，不重复创建部署资源，不重放用户对话。第二次失败会直接报错。
+
+验收期间，脚本还会检查当前会话、当前轮次的 `sandbox.retry` 记录，以识别尚未出现在终态事件里的私有镜像创建超时。若 Main 不提供该诊断接口，脚本仍按原方式轮询事件。普通等待超时、权限错误和非零命令退出码不触发重试。
 
 ```bash
 # 验证 Main -> Worker 命令执行（317 * 29 与 uname -s）
