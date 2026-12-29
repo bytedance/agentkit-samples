@@ -143,6 +143,8 @@ export MODEL_REALTIME_API_KEY=<Your API_KEY>
 # BytePlus access credentials (required)
 export BYTEPLUS_ACCESS_KEY=<Your Access Key>
 export BYTEPLUS_SECRET_KEY=<Your Secret Key>
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 ```
 
 ### Debugging Methods

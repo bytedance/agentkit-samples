@@ -17,7 +17,9 @@ Get VolcEngine AK/SK credentials for comic-drama-master skill.
 
 Priority order:
   1. Tool-specific env vars: TOOL_COMIC_DRAMA_ACCESS_KEY / TOOL_COMIC_DRAMA_SECRET_KEY
+     (optional token: TOOL_COMIC_DRAMA_SESSION_TOKEN)
   2. Generic env vars: VOLCENGINE_ACCESS_KEY / VOLCENGINE_SECRET_KEY
+     (optional token: VOLCENGINE_SESSION_TOKEN / BYTEPLUS_SESSION_TOKEN)
   3. VeFaaS IAM credential (automatic when running inside VeFaaS)
 
 Usage:
@@ -43,7 +45,11 @@ def get_aksk() -> dict:
     """
     ak = None
     sk = None
-    session_token = ""
+    session_token = (
+        os.getenv("TOOL_COMIC_DRAMA_SESSION_TOKEN", "")
+        or os.getenv("VOLCENGINE_SESSION_TOKEN", "")
+        or os.getenv("BYTEPLUS_SESSION_TOKEN", "")
+    )
 
     # Priority 1: tool-specific environment variables
     ak = os.getenv("TOOL_COMIC_DRAMA_ACCESS_KEY")

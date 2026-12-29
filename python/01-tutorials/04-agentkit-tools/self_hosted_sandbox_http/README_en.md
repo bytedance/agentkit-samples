@@ -56,6 +56,8 @@ Volcengine:
 ```bash
 export VOLCENGINE_ACCESS_KEY='<access-key>'
 export VOLCENGINE_SECRET_KEY='<secret-key>'
+# Optional for STS temporary credentials
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 export VOLCENGINE_REGION='cn-beijing'
 ```
 
@@ -72,6 +74,8 @@ BytePlus:
 export AGENTKIT_CLOUD_PROVIDER='byteplus'
 export BYTEPLUS_ACCESS_KEY='<access-key>'
 export BYTEPLUS_SECRET_KEY='<secret-key>'
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 export BYTEPLUS_REGION='ap-southeast-1'
 ```
 

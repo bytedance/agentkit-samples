@@ -72,7 +72,7 @@ cd app/director-agent
 cp config.yaml.example config.yaml
 ```
 
-然后，编辑 `config.yaml` 文件，填入您的火山方舟 API Key、火山引擎 AK/SK 等信息。请为 `market-agent`、`evaluate-agent`、`release-agent`、`multimedia-agent` 重复此操作。
+然后，编辑 `config.yaml` 文件，填入您的火山方舟 API Key、火山引擎 AK/SK 等信息。使用 STS 临时凭据时，还可填写可选的 `volcengine.session_token`（或设置 `VOLCENGINE_SESSION_TOKEN` 环境变量）。请为 `market-agent`、`evaluate-agent`、`release-agent`、`multimedia-agent` 重复此操作。
 
 具体配置项可参考 <a target="_blank" href="https://github.com/volcengine/veadk-python/blob/main/config.yaml.full">veadk-python config.yaml 配置文档</a>。
 

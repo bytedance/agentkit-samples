@@ -114,6 +114,8 @@ export AGENTKIT_TOOL_ID=<Your_Tool_ID>
 # 火山引擎访问凭证（必需）
 export VOLCENGINE_ACCESS_KEY=<Your Access Key>
 export VOLCENGINE_SECRET_KEY=<Your Secret Key>
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 ```
 
 ### 调试方法
@@ -171,6 +173,8 @@ uv run client.py
 # 火山引擎访问凭证（必需）
 export VOLCENGINE_ACCESS_KEY=<Your Access Key>
 export VOLCENGINE_SECRET_KEY=<Your Secret Key>
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 ```
 
 ### AgentKit 云上部署

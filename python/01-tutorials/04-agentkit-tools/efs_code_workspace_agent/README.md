@@ -147,6 +147,8 @@ cp .env.example .env
 ```bash
 export VOLCENGINE_ACCESS_KEY=<your-access-key>
 export VOLCENGINE_SECRET_KEY=<your-secret-key>
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 export VOLCENGINE_AGENTKIT_REGION=cn-beijing
 export AGENTKIT_TOOL_ID=t-xxxxxxxx
 export AGENTKIT_EFS_FILESPACE_NAME=agentkit-code-agent-demo

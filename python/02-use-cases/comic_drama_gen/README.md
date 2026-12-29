@@ -114,6 +114,8 @@ source .venv/bin/activate
 ```bash
 VOLCENGINE_ACCESS_KEY=your_ak
 VOLCENGINE_SECRET_KEY=your_sk
+# 可选：STS 临时凭证 Token
+VOLCENGINE_SESSION_TOKEN=your_session_token
 DATABASE_TOS_BUCKET=your_tos_bucket_name
 
 # 可选
@@ -131,6 +133,8 @@ DEFAULT_VIDEO_MODEL_NAME=doubao-seedance-2-5-260628
 # 必须设置
 export VOLCENGINE_ACCESS_KEY=your_ak
 export VOLCENGINE_SECRET_KEY=your_sk
+# 可选：STS 临时凭证 Token
+export VOLCENGINE_SESSION_TOKEN=your_session_token
 
 # TOS 存储桶（用于上传生成视频）
 export DATABASE_TOS_BUCKET=your_tos_bucket_name
@@ -148,6 +152,7 @@ export DEFAULT_VIDEO_MODEL_NAME=doubao-seedance-2-5-260628
 |------|------|--------|------|
 | `VOLCENGINE_ACCESS_KEY` | ✅ | — | 火山引擎访问凭证 AK |
 | `VOLCENGINE_SECRET_KEY` | ✅ | — | 火山引擎访问凭证 SK |
+| `VOLCENGINE_SESSION_TOKEN` | ❌ | — | 火山引擎 STS 临时凭证 Token（使用临时凭据时设置） |
 | `ARK_API_KEY` | ❌ | 云端身份 token | 火山方舟 API Key；本地或 Docker 调试建议设置，AgentKit 云端部署可通过运行时身份自动获取 |
 | `DATABASE_TOS_BUCKET` | ✅ | — | TOS 存储桶名称 |
 | `COMIC_DRAMA_OUTPUT_DIR` | ❌ | 项目目录下的 `output/` | 产物输出根目录 |
@@ -340,6 +345,7 @@ docker build -t comic-drama-gen .
 docker run -p 8000:8000 \
   -e VOLCENGINE_ACCESS_KEY=your_ak \
   -e VOLCENGINE_SECRET_KEY=your_sk \
+  -e VOLCENGINE_SESSION_TOKEN=your_session_token \
   -e ARK_API_KEY=your_api_key \
   -e DATABASE_TOS_BUCKET=your_bucket \
   comic-drama-gen

@@ -94,6 +94,9 @@ export MODEL_IMAGE_API_KEY=<Your Ark API Key>
 export MODEL_VIDEO_NAME=dreamina-seedance-2-5-260628
 export MODEL_VIDEO_API_BASE=https://ark.ap-southeast.bytepluses.com/api/v3/
 export MODEL_VIDEO_API_KEY=<Your Ark API Key>
+
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 ```
 
 #### 3. Local debugging

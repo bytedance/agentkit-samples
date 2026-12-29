@@ -52,6 +52,8 @@ before asking `codex_opencode.py` to resolve or create a Session with
 ```bash
 export VOLCENGINE_ACCESS_KEY=<your_access_key>
 export VOLCENGINE_SECRET_KEY=<your_secret_key>
+# Optional for STS temporary credentials
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 export VOLCENGINE_REGION=<your_region>
 ```
 

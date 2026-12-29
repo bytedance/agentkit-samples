@@ -34,7 +34,7 @@ test -f ../config.yaml ||
 
 编辑 `agent_infra/` 下的 `../config.yaml`：
 
-- `volcengine`：填写账号 AK/SK 和地域。AK/SK 留空时读取 `HARNESS_INFRA_ACCESS_KEY`、`HARNESS_INFRA_SECRET_KEY`。
+- `volcengine`：填写账号 AK/SK 和地域。使用 STS 临时 AK/SK 时还需提供同一次签发的 `session_token`。凭证字段留空时可通过 `HARNESS_INFRA_ACCESS_KEY`、`HARNESS_INFRA_SECRET_KEY`、`HARNESS_INFRA_SESSION_TOKEN` 提供。
 - `project_name`：AgentKit 公开接口创建和列表操作的项目名称，创建省略为 `default`。
 - `agent.model`：模型对象数组，填写 model、modelBaseUrl、apiKey、apiKeyName，写入 CreateAgent.Payload.model。
 - `agent.agent_loop`：使用 `adk`；`agent.systemPrompt` 填写 Agent 的系统提示词。

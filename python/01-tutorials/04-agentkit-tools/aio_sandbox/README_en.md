@@ -58,6 +58,8 @@ cp .env.example .env
 # BytePlus access credentials (required)
 export BYTEPLUS_ACCESS_KEY=<Your Access Key>
 export BYTEPLUS_SECRET_KEY=<Your Secret Key>
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 ```
 
 ### 2. Start the Service and Test

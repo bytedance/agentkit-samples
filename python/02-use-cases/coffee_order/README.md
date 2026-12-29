@@ -102,6 +102,8 @@ uv pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 # 火山引擎aksk，用于创建agent runtime，以及调用火山引擎产品
 export VOLCENGINE_ACCESS_KEY=<your_access_key>
 export VOLCENGINE_SECRET_KEY=<your_secret_key>
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<your_session_token>
 
 # 火山tos相关环境变量（知识库上传、二维码生成过程，依赖tos存储）
 export DATABASE_TOS_BUCKET=<your_tos_bucket_name>
@@ -147,6 +149,7 @@ agentkit config \
 agentkit config \
 -e VOLCENGINE_ACCESS_KEY=<your_ak> \
 -e VOLCENGINE_SECRET_KEY=<your_sk> \
+-e VOLCENGINE_SESSION_TOKEN=<your_session_token> \
 -e DATABASE_TOS_BUCKET=<your_tos_bucket> \
 -e DATABASE_TOS_REGION=<your_tos_region> \
 -e DATABASE_VIKING_COLLECTION=<your_knowledgebase_backend_viking_name> \

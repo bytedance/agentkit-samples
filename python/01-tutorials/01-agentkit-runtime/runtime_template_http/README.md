@@ -57,8 +57,10 @@ chmod 600 config.yaml
 
 配置中的 `role_name` 为空时，示例会复用账号中的
 `AgentKitDefaultRuntimeAccess` 角色；角色不存在时自动创建，并附加同名系统
-策略。显式角色必须已存在，示例不会修改其信任策略或权限。临时凭据仍通过
-`VOLCENGINE_AGENTKIT_SESSION_TOKEN` 提供。
+策略。显式角色必须已存在，示例不会修改其信任策略或权限。使用 STS 临时 AK/SK
+时，还需提供同一次签发的 `volcengine.session_token`；长期 AK/SK 可留空。非空的
+YAML 值优先，留空时读取 `VOLCENGINE_AGENTKIT_SESSION_TOKEN` 或
+`VOLCENGINE_SESSION_TOKEN`。
 
 ## 3. 预览创建请求
 

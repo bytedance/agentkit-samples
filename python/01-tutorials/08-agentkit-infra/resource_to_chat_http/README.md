@@ -108,7 +108,9 @@ cp -n ../config.yaml.example ../config.yaml
 在 `config.yaml` 中声明 Harness 的系统提示词、模型、AgentLoop、Tools、Skills、
 MCP Servers，SessionStore、Environment 和 Runtime 的资源规格，以及火山
 账号 AK/SK 和 Region，以及 Session 的标题、Prompt 和回复校验规则。命令行模型参数和
-`--agent-loop` 优先于 YAML。
+`--agent-loop` 优先于 YAML。使用 STS 临时 AK/SK 时，还需在同一配置中填写同一次签发的
+`volcengine.session_token`；长期 AK/SK 可留空。非空的 YAML 值优先，留空时读取
+`HARNESS_INFRA_SESSION_TOKEN`（兼容 `VOLCENGINE_AGENTKIT_SESSION_TOKEN`、`VOLCENGINE_SESSION_TOKEN`）。
 模板中标为“必填”的字段必须由用户填写；标为“按环境确认”的字段应按目标账号和
 地域调整；`environment.env_api_key` 及 `session` 下的 `id`、`name`、
 `endpoint_base_url` 禁止手填，由 01 和 03 管理。

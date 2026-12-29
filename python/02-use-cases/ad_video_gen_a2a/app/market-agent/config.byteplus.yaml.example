@@ -9,6 +9,7 @@ volcengine:
   # Optional: required only for the existing VikingDB and web_search tools.
   access_key:
   secret_key:
+  session_token:  # Optional: STS session token; falls back to VOLCENGINE_SESSION_TOKEN
 
 logging:
   level: DEBUG

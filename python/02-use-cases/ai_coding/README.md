@@ -130,6 +130,8 @@ uv pip install -r requirements.txt
 ```bash
 export VOLCENGINE_ACCESS_KEY={your_ak}
 export VOLCENGINE_SECRET_KEY={your_sk}
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN={your_session_token}
 export DATABASE_TOS_BUCKET={your_tos_bucket}
 export AGENTKIT_TOOL_ID={your_tool_id}
 export MODEL_AGENT_API_KEY={your_model_agent_api_key}
@@ -139,6 +141,7 @@ export MODEL_AGENT_API_KEY={your_model_agent_api_key}
 
 - `VOLCENGINE_ACCESS_KEY`: 火山引擎访问凭证的 Access Key
 - `VOLCENGINE_SECRET_KEY`: 火山引擎访问凭证的 Secret Key
+- `VOLCENGINE_SESSION_TOKEN`: 火山引擎 STS 临时凭证 Token（可选，长期 AK/SK 无需设置）
 - `DATABASE_TOS_BUCKET`: 用于存储生成的前端代码的 TOS 存储桶名称
   - 格式: `DATABASE_TOS_BUCKET={your_tos_bucket}`
   - 示例: `DATABASE_TOS_BUCKET=agentkit-platform-12345678901234567890`

@@ -64,6 +64,8 @@ credentials through the existing provider variables:
 export AGENTKIT_CLOUD_PROVIDER=byteplus
 export BYTEPLUS_ACCESS_KEY='<access-key>'
 export BYTEPLUS_SECRET_KEY='<secret-key>'
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 export BYTEPLUS_AGENTKIT_REGION=ap-southeast-1
 ```
 
@@ -72,7 +74,9 @@ automatically because deleted template names cannot be reused.
 
 Set `runtime_template.role_name` to a pre-created Runtime execution role in the
 current account. This example does not create or modify BytePlus IAM roles.
-Continue to provide temporary credentials through
+For Volcengine STS temporary credentials, also set `volcengine.session_token`
+in `config.yaml` (optional; empty falls back to the corresponding environment
+variable). For BytePlus, continue to provide temporary credentials through
 `BYTEPLUS_AGENTKIT_SESSION_TOKEN`.
 
 ## 3. Preview Create

@@ -49,6 +49,7 @@ def upload_file_to_tos(
     Environment variables required:
         VOLCENGINE_ACCESS_KEY: Volcano Engine access key
         VOLCENGINE_SECRET_KEY: Volcano Engine secret key
+        VOLCENGINE_SESSION_TOKEN: Optional STS session token (or BYTEPLUS_SESSION_TOKEN)
 
     Usage example:
         >>> url = upload_file_to_tos("./video.mp4")

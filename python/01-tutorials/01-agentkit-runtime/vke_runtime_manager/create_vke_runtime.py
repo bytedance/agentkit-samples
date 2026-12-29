@@ -1087,6 +1087,7 @@ def build_parser():
             "Config fields:\n"
             "  volcengine_access_key          火山引擎 AK。\n"
             "  volcengine_secret_key          火山引擎 SK。\n"
+            "  volcengine_session_token       可选，STS 临时凭证 Token；留空时读取 VOLCENGINE_SESSION_TOKEN。\n"
             "  volcengine_region              AgentKit 服务地域，例如 cn-beijing。\n"
             "  volcengine_agentkit_host       AgentKit 服务域名，例如 agentkit.cn-beijing.volcengineapi.com。\n"
             "  volcengine_agentkit_api_version  AgentKit OpenAPI 版本。\n"

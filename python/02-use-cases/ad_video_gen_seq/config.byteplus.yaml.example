@@ -19,6 +19,7 @@ volcengine:
   # Optional: required only when uploading artifacts to an existing Volcengine TOS bucket.
   access_key:
   secret_key:
+  session_token:  # Optional: STS session token; falls back to VOLCENGINE_SESSION_TOKEN
 
 database:
   tos:

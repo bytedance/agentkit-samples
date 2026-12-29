@@ -10,6 +10,7 @@ volcengine:
   # [optional] for Viking DB and `web_search` tool
   access_key:
   secret_key:
+  session_token:  # 可选：STS 临时凭证 Token，留空时读取 VOLCENGINE_SESSION_TOKEN
 
 logging:
   # ERROR

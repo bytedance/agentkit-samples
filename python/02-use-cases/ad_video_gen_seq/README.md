@@ -89,6 +89,7 @@ cp config.yaml.example config.yaml
 - `model.agent.image.*`：用于生图的模型配置
 - `model.agent.video.*`：用于生视频的模型配置
 - `volcengine.access_key` / `volcengine.secret_key`：用于 TOS 上传鉴权
+- `volcengine.session_token`：可选，使用 STS 临时凭据时填写（留空时读取 `VOLCENGINE_SESSION_TOKEN`）
 - `database.tos.bucket`：用于存储生成视频、图片等产物的 bucket 名称
   - 你可以将bucket设置为agentkit-platform-{{your_account_id}}
   - 其中 `{{your_account_id}}`需要替换为您的火山引擎账号 ID
@@ -127,6 +128,8 @@ python debug.py
 ```bash
 export VOLCENGINE_ACCESS_KEY={your_ak}
 export VOLCENGINE_SECRET_KEY={your_sk}
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN={your_session_token}
 ```
 
 部署到运行时

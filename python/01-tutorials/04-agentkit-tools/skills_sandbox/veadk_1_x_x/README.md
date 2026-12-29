@@ -210,6 +210,8 @@ export SKILL_SPACE_ID=<Your_Skill_Space_ID>
 # 火山引擎访问凭证（必需）
 export VOLCENGINE_ACCESS_KEY=<Your Access Key>
 export VOLCENGINE_SECRET_KEY=<Your Secret Key>
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 ```
 
 `agent.py` 默认使用 `veadk.SkillSandboxAgent` 委托远端 Skills Sandbox，并通过 A2A `message/stream` 将文本增量作为 ADK partial Event 返回。技能来源由远端 Sandbox 配置；主入口不读取本地 `SKILL_SPACE_ID` 或 `SKILL_DIR`。`advanced/a2a/` 中各示例仍沿用各自的技能加载方式。
@@ -280,6 +282,8 @@ export SKILL_SPACE_ID=<Your_Skill_Space_ID>
 # 火山引擎访问凭证（必需）
 export VOLCENGINE_ACCESS_KEY=<Your Access Key>
 export VOLCENGINE_SECRET_KEY=<Your Secret Key>
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 ```
 
 ### AgentKit 云上部署

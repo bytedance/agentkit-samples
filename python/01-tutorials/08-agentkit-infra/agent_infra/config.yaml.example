@@ -8,6 +8,7 @@ route:
 volcengine:
   access_key: "" # 留空时读取 HARNESS_INFRA_ACCESS_KEY
   secret_key: "" # 留空时读取 HARNESS_INFRA_SECRET_KEY
+  session_token: "" # 可选；STS 临时 AK/SK 必填，留空时读取 HARNESS_INFRA_SESSION_TOKEN
   region: "cn-beijing" # 按环境确认
 
 session:

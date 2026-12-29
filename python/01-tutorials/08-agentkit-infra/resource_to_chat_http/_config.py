@@ -280,7 +280,12 @@ def _control_config(raw: dict[str, Any], *, require_credentials: bool) -> Contro
         ),
         access_key=access_key,
         secret_key=secret_key,
-        session_token=_first_env(
+        session_token=_string(
+            volcengine.get("session_token"),
+            "volcengine.session_token",
+            allow_empty=True,
+        )
+        or _first_env(
             "HARNESS_INFRA_SESSION_TOKEN",
             "VOLCENGINE_AGENTKIT_SESSION_TOKEN",
             "VOLCENGINE_SESSION_TOKEN",

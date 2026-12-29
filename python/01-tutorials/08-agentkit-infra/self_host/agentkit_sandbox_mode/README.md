@@ -39,9 +39,11 @@ uv pip install --python resource_to_chat_http/.venv/bin/python \
 resource_to_chat_http/.venv/bin/python resource_to_chat_http/01_create_resources.py
 ```
 
-根据共享 `config.yaml.example` 填好 `config.yaml` 的账号 AK/SK 与模型 Key Name，
-创建资源时选择 `n`。脚本会创建 SelfHosted Environment、Environment API Key、
-Harness、模型 Runtime 和 Session，并输出三项连接信息。
+根据共享 `config.yaml.example` 填好 `config.yaml` 的账号 AK/SK 与模型 Key Name；
+使用 STS 临时 AK/SK 时同时填写同一次签发的 `volcengine.session_token`（留空时读取
+`HARNESS_INFRA_SESSION_TOKEN` 等环境变量）。创建资源时选择 `n`。脚本会创建
+SelfHosted Environment、Environment API Key、Harness、模型 Runtime 和 Session，
+并输出三项连接信息。
 
 ## AgentKit 部署
 

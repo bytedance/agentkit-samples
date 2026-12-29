@@ -140,6 +140,8 @@ export MODEL_AGENT_NAME=doubao-seed-evolving
 # 火山引擎访问凭证（必需）
 export VOLCENGINE_ACCESS_KEY=<Your Access Key>
 export VOLCENGINE_SECRET_KEY=<Your Secret Key>
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 
 # VikingDB 知识库集合名（必需）
 # 首次运行会自动创建同名 Collection；后续运行会复用该 Collection

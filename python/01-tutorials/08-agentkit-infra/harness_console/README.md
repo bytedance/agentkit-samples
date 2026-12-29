@@ -41,7 +41,7 @@ python -m pip install -r requirements.txt
 python server.py --config ../config.yaml
 ```
 
-控制面仍使用原脚本的 `HARNESS_INFRA_CONTROL_HOST`、`HARNESS_INFRA_CONTROL_SCHEME`、`HARNESS_INFRA_SERVICE`、`HARNESS_INFRA_API_VERSION`、地域及 AK/SK/STS 环境变量规则。`volcengine.access_key/secret_key/region` 优先来自 YAML，支持 `${ENV_NAME}`。HTTP 超时可通过 `HARNESS_INFRA_HTTP_TIMEOUT_SECONDS` 和 `HARNESS_INFRA_DATA_TIMEOUT_SECONDS` 调整。
+控制面仍使用原脚本的 `HARNESS_INFRA_CONTROL_HOST`、`HARNESS_INFRA_CONTROL_SCHEME`、`HARNESS_INFRA_SERVICE`、`HARNESS_INFRA_API_VERSION`、地域及 AK/SK/STS 环境变量规则。`volcengine.access_key/secret_key/session_token/region` 优先来自 YAML，支持 `${ENV_NAME}`；使用 STS 临时 AK/SK 时填写同一次签发的 `session_token`，留空时回退到 `HARNESS_INFRA_SESSION_TOKEN` 等环境变量。HTTP 超时可通过 `HARNESS_INFRA_HTTP_TIMEOUT_SECONDS` 和 `HARNESS_INFRA_DATA_TIMEOUT_SECONDS` 调整。
 
 ## 快速开始
 

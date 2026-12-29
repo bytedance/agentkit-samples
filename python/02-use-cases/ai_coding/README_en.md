@@ -132,6 +132,8 @@ Set the following environment variables:
 ```bash
 export BYTEPLUS_ACCESS_KEY={your_ak}
 export BYTEPLUS_SECRET_KEY={your_sk}
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN={your_session_token}
 export DATABASE_TOS_BUCKET=agentkit-platform-{{your_account_id}}
 export AGENTKIT_TOOL_ID={{your_tool_id}}
 export MODEL_AGENT_API_KEY={{your_model_agent_api_key}} # Required for local debugging, obtained from BytePlus ModelArk
@@ -141,6 +143,7 @@ export MODEL_AGENT_API_KEY={{your_model_agent_api_key}} # Required for local deb
 
 - `BYTEPLUS_ACCESS_KEY`: The Access Key for your BytePlus credentials.
 - `BYTEPLUS_SECRET_KEY`: The Secret Key for your BytePlus credentials.
+- `BYTEPLUS_SESSION_TOKEN`: Optional STS session token for temporary credentials (not needed for long-term AK/SK).
 - `DATABASE_TOS_BUCKET`: The name of the TOS bucket for storing generated frontend code.
   - Format: `DATABASE_TOS_BUCKET=agentkit-platform-{{your_account_id}}`
   - Example: `DATABASE_TOS_BUCKET=agentkit-platform-12345678901234567890`
@@ -163,6 +166,7 @@ cd 02-use-cases
 touch .env
 echo "BYTEPLUS_ACCESS_KEY=AK" >> .env
 echo "BYTEPLUS_SECRET_KEY=SK" >> .env
+echo "BYTEPLUS_SESSION_TOKEN=SESSION_TOKEN" >> .env
 echo "DATABASE_TOS_BUCKET=agentkit-platform-{{your_account_id}}" >> .env
 echo "AGENTKIT_TOOL_ID={{your_tool_id}}" >> .env
 echo "MODEL_AGENT_API_KEY={{your_model_agent_api_key}}" >> .env

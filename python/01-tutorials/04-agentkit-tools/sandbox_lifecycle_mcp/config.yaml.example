@@ -10,6 +10,7 @@ mcp:
   oauth:
     volcengine_access_key: "" # 必填。
     volcengine_secret_key: "" # 必填。
+    volcengine_session_token: "" # 可选。使用 STS 临时凭据时填写；也可由 VOLCENGINE_SESSION_TOKEN 提供。
     # 地域使用 VOLCENGINE_REGION，默认 cn-beijing。
     url: "" # 必填。或 MCP_URL；填写完整 Streamable HTTP URL（包含网关提供的路径）
     user_pool_uid: "" # 必填。MCP Gateway 入站鉴权关联的 UserPool

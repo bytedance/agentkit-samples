@@ -30,6 +30,8 @@ REMAINING = [
 ENV_BASE = {
     "VOLCENGINE_ACCESS_KEY": os.getenv("VOLCENGINE_ACCESS_KEY", ""),
     "VOLCENGINE_SECRET_KEY": os.getenv("VOLCENGINE_SECRET_KEY", ""),
+    "VOLCENGINE_SESSION_TOKEN": os.getenv("VOLCENGINE_SESSION_TOKEN", "")
+    or os.getenv("BYTEPLUS_SESSION_TOKEN", ""),
     "MODEL_AGENT_API_KEY": os.getenv(
         "MODEL_AGENT_API_KEY", os.getenv("ARK_API_KEY", "")
     ),

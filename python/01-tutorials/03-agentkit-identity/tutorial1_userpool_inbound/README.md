@@ -272,6 +272,8 @@ launch_types:
 # 将火山AK/SK配置到环境变量中，确保AK/SK有发布runtime的权限
 export VOLCENGINE_ACCESS_KEY=<火山AK>
 export VOLCENGINE_SECRET_KEY=<火山SK>
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 
 # 确保当前位于 tutorial1_userpool_inbound/test_agent 目录
 agentkit launch

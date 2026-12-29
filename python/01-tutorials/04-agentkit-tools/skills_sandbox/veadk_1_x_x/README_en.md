@@ -214,6 +214,8 @@ export SKILL_SPACE_ID=<Your_Skill_Space_ID>
 # BytePlus access credentials (required)
 export BYTEPLUS_ACCESS_KEY=<Your Access Key>
 export BYTEPLUS_SECRET_KEY=<Your Secret Key>
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 export CLOUD_PROVIDER=byteplus
 export BYTEPLUS_REGION=ap-southeast-1
 ```
@@ -287,6 +289,8 @@ export SKILL_SPACE_ID=<Your_Skill_Space_ID>
 # BytePlus access credentials (required)
 export BYTEPLUS_ACCESS_KEY=<Your Access Key>
 export BYTEPLUS_SECRET_KEY=<Your Secret Key>
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 export CLOUD_PROVIDER=byteplus
 export BYTEPLUS_REGION=ap-southeast-1
 ```

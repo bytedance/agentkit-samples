@@ -29,6 +29,8 @@ uv pip install -r requirements.txt
 export AGENTKIT_CLOUD_PROVIDER=volcengine
 export VOLCENGINE_ACCESS_KEY="<your-access-key>"
 export VOLCENGINE_SECRET_KEY="<your-secret-key>"
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 export VOLCENGINE_AGENTKIT_REGION=cn-beijing
 export AGENTKIT_TOOL_ID="<your-sandbox-template-id>"
 ```
@@ -42,6 +44,8 @@ BytePlus 配置方式与其他沙箱 SDK 示例相同：
 export AGENTKIT_CLOUD_PROVIDER=byteplus
 export BYTEPLUS_ACCESS_KEY="<your-access-key>"
 export BYTEPLUS_SECRET_KEY="<your-secret-key>"
+# 使用 STS 临时凭证时设置（可选）
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 export BYTEPLUS_AGENTKIT_REGION=ap-southeast-1
 export AGENTKIT_TOOL_ID="<your-byteplus-sandbox-template-id>"
 ```

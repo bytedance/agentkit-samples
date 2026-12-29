@@ -114,6 +114,8 @@ export AGENTKIT_TOOL_ID=<Your_Tool_ID>
 # BytePlus Access Credentials (required)
 export BYTEPLUS_ACCESS_KEY=<Your Access Key>
 export BYTEPLUS_SECRET_KEY=<Your Secret Key>
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 export CLOUD_PROVIDER=byteplus
 export BYTEPLUS_REGION=ap-southeast-1
 ```
@@ -173,6 +175,8 @@ uv run client.py
 # BytePlus Access Credentials (required)
 export BYTEPLUS_ACCESS_KEY=<Your Access Key>
 export BYTEPLUS_SECRET_KEY=<Your Secret Key>
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 export CLOUD_PROVIDER=byteplus
 export BYTEPLUS_REGION=ap-southeast-1
 ```

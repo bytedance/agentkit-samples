@@ -186,6 +186,9 @@ test -f config.yaml ||
 
 顶层 `route` 描述 APIG Endpoint 的复用和创建参数。API 调用凭据留在 `volcengine`，Runtime、Environment、SessionStore 的规格和网络留在各自配置段。
 
+- 长期凭证只需 `volcengine.access_key` 和 `volcengine.secret_key`，将 `volcengine.session_token` 留空，并确保未设置会话令牌环境变量。
+- STS 临时凭证需提供同一次签发的 AK、SK 和 Token，分别填入 `volcengine.access_key`、`volcengine.secret_key`、`volcengine.session_token`。也可将三项留空，由 `HARNESS_INFRA_ACCESS_KEY`、`HARNESS_INFRA_SECRET_KEY`、`HARNESS_INFRA_SESSION_TOKEN` 提供。非空的 YAML 值优先。
+
 实际运行会创建计费资源。三个样例只读取共享 YAML；各模式各自的 `.local/` 子目录只保存运行状态。队列模式首次签发的 Environment Key 保存于权限为 `0600` 的 `environment-key.json`，清理成功后移除。共享 YAML 和运行状态均不纳入版本管理。
 
 ### 三模式使用命令

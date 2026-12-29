@@ -114,6 +114,8 @@ Create a `.env` file in the `comic_drama_gen/` directory:
 ```bash
 BYTEPLUS_ACCESS_KEY=your_ak
 BYTEPLUS_SECRET_KEY=your_sk
+# Optional: STS session token
+BYTEPLUS_SESSION_TOKEN=your_session_token
 CLOUD_PROVIDER=byteplus
 BYTEPLUS_REGION=ap-southeast-1
 DATABASE_TOS_BUCKET=your_tos_bucket_name
@@ -133,6 +135,8 @@ DEFAULT_VIDEO_MODEL_NAME=dreamina-seedance-2-5-260628
 # Required
 export BYTEPLUS_ACCESS_KEY=your_ak
 export BYTEPLUS_SECRET_KEY=your_sk
+# Optional: STS session token
+export BYTEPLUS_SESSION_TOKEN=your_session_token
 export CLOUD_PROVIDER=byteplus
 export BYTEPLUS_REGION=ap-southeast-1
 
@@ -152,6 +156,7 @@ export DEFAULT_VIDEO_MODEL_NAME=dreamina-seedance-2-5-260628
 |----------|----------|---------|-------------|
 | `BYTEPLUS_ACCESS_KEY` | ✅ | — | BytePlus access key |
 | `BYTEPLUS_SECRET_KEY` | ✅ | — | BytePlus secret key |
+| `BYTEPLUS_SESSION_TOKEN` | ❌ | — | Optional BytePlus STS session token (for temporary credentials) |
 | `ARK_API_KEY` | ❌ | Cloud identity token | BytePlus ModelArk API key. Recommended for local or Docker debugging; AgentKit cloud deployment can obtain it from runtime identity. |
 | `DATABASE_TOS_BUCKET` | ✅ | — | TOS bucket name |
 | `COMIC_DRAMA_OUTPUT_DIR` | ❌ | `output/` under project dir | Output root directory |
@@ -344,6 +349,7 @@ docker build -t comic-drama-gen .
 docker run -p 8000:8000 \
   -e VOLCENGINE_ACCESS_KEY=your_ak \
   -e VOLCENGINE_SECRET_KEY=your_sk \
+  -e VOLCENGINE_SESSION_TOKEN=your_session_token \
   -e ARK_API_KEY=your_api_key \
   -e DATABASE_TOS_BUCKET=your_bucket \
   comic-drama-gen

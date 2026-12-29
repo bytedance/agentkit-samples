@@ -75,7 +75,7 @@ export CLOUD_PROVIDER=byteplus
 export BYTEPLUS_REGION=ap-southeast-1
 ```
 
-Then, edit `config.yaml` and fill in your BytePlus ModelArk API key. Repeat this operation for `market-agent`, `evaluate-agent`, `release-agent`, and `multimedia-agent`. Set `CLOUD_PROVIDER=byteplus` and `BYTEPLUS_REGION=ap-southeast-1` before starting the Agents. BytePlus AK/SK is only needed by optional workflows that still access VikingDB, web search, or VOD.
+Then, edit `config.yaml` and fill in your BytePlus ModelArk API key. Repeat this operation for `market-agent`, `evaluate-agent`, `release-agent`, and `multimedia-agent`. Set `CLOUD_PROVIDER=byteplus` and `BYTEPLUS_REGION=ap-southeast-1` before starting the Agents. BytePlus AK/SK is only needed by optional workflows that still access VikingDB, web search, or VOD; for STS temporary credentials, also set the optional `volcengine.session_token` (or `VOLCENGINE_SESSION_TOKEN`).
 
 For specific configuration items, please refer to the <a target="_blank" href="https://github.com/volcengine/veadk-python/blob/main/config.yaml.full">veadk-python config.yaml configuration document</a>.
 

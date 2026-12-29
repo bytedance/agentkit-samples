@@ -270,6 +270,8 @@ In the next section, we will use the AgentKit CLI to actually deploy an intellig
     # Configure BytePlus AK/SK in environment variables, ensuring AK/SK has permission to publish runtimes
     export BYTEPLUS_ACCESS_KEY=<BytePlus AK>
     export BYTEPLUS_SECRET_KEY=<BytePlus SK>
+    # Optional for STS temporary credentials
+    export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 
     # Make sure you are in the tutorial1_userpool_inbound/test_agent directory
     agentkit launch

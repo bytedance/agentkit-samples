@@ -6,6 +6,7 @@ import datetime as dt
 import importlib.util
 import json
 import os
+import secrets
 import stat
 import subprocess
 import sys
@@ -721,6 +722,26 @@ runtime_template:
         self.assertEqual(headers["X-Security-Token"], "session")
         self.assertIn("x-security-token", headers["Authorization"])
         self.assertNotIn("sk", headers["Authorization"])
+
+    def test_yaml_session_token_takes_priority_and_is_signed(self) -> None:
+        yaml_token = secrets.token_urlsafe(12)
+        env_token = secrets.token_urlsafe(12)
+        root = yaml.safe_load(self.config.read_text())
+        root["volcengine"]["session_token"] = yaml_token
+        self.config.write_text(yaml.safe_dump(root))
+        self.env["VOLCENGINE_AGENTKIT_SESSION_TOKEN"] = env_token
+        self.run_script("01_create_runtime_template.py")
+        headers = ContractHandler.requests[-1][2]
+        self.assertEqual(headers.get("X-Security-Token"), yaml_token)
+        self.assertIn("x-security-token", headers["Authorization"])
+
+    def test_empty_yaml_session_token_falls_back_to_env(self) -> None:
+        env_token = secrets.token_urlsafe(12)
+        self.env["VOLCENGINE_AGENTKIT_SESSION_TOKEN"] = env_token
+        self.run_script("01_create_runtime_template.py")
+        headers = ContractHandler.requests[-1][2]
+        self.assertEqual(headers.get("X-Security-Token"), env_token)
+        self.assertIn("x-security-token", headers["Authorization"])
 
     def test_error_response_retains_request_id(self) -> None:
         response = mock.Mock()

@@ -5,6 +5,7 @@ workspace_id: "" # 仅已有 Direct 运行绑定使用；不发送给公开 AKX 
 volcengine:
   access_key: "your-volcengine-access-key" # 必填：火山账号 Access Key
   secret_key: "your-volcengine-secret-key" # 必填：火山账号 Secret Key
+  session_token: "" # 可选；使用 STS 临时 AK/SK 时填写，留空时读取 HARNESS_INFRA_SESSION_TOKEN
   region: "cn-beijing" # 按环境确认
 
 session:

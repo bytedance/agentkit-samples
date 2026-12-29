@@ -91,6 +91,9 @@ export MODEL_IMAGE_API_KEY=<Your Ark API Key>
 export MODEL_VIDEO_NAME=doubao-seedance-2-5-260628
 export MODEL_VIDEO_API_BASE=https://ark.cn-beijing.volces.com/api/v3/
 export MODEL_VIDEO_API_KEY=<Your Ark API Key>
+
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 ```
 
 #### 3. 本地调试

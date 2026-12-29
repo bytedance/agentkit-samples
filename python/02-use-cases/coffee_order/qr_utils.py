@@ -38,7 +38,9 @@ def _init_tos_client():
 
     ak = os.getenv("VOLCENGINE_ACCESS_KEY", "")
     sk = os.getenv("VOLCENGINE_SECRET_KEY", "")
-    security_token = ""
+    security_token = os.getenv("VOLCENGINE_SESSION_TOKEN", "") or os.getenv(
+        "BYTEPLUS_SESSION_TOKEN", ""
+    )
     if not ak or not sk:
         cred = get_credential_from_vefaas_iam()
         ak = cred.access_key_id

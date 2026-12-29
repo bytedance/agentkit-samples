@@ -36,6 +36,8 @@ Volcengine is the default provider. You can also set it explicitly:
 export AGENTKIT_CLOUD_PROVIDER=volcengine
 export VOLCENGINE_ACCESS_KEY=<your-access-key>
 export VOLCENGINE_SECRET_KEY=<your-secret-key>
+# Optional for STS temporary credentials
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 export AGENTKIT_TOOL_ID=t-xxxxxxxx
 ```
 
@@ -63,6 +65,8 @@ Optional settings:
 export AGENTKIT_CLOUD_PROVIDER=byteplus
 export BYTEPLUS_ACCESS_KEY=<your-access-key>
 export BYTEPLUS_SECRET_KEY=<your-secret-key>
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 export AGENTKIT_TOOL_ID=t-xxxxxxxx
 ```
 

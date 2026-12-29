@@ -25,6 +25,7 @@ cp config.example.json config.json
 
 - `volcengine_access_key`
 - `volcengine_secret_key`
+- `volcengine_session_token`（可选，使用 STS 临时 AK/SK 时填写；留空时读取 `VOLCENGINE_SESSION_TOKEN`）
 
 最小配置示例：
 
@@ -65,6 +66,7 @@ cp config.example.json config.json
 | --- | --- | --- |
 | `volcengine_access_key` | 是 | 火山引擎 AK。 |
 | `volcengine_secret_key` | 是 | 火山引擎 SK。 |
+| `volcengine_session_token` | 否 | STS 临时凭证 Token，与 AK/SK 同一次签发；留空时读取 `VOLCENGINE_SESSION_TOKEN`。 |
 | `volcengine_region` | 是 | AgentKit 服务地域，例如 `cn-beijing`。 |
 | `volcengine_agentkit_host` | 是 | AgentKit 服务域名，例如 `agentkit.cn-beijing.volcengineapi.com`。 |
 | `volcengine_agentkit_api_version` | 是 | AgentKit OpenAPI 版本。 |

@@ -1,6 +1,7 @@
 {
   "volcengine_access_key": "",
   "volcengine_secret_key": "",
+  "volcengine_session_token": "",
   "volcengine_region": "cn-beijing",
   "volcengine_agentkit_host": "agentkit-stg.cn-beijing.volcengineapi.com",
   "volcengine_agentkit_api_version": "2025-10-30",

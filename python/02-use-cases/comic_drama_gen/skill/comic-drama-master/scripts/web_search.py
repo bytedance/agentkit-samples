@@ -72,7 +72,7 @@ def web_search(query: str) -> list[str]:
         version="2025-01-01",
         region="cn-beijing",
         host="mercury.volcengineapi.com",
-        header={"X-Security-Token": session_token},
+        session_token=session_token,
     )
 
     try:

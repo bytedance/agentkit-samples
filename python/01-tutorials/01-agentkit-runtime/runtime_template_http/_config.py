@@ -32,6 +32,7 @@ class ControlConfig:
     access_key: str
     secret_key: str
     region: str
+    session_token: str = ""
     project_name: str = ""
 
 
@@ -261,6 +262,11 @@ def load_config(argv: list[str] | None = None) -> ExampleConfig:
                 "volcengine.secret_key",
                 allow_empty=True,
             ),
+            session_token=_string(
+                volcengine.get("session_token", ""),
+                "volcengine.session_token",
+                allow_empty=True,
+            ),
             region=_string(volcengine.get("region"), "volcengine.region"),
         ),
         runtime_template=_runtime_config(root),
@@ -346,10 +352,20 @@ def activate_control(config: ExampleConfig, *, require_credentials: bool) -> Non
                 raise RuntimeError(f"{name} still contains an example placeholder")
             if any(character.isspace() for character in value):
                 raise RuntimeError(f"{name} must not contain whitespace")
+    if provider == "volcengine" and control.session_token:
+        if PLACEHOLDER_PATTERN.search(control.session_token):
+            raise RuntimeError(
+                "volcengine.session_token still contains an example placeholder"
+            )
+        if any(character.isspace() for character in control.session_token):
+            raise RuntimeError("volcengine.session_token must not contain whitespace")
     os.environ.setdefault("AGENTKIT_CLOUD_PROVIDER", "volcengine")
     if provider == "volcengine":
         os.environ["VOLCENGINE_AGENTKIT_ACCESS_KEY"] = control.access_key
         os.environ["VOLCENGINE_AGENTKIT_SECRET_KEY"] = control.secret_key
         os.environ["VOLCENGINE_ACCESS_KEY"] = control.access_key
         os.environ["VOLCENGINE_SECRET_KEY"] = control.secret_key
+        if control.session_token:
+            os.environ["VOLCENGINE_AGENTKIT_SESSION_TOKEN"] = control.session_token
+            os.environ["VOLCENGINE_SESSION_TOKEN"] = control.session_token
         os.environ["VOLCENGINE_AGENTKIT_REGION"] = control.region

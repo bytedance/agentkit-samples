@@ -17,6 +17,7 @@ model:
 volcengine:
   access_key:
   secret_key:
+  session_token:  # 可选：使用 STS 临时凭据时填写，留空时读取 VOLCENGINE_SESSION_TOKEN
 
 database:
   tos:

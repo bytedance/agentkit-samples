@@ -92,6 +92,7 @@ Key fields in `config.yaml` include:
 - `model.agent.image.*`: model configuration for image generation
 - `model.agent.video.*`: model configuration for video generation
 - `volcengine.access_key` / `volcengine.secret_key`: optional, used only when uploading to an existing Volcengine TOS bucket
+- `volcengine.session_token`: optional STS session token (falls back to `VOLCENGINE_SESSION_TOKEN` or `BYTEPLUS_SESSION_TOKEN`)
 - `database.tos.bucket`: bucket name used to store generated videos, images, and other artifacts
   - You can set the bucket to `agentkit-platform-{{your_account_id}}`
   - Replace `{{your_account_id}}` with your storage account ID
@@ -130,6 +131,8 @@ Set related environment variables before deployment:
 ```bash
 export BYTEPLUS_ACCESS_KEY={your_ak}
 export BYTEPLUS_SECRET_KEY={your_sk}
+# Optional for STS temporary credentials
+export BYTEPLUS_SESSION_TOKEN={your_session_token}
 export CLOUD_PROVIDER=byteplus
 export BYTEPLUS_REGION=ap-southeast-1
 ```

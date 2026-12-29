@@ -27,6 +27,8 @@ uv pip install -r requirements.txt
 export AGENTKIT_CLOUD_PROVIDER=volcengine
 export VOLCENGINE_ACCESS_KEY="<your-access-key>"
 export VOLCENGINE_SECRET_KEY="<your-secret-key>"
+# Optional for STS temporary credentials
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 export VOLCENGINE_AGENTKIT_REGION=cn-beijing
 export AGENTKIT_TOOL_ID="<your-sandbox-template-id>"
 ```

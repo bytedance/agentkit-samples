@@ -88,12 +88,16 @@ def get_signing_key(sk, date, region, service):
     return hmac_sha256(k_service, "request")
 
 
-def sign_request(method, host, path, query, headers, body, ak, sk, region, service):
+def sign_request(
+    method, host, path, query, headers, body, ak, sk, region, service, session_token=""
+):
     format_date = datetime.datetime.now(datetime.timezone.utc).strftime(
         "%Y%m%dT%H%M%SZ"
     )
     headers["X-Date"] = format_date
     headers["Host"] = host
+    if session_token:
+        headers["X-Security-Token"] = session_token
 
     if isinstance(body, bytes):
         body_hash = hashlib.sha256(body).hexdigest()
@@ -176,6 +180,10 @@ def call_api(
 
     ak = config["volcengine_access_key"]
     sk = config["volcengine_secret_key"]
+    session_token = config.get("volcengine_session_token") or os.getenv(
+        "VOLCENGINE_SESSION_TOKEN", ""
+    )
+    session_token = session_token.strip() if isinstance(session_token, str) else ""
 
     region = region or config["volcengine_region"]
     host = host or config["volcengine_agentkit_host"]
@@ -205,7 +213,17 @@ def call_api(
         headers["X-Forward-Env"] = x_forward_env
 
     headers = sign_request(
-        method, host, path, query, headers, sign_body, ak, sk, region, service
+        method,
+        host,
+        path,
+        query,
+        headers,
+        sign_body,
+        ak,
+        sk,
+        region,
+        service,
+        session_token=session_token,
     )
     query_string = "&".join(
         f"{quote(str(k), safe='-_.~')}={quote(str(v), safe='-_.~')}"

@@ -46,14 +46,22 @@ export VOLCENGINE_SECRET_KEY=
 
 在等号后分别填写账号 AK 和 SK。
 
-也可以填写 `config.yaml` 中的 `control.access_key` 和 `control.secret_key`。
-环境变量优先；同一凭据无需在两处重复填写。
+如使用 STS 临时凭据，还需设置同一次签发的 Session Token：
+
+```bash
+export VOLCENGINE_SESSION_TOKEN=
+```
+
+也可以填写 `config.yaml` 中的 `control.access_key`、`control.secret_key` 和可选的
+`control.session_token`。环境变量优先；长期 AK/SK 无需填写 Token，同一组临时凭证
+无需在两处重复填写。
 
 ### 必填与条件必填
 
 | 配置 | 必填条件 | 如何填写 |
 |---|---|---|
 | `control.access_key` / `secret_key` | **所有操作必填**，也可由上述环境变量提供 | 使用具备 AgentKit 权限的账号或 IAM 用户 AK/SK |
+| `control.session_token` | 可选，仅 STS 临时 AK/SK 需要 | 与 `access_key` / `secret_key` 同一次签发的 Token，也可由 `VOLCENGINE_SESSION_TOKEN` 提供 |
 | `model.ark_api_key_name` | **创建 Runtime、Harness、Deployment 时必填** | 已创建的方舟模型 Key **名称**，不是明文 Key，也不是 Environment API Key |
 | `model.id` | **创建 Runtime、Harness 时必填** | 账号可用的模型 ID；模板默认 `doubao-seed-evolving`，请确认可用 |
 | `model.base_url` | **创建 Runtime、Harness 时必填** | 可保留默认 `https://ark.cn-beijing.volces.com/api/v3` |

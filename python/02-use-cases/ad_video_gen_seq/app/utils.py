@@ -161,7 +161,9 @@ def upload_file_to_tos(
     # Retrieve STS from IAM Role
     access_key = os.getenv("VOLCENGINE_ACCESS_KEY")
     secret_key = os.getenv("VOLCENGINE_SECRET_KEY")
-    session_token = ""
+    session_token = os.getenv("VOLCENGINE_SESSION_TOKEN", "") or os.getenv(
+        "BYTEPLUS_SESSION_TOKEN", ""
+    )
 
     if not (access_key and secret_key):
         # try to get from vefaas iam

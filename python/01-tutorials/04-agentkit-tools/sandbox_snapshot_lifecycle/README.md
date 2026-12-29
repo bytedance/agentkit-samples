@@ -33,6 +33,8 @@ pip install -r python/01-tutorials/04-agentkit-tools/sandbox_snapshot_lifecycle/
 export AGENTKIT_CLOUD_PROVIDER=volcengine
 export VOLCENGINE_ACCESS_KEY="<Your Access Key>"
 export VOLCENGINE_SECRET_KEY="<Your Secret Key>"
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 export VOLCENGINE_REGION=cn-beijing
 export AGENTKIT_TOOL_ID=t-xxxxxxxx
 ```
@@ -43,6 +45,8 @@ export AGENTKIT_TOOL_ID=t-xxxxxxxx
 export AGENTKIT_CLOUD_PROVIDER=byteplus
 export BYTEPLUS_ACCESS_KEY="<Your Access Key>"
 export BYTEPLUS_SECRET_KEY="<Your Secret Key>"
+# 使用 STS 临时凭证时设置（可选）
+export BYTEPLUS_SESSION_TOKEN=<Your Session Token>
 export BYTEPLUS_REGION=ap-southeast-1
 export AGENTKIT_TOOL_ID=t-xxxxxxxx
 ```

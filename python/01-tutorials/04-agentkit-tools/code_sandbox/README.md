@@ -49,6 +49,8 @@ Session 前，需要配置火山引擎凭证：
 ```bash
 export VOLCENGINE_ACCESS_KEY=<your_access_key>
 export VOLCENGINE_SECRET_KEY=<your_secret_key>
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 export VOLCENGINE_REGION=<your_region>
 ```
 

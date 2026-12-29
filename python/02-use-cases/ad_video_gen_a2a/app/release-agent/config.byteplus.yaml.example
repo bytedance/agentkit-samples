@@ -13,6 +13,7 @@ volcengine:
   # Optional: required only when using the existing Volcengine VOD workflow.
   access_key:
   secret_key:
+  session_token:  # Optional: STS session token; falls back to VOLCENGINE_SESSION_TOKEN
 
 tools:
   vod:

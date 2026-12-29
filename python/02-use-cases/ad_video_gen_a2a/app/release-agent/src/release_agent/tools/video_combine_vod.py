@@ -91,6 +91,7 @@ vod_mcp_config = {
             "env": {
                 "VOLCENGINE_ACCESS_KEY": os.getenv("VOLCENGINE_ACCESS_KEY"),
                 "VOLCENGINE_SECRET_KEY": os.getenv("VOLCENGINE_SECRET_KEY"),
+                "VOLCENGINE_SESSION_TOKEN": os.getenv("VOLCENGINE_SESSION_TOKEN"),
             },
         }
     }

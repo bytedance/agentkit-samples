@@ -108,6 +108,8 @@ export MODEL_AGENT_NAME=deepseek-v4-pro-260425
 # 火山引擎访问凭证
 export VOLCENGINE_ACCESS_KEY=<Your Access Key>
 export VOLCENGINE_SECRET_KEY=<Your Secret Key>
+# 使用 STS 临时凭证时设置（可选）
+export VOLCENGINE_SESSION_TOKEN=<Your Session Token>
 
 # 火山MCP工具集地址和访问凭证
 export TOOL_MCP_ROUTER_URL=https://*****.apigateway-cn-****.volceapi.com/mcp
