@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: MIT
  */
 import { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, Layers, Loader2, Plus, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Layers, Loader2, Plus, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react';
+import type { ManagementAction } from '../components/ManagementDialog';
 import type { AppMode, SkillSpace } from '../types';
 import { formatDate, formatFullDate, isWritableMode, skillVisual } from '../utils';
 
@@ -18,6 +19,7 @@ interface Props {
   fetchedAt?: number;
   onSelectSpace: (id: string) => void;
   onRefresh: () => void;
+  onManage: (action: ManagementAction) => void;
   onPublishSpace: (spaceId: string) => void;
   onOpenChild: (space: SkillSpace, member: SkillSpace['members'][number]) => void;
 }
@@ -33,6 +35,7 @@ export function SpacesPage({
   fetchedAt,
   onSelectSpace,
   onRefresh,
+  onManage,
   onPublishSpace,
   onOpenChild,
 }: Props) {
@@ -43,6 +46,7 @@ export function SpacesPage({
   }, [spaces, q]);
   const active = filtered.find((s) => s.id === activeSpaceId) || filtered[0] || null;
 
+  const canManage = isWritableMode(mode) && !error && !refreshing && !!active?.id && !active.bindingInvalid;
   const publicCount = active?.members.filter((m) => m.isPublic).length || 0;
 
   return (
@@ -55,6 +59,17 @@ export function SpacesPage({
           <button type="button" className="btn outline" onClick={onRefresh} disabled={refreshing}>
             <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
             {refreshing ? '刷新中' : '刷新'}
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={!isWritableMode(mode)}
+            onClick={() => {
+              setQ('');
+              onManage({ type: 'createSpace' });
+            }}
+          >
+            <Plus size={15} /> 新建空间
           </button>
         </div>
       </header>
@@ -136,6 +151,14 @@ export function SpacesPage({
                     <div className="space-overview-actions">
                       <button
                         type="button"
+                        className="btn outline danger-action"
+                        disabled={!canManage}
+                        onClick={() => onManage({ type: 'deleteSpace', space: active })}
+                      >
+                        <Trash2 size={15} /> 删除空间
+                      </button>
+                      <button
+                        type="button"
                         className="btn primary"
                         onClick={() => onPublishSpace(active.id)}
                         disabled={!isWritableMode(mode)}
@@ -196,18 +219,13 @@ export function SpacesPage({
                         <span>版本</span>
                         <span>状态</span>
                         <span>可见性</span>
-                        <span />
+                        <span>操作</span>
                       </div>
                       {active.members.map((m, index) => {
                         const { tone, Icon } = skillVisual(m.skillName || m.skillId, m.description);
                         return (
-                          <button
-                            type="button"
-                            className="member-row member-item"
-                            key={`${m.skillId}-${m.version}-${index}`}
-                            onClick={() => onOpenChild(active, m)}
-                          >
-                            <span className="member-skill">
+                          <div className="member-row member-item" key={`${m.skillId}-${m.version}-${index}`}>
+                            <button type="button" className="member-skill" onClick={() => onOpenChild(active, m)}>
                               <span className={`icon-tile tone-${tone} member-icon`}>
                                 <Icon size={16} strokeWidth={1.8} />
                               </span>
@@ -215,7 +233,10 @@ export function SpacesPage({
                                 <strong>{m.skillName || m.skillId}</strong>
                                 <em>{m.description || m.skillId}</em>
                               </span>
-                            </span>
+                              <span className="member-arrow">
+                                <ArrowUpRight size={15} />
+                              </span>
+                            </button>
                             <span title={m.versionInvalid ? '绑定版本信息异常，请重新核对' : undefined}>
                               <code className="version-chip">{m.versionInvalid ? '绑定异常' : m.version || '—'}</code>
                             </span>
@@ -230,10 +251,16 @@ export function SpacesPage({
                                 {m.isPublic ? '公开' : '私有'}
                               </span>
                             </span>
-                            <span className="member-arrow">
-                              <ArrowUpRight size={16} />
-                            </span>
-                          </button>
+                            <button
+                              type="button"
+                              className="text-link danger-link"
+                              aria-label={`移除 ${m.skillName || m.skillId}`}
+                              disabled={!canManage || !m.skillId || !m.version || m.versionInvalid}
+                              onClick={() => onManage({ type: 'removeMember', space: active, member: m })}
+                            >
+                              移除
+                            </button>
+                          </div>
                         );
                       })}
                     </div>

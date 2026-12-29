@@ -14,6 +14,7 @@ interface Props {
   onOpen: (skill: SkillSummary, source: 'square' | 'private') => void;
   onImport?: (skill: SkillSummary) => void;
   importDisabled?: boolean;
+  trailing?: React.ReactNode;
   fallback?: boolean;
 }
 
@@ -25,6 +26,7 @@ export function SkillCard({
   onOpen,
   onImport,
   importDisabled = false,
+  trailing,
   fallback = false,
 }: Props) {
   const name = typeof skill.name === 'string' && skill.name ? skill.name : '未命名技能';
@@ -114,6 +116,7 @@ export function SkillCard({
 
       <div className="skill-card-footer">
         <span className="updated-at">更新于 {formatDate(skill.updatedAt)}</span>
+        {trailing}
         {onImport ? (
           <div className="skill-card-actions">
             <button

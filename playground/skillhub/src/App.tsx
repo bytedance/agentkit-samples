@@ -10,6 +10,7 @@ import { isWritableMode } from './utils';
 import { DetailDrawer } from './components/DetailDrawer';
 import { useFocusTrap } from './useFocusTrap';
 import { CreateSkillModal } from './components/CreateSkillModal';
+import { ManagementDialog, type ManagementAction } from './components/ManagementDialog';
 import { PublishModal } from './components/PublishModal';
 import { SquarePage } from './pages/SquarePage';
 import { PrivatePage } from './pages/PrivatePage';
@@ -24,9 +25,17 @@ function readHashPage(): PageKey {
   return (PAGES as string[]).includes(raw) ? (raw as PageKey) : 'square';
 }
 
-function loadFavorites(): { items: FavoriteItem[]; error: string } {
+function favoritesStorage(mockScope?: string) {
+  return mockScope ? window.sessionStorage : window.localStorage;
+}
+
+function favoritesKey(mockScope?: string) {
+  return mockScope ? FAV_KEY + '.' + mockScope : FAV_KEY;
+}
+
+function loadFavorites(mockScope?: string): { items: FavoriteItem[]; error: string } {
   try {
-    const raw = window.localStorage.getItem(FAV_KEY);
+    const raw = favoritesStorage(mockScope).getItem(favoritesKey(mockScope));
     if (!raw) return { items: [], error: '' };
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return { items: [], error: '收藏记录格式异常' };
@@ -40,7 +49,8 @@ function loadFavorites(): { items: FavoriteItem[]; error: string } {
   }
 }
 
-export default function App() {
+export default function App({ mockScope }: { mockScope?: string }) {
+  const [management, setManagement] = useState<ManagementAction | null>(null);
   const [page, setPage] = useState<PageKey>(readHashPage);
   const [mobileNav, setMobileNav] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -94,7 +104,7 @@ export default function App() {
   const [spacesRefreshing, setSpacesRefreshing] = useState(false);
   const [activeSpaceId, setActiveSpaceId] = useState('');
 
-  const [favState, setFavState] = useState(loadFavorites);
+  const [favState, setFavState] = useState(() => loadFavorites(mockScope));
   const [favErrorDismissed, setFavErrorDismissed] = useState(false);
 
   const [selected, setSelected] = useState<{ skill: SkillSummary; source: 'square' | 'private' } | null>(null);
@@ -317,7 +327,7 @@ export default function App() {
   const commitFavorites = useCallback(
     (nextItems: FavoriteItem[], successMessage: string, failurePrefix: string, nextError = ''): boolean => {
       try {
-        window.localStorage.setItem(FAV_KEY, JSON.stringify(nextItems));
+        favoritesStorage(mockScope).setItem(favoritesKey(mockScope), JSON.stringify(nextItems));
       } catch (err) {
         const reason = err instanceof Error ? err.message : '本地存储不可用';
         showToast(`${failurePrefix}：${reason}`);
@@ -327,7 +337,7 @@ export default function App() {
       showToast(successMessage);
       return true;
     },
-    [showToast],
+    [showToast, mockScope],
   );
 
   const toggleFavorite = useCallback(
@@ -360,7 +370,7 @@ export default function App() {
 
   const resetFavorites = useCallback(() => {
     try {
-      window.localStorage.removeItem(FAV_KEY);
+      favoritesStorage(mockScope).removeItem(favoritesKey(mockScope));
     } catch (err) {
       const reason = err instanceof Error ? err.message : '本地存储不可用';
       showToast(`重置收藏失败：${reason}`);
@@ -369,7 +379,29 @@ export default function App() {
     setFavState({ items: [], error: '' });
     setFavErrorDismissed(false);
     showToast('本地收藏已重置');
-  }, [showToast]);
+  }, [showToast, mockScope]);
+
+  function finishManagement(newSpaceId?: string) {
+    if (!management) return;
+    setManagement(null);
+    const messages = {
+      createSpace: '已创建技能空间',
+      deleteSkill: '已删除私有技能',
+      deleteSpace: '已删除技能空间',
+      removeMember: '已从空间移除技能',
+    };
+    const message = messages[management.type];
+    if (management.type === 'deleteSkill' && favoriteKeys.has('private::' + management.skill.id)) {
+      const next = favState.items.filter((item) => item.source !== 'private' || item.skill.id !== management.skill.id);
+      commitFavorites(next, message, '技能已删除，更新收藏失败', favState.error);
+    } else {
+      showToast(message);
+    }
+    if (newSpaceId) setActiveSpaceId(newSpaceId);
+    if (management.type === 'deleteSkill') loadPriv(priv.query, true, true);
+    loadSpaces('', true);
+    loadMeta();
+  }
 
   const privQueryRef = useRef(priv.query);
   privQueryRef.current = priv.query;
@@ -596,14 +628,8 @@ export default function App() {
               </dd>
             </div>
             <div>
-              <dt>{mode === 'mock' ? '运行位置' : '区域'}</dt>
-              <dd>
-                {mode === 'mock'
-                  ? squareFallback
-                    ? '内置 Mock 回退 · 写入内存状态'
-                    : '公共实时读取 · 写入内存状态'
-                  : meta?.region || 'cn-beijing'}
-              </dd>
+              <dt>{mode === 'mock' ? '数据保存' : '区域'}</dt>
+              <dd>{mode === 'mock' ? '会话闲置 30 分钟后重置' : meta?.region || 'cn-beijing'}</dd>
             </div>
             <div>
               <dt>凭证</dt>
@@ -683,6 +709,7 @@ export default function App() {
             onNew={openCreate}
             onCreate={openCreate}
             onPublish={(s) => openPublishSkill(s.id)}
+            onDelete={(skill) => setManagement({ type: 'deleteSkill', skill })}
           />
         )}
         {page === 'spaces' && (
@@ -698,6 +725,7 @@ export default function App() {
             onSelectSpace={setActiveSpaceId}
             onRefresh={() => loadSpaces('', true)}
             onPublishSpace={openPublishSpace}
+            onManage={setManagement}
             onOpenChild={openChild}
           />
         )}
@@ -731,6 +759,15 @@ export default function App() {
           }}
         />
       ) : null}
+
+      {management && (
+        <ManagementDialog
+          action={management}
+          mode={mode}
+          onClose={() => setManagement(null)}
+          onSuccess={finishManagement}
+        />
+      )}
 
       <CreateSkillModal
         open={createOpen}

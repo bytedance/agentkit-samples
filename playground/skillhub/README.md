@@ -9,10 +9,10 @@ An open-source AgentKit SkillHub sample consisting of a **web frontend, a lightw
 ## Features
 
 - **Skill Square**: Connects to the public FindSkill API (`https://skills.volces.com` by default), with paged search, `SKILL.md` preview, package download, and one-click import into the private library. Falls back to built-in demo data when the API is unreachable.
-- **Private Skills**: Grid/list views, search, status filter, and sorting. Create skills from a description, a ZIP upload, or a TOS URL; edit an existing skill to produce a new version.
+- **Private Skills**: Grid/list views, search, status filter, and sorting. Create skills from a description, a ZIP upload, or a TOS URL. Edit a skill to create a new version. Deleting a private skill removes all versions and space bindings.
 - **Skill Details**: Version switching and description/source views. Private skills show quality-check and security-scan reports; Skill Square entries only show description and usage instructions.
-- **Skill Spaces**: Two-column desktop layout with a three-step single-skill publishing flow (select → review changes → per-item receipts).
-- **Favorites**: Filter by square/private source, persisted in `localStorage`.
+- **Skill Spaces**: Create and delete spaces, publish skills (select → review changes → view receipts), and remove individual bindings. Deleting a space or removing a binding keeps the skill in its library.
+- **Favorites**: Filter by square/private source. Mock mode uses per-tab `sessionStorage`. Cloud modes use `localStorage`.
 - **Safe Validation & Atomic Install**: The CLI ships with built-in ZIP parsing and strict validation for path traversal, symlinks, UTF-8, and frontmatter, then installs atomically.
 
 ## Architecture
@@ -26,12 +26,16 @@ CLI + Agent Skill ───────┘                        ├──▶ F
                                                    └──▶ AgentKit OpenAPI (explicit opt-in)
 ```
 
-- The BFF runs in **Mock mode** by default, listens on `127.0.0.1` only, and requires no cloud credentials. Data lives in process memory and resets on restart.
+- The BFF runs in **Mock mode** by default, listens on `127.0.0.1` only, and requires no cloud credentials.
+- Mock private skills and spaces are isolated by browser session. Regular tabs share data. Open a private window to try a second session. API clients must retain and resend the `skillhub_mock` cookie. The CLI sees only the built-in private examples.
+- Each process keeps up to 128 sessions in memory, evicting the least recently used session first. Data resets after 30 minutes of inactivity or a process restart. Enable sticky sessions when running multiple instances.
 - Real cloud reads/writes must be enabled explicitly via `SKILLHUB_MODE`, credentials, and an explicit listen address. Before production deployment, plug enterprise SSO / OIDC / gateway authentication into `server/auth.mjs`.
 
 ## Quick Start
 
-Requirements: Node.js ≥ 22 and npm. All dependencies resolve from the public npm registry.
+[Try the live demo on veFaaS (Mock mode)](https://sropm4nvmds1gv937lv08.apigateway-cn-beijing.volceapi.com/). Visitors share demo data, so use sample content only.
+
+To run locally, use Node.js ≥ 22 and npm. All dependencies resolve from the public npm registry.
 
 ```bash
 npm install
@@ -146,6 +150,10 @@ The CLI reads `SKILLHUB_URL` or `~/.config/skillhub/config.json`, defaulting to 
 | `GET` | `/api/skills/:id` | Private skill detail (versions, quality, security report) |
 | `GET` | `/api/spaces` | Skill space listing |
 | `GET` | `/api/spaces/:id` | Skill space detail |
+| `POST` | `/api/spaces` | Create a space with `name` and optional `description` and `projectName` |
+| `DELETE` | `/api/spaces/:id` | Delete a space and its bindings |
+| `DELETE` | `/api/spaces/:spaceId/skills/:skillId?expected_version=v1` | Check the bound version and remove a skill from a space |
+| `DELETE` | `/api/skills/:id` | Delete all versions and space bindings of a private skill |
 | `POST` | `/api/skills` | Create a skill or import a package |
 | `POST` | `/api/skills/:id/versions` | Edit and create a new version |
 | `POST` | `/api/publish` | Publish a skill to spaces |

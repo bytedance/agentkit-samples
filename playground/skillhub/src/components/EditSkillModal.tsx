@@ -108,7 +108,7 @@ export function EditSkillModal({
       .map((id) => ({
         id,
         name: id,
-        description: '该空间不在当前已加载的空间列表中（已绑定，取消勾选可移除）',
+        description: '该空间不在当前已加载的空间列表中（已绑定，取消勾选可跳过本次发布）',
         status: 'unknown',
         createdAt: 0,
         updatedAt: 0,

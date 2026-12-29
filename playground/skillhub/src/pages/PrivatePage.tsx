@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   UploadCloud,
   Wrench,
   X,
@@ -41,6 +42,7 @@ interface Props {
   onFavorite: (skill: SkillSummary, source: 'square' | 'private') => void;
   onNew: () => void;
   onPublish: (skill: SkillSummary) => void;
+  onDelete: (skill: SkillSummary) => void;
   onCreate: () => void;
 }
 
@@ -60,6 +62,7 @@ export function PrivatePage({
   onFavorite,
   onNew,
   onPublish,
+  onDelete,
   onCreate,
 }: Props) {
   const [view, setView] = useState<'grid' | 'list'>('grid');
@@ -76,6 +79,25 @@ export function PrivatePage({
     });
     return out;
   }, [items, sort, status]);
+
+  function deleteButton(skill: SkillSummary) {
+    if (skill.isPublic) return null;
+    return (
+      <button
+        type="button"
+        className="icon-btn danger-action"
+        aria-label={`删除私有技能 ${skill.name}`}
+        title="删除私有技能"
+        disabled={!isWritableMode(mode) || !skill.id || refreshing}
+        onClick={(event) => {
+          event.stopPropagation();
+          onDelete(skill);
+        }}
+      >
+        <Trash2 size={15} />
+      </button>
+    );
+  }
 
   return (
     <div className="page private-page">
@@ -271,6 +293,7 @@ export function PrivatePage({
               favorite={favoriteIds.has(`private::${skill.id}`)}
               onFavorite={onFavorite}
               onOpen={(s) => onOpen(s)}
+              trailing={deleteButton(skill)}
             />
           ))}
         </div>
@@ -285,18 +308,21 @@ export function PrivatePage({
               onFavorite={() => onFavorite(skill, 'private')}
               onOpen={() => onOpen(skill)}
               trailing={
-                <button
-                  type="button"
-                  className="btn outline tiny-btn"
-                  disabled={!isWritableMode(mode)}
-                  title={!isWritableMode(mode) ? '只读模式或服务状态未知，写入已禁用' : ''}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPublish(skill);
-                  }}
-                >
-                  发布
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn outline tiny-btn"
+                    disabled={!isWritableMode(mode)}
+                    title={!isWritableMode(mode) ? '只读模式或服务状态未知，写入已禁用' : ''}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPublish(skill);
+                    }}
+                  >
+                    发布
+                  </button>
+                  {deleteButton(skill)}
+                </>
               }
             />
           ))}

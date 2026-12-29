@@ -9,10 +9,10 @@
 ## 功能
 
 - **技能广场**：对接公开的 FindSkill 接口（默认 `https://skills.volces.com`），支持分页搜索、查看 `SKILL.md`、下载并一键导入私有库；接口不可达时自动回退内置演示数据。
-- **私有技能**：网格 / 列表切换，搜索、状态筛选、排序；支持编写说明、上传 ZIP、TOS 地址三种来源创建技能，并基于当前版本编辑生成新版本。
+- **私有技能**：网格 / 列表切换，搜索、状态筛选、排序；支持编写说明、上传 ZIP、TOS 地址三种方式创建技能，编辑后生成新版本。删除私有技能会一并删除全部版本和空间绑定。
 - **技能详情**：版本切换、说明 / 源码视图；私有技能展示质量检查与安全扫描报告；技能广场技能仅展示说明与接入方式。
-- **技能空间**：桌面左右双栏，支持单技能发布三步流（选择 → 核对变更 → 逐项回执）。
-- **我的收藏**：按广场 / 私有来源筛选，`localStorage` 持久化。
+- **技能空间**：可新建和删除空间，按「选择 → 核对变更 → 查看回执」发布技能。移除技能或删除空间后，原技能仍保留在技能库中。
+- **我的收藏**：按广场 / 私有来源筛选。Mock 模式下收藏保存在当前标签页的 `sessionStorage`，云端模式使用 `localStorage`。
 - **安全校验与原子安装**：CLI 内置 ZIP 解析、路径穿越 / 符号链接 / UTF-8 / frontmatter 校验，安装时原子落盘。
 
 ## 架构
@@ -26,12 +26,16 @@ CLI + Agent Skill ───────┘                        ├──▶ F
                                                    └──▶ AgentKit OpenAPI (explicit opt-in)
 ```
 
-- BFF 默认以 **Mock 模式**运行，只监听 `127.0.0.1`，不需要任何云凭证；数据保存在进程内存中，重启后重置。
+- BFF 默认以 **Mock 模式**运行，只监听 `127.0.0.1`，无需云凭证。
+- Mock 私有技能和空间按浏览器会话隔离。同一浏览器的普通标签页共享数据，可用无痕窗口体验另一份数据。API 客户端需保留并回传 `skillhub_mock` Cookie，CLI 的私有库只显示内置样例。
+- 每个进程最多保留 128 个会话，超出时淘汰最久未使用的会话。闲置 30 分钟或重启进程后，数据重置。多实例部署需开启会话保持。
 - 真实云端读写必须通过 `SKILLHUB_MODE`、凭证和显式的监听地址开启。生产部署前请在 `server/auth.mjs` 接入企业 SSO / OIDC / 网关鉴权。
 
 ## 快速体验
 
-前置：Node.js ≥ 22、npm。所有依赖来自公共 npm 源。
+[veFaaS 在线演示（Mock 模式）](https://sropm4nvmds1gv937lv08.apigateway-cn-beijing.volceapi.com/)。访客共享演示数据，请仅使用示例内容。
+
+本地运行需要 Node.js ≥ 22 和 npm。所有依赖来自公共 npm 源。
 
 ```bash
 npm install
@@ -146,6 +150,10 @@ skillhub --help
 | `GET` | `/api/skills/:id` | 私有技能详情（版本、质检、安全报告） |
 | `GET` | `/api/spaces` | 技能空间列表 |
 | `GET` | `/api/spaces/:id` | 技能空间详情 |
+| `POST` | `/api/spaces` | 创建空间，必填 `name`，可选 `description`、`projectName` |
+| `DELETE` | `/api/spaces/:id` | 删除空间及其发布关系 |
+| `DELETE` | `/api/spaces/:spaceId/skills/:skillId?expected_version=v1` | 核对当前绑定版本后移除技能 |
+| `DELETE` | `/api/skills/:id` | 删除私有技能的全部版本及空间绑定 |
 | `POST` | `/api/skills` | 创建技能 / 导入技能包 |
 | `POST` | `/api/skills/:id/versions` | 编辑生成新版本 |
 | `POST` | `/api/publish` | 发布技能到空间 |

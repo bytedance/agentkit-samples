@@ -533,7 +533,9 @@ export function DetailDrawer({
                   ) : null}
                   <div className="cmd-bar">
                     <div className="cmd-bar-label">
-                      <span>终端安装命令</span>
+                      <span>
+                        {mode === 'mock' && !isSquare ? '终端安装示例 · CLI 仅可访问内置私有技能版本' : '终端安装命令'}
+                      </span>
                     </div>
                     <div className="cmd-bar-main">
                       <code>$ {installCmd}</code>
@@ -764,7 +766,9 @@ export function DetailDrawer({
                       ? fallback
                         ? '当前 FindSkill 暂不可用，展示的是内置 Mock 演示技能；仍可使用开源 CLI 通过当前 AgentKit SkillHub 端点拉取演示技能包。'
                         : '使用开源 CLI 从 FindSkill 拉取公共技能包，校验 frontmatter、UTF-8 与路径安全后原子落盘。'
-                      : '使用开源 CLI 从当前 AgentKit SkillHub 端点拉取指定版本，校验 frontmatter、UTF-8 与路径安全后原子落盘。'}
+                      : mode === 'mock'
+                        ? 'CLI 使用独立的 Mock 会话，仅能安装内置私有技能版本。浏览器中创建或修改的版本仅在当前会话可用。'
+                        : '使用开源 CLI 从当前 AgentKit SkillHub 端点拉取指定版本，校验 frontmatter、UTF-8 与路径安全后原子落盘。'}
                   </p>
                   <div className="code-card">
                     <div className="code-card-head">

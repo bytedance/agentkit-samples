@@ -1009,14 +1009,17 @@ export function createMockStore() {
   ];
   const spaceById = new Map(spaces.map((space) => [space.id, space]));
 
+  // 已删除技能的 ID 也保留，避免旧页面误操作后来创建的同名技能。
+  const issuedSkillIds = new Set(privateById.keys());
   function uniqueSkillId(base) {
     const normalized = sanitizeCloudSkillName(base, 'mock-skill');
     let id = `mock-${normalized}`;
     let counter = 2;
-    while (privateById.has(id)) {
+    while (issuedSkillIds.has(id)) {
       id = `mock-${normalized}-${counter}`;
       counter += 1;
     }
+    issuedSkillIds.add(id);
     return id;
   }
 
@@ -1034,6 +1037,11 @@ export function createMockStore() {
     else space.bindings.push({ skillId, version });
     space.updatedAt = Date.now();
     return true;
+  }
+
+  function unbind(space, skillId) {
+    space.bindings = space.bindings.filter((binding) => binding.skillId !== skillId);
+    space.updatedAt = Date.now();
   }
 
   function mapSpace(space) {
@@ -1091,6 +1099,14 @@ export function createMockStore() {
     };
   }
 
+  function validateCreateSpaces(value) {
+    const ids = normalizeSpaceIds(value);
+    if (ids.some((id) => !spaceById.has(id))) {
+      throw httpError(404, 'SPACE_NOT_FOUND', '目标空间已不存在，请刷新后重新选择');
+    }
+    return ids;
+  }
+
   function bindNewSkillToSpaces(skillId, version, spaceIds) {
     const publishedTo = [];
     for (const spaceId of spaceIds) {
@@ -1126,6 +1142,7 @@ export function createMockStore() {
     } = {}) {
       const key = String(squareId || '').trim();
       if (!key) throw httpError(400, 'BAD_REQUEST', '缺少 squareId');
+      const requestedSpaces = validateCreateSpaces(skillSpaces);
       const existing = privateSkills.find((skill) => skill.importedFrom === key);
       if (existing) {
         return { Id: existing.id, IdempotentId: existing.id, name: existing.name, description: existing.description };
@@ -1144,7 +1161,6 @@ export function createMockStore() {
       });
       nextFiles.set(skillMdKey, Buffer.from(nextMd, 'utf8'));
       validateSkillMap(nextFiles);
-      const requestedSpaces = normalizeSpaceIds(skillSpaces);
       const normalizedLicense =
         (typeof license === 'string' ? license.trim() : '') || extractPackageLicense(nextMd, nextFiles);
       const id = uniqueSkillId(finalName);
@@ -1357,6 +1373,52 @@ export function createMockStore() {
       return mapSpace(space);
     },
 
+    createSpace({ name, description, projectName }) {
+      if (spaces.some((space) => space.name === name)) {
+        throw httpError(409, 'SPACE_EXISTS', '空间名称已存在');
+      }
+      const now = Date.now();
+      const space = {
+        id: 'space-' + crypto.randomUUID(),
+        name,
+        description,
+        project: projectName || 'default',
+        status: 'running',
+        bindings: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      spaces.unshift(space);
+      spaceById.set(space.id, space);
+      return { id: space.id };
+    },
+
+    deleteSpace(id) {
+      const space = spaceById.get(id);
+      if (!space) throw httpError(404, 'SPACE_NOT_FOUND', '技能空间不存在');
+      spaceById.delete(id);
+      spaces.splice(spaces.indexOf(space), 1);
+    },
+
+    deleteSkill(id) {
+      const skill = privateById.get(id);
+      if (!skill) throw httpError(404, 'SKILL_NOT_FOUND', '私有技能不存在');
+      for (const space of spaces) {
+        if (getBinding(space.id, id)) unbind(space, id);
+      }
+      privateById.delete(id);
+      privateSkills.splice(privateSkills.indexOf(skill), 1);
+    },
+
+    removeMember(spaceId, skillId, expectedVersion) {
+      const space = spaceById.get(spaceId);
+      if (!space) throw httpError(404, 'SPACE_NOT_FOUND', '技能空间不存在');
+      if (getBinding(spaceId, skillId) !== expectedVersion) {
+        throw httpError(409, 'BINDING_CHANGED', '空间绑定已变化，请刷新后重试');
+      }
+      unbind(space, skillId);
+    },
+
     publish(body = {}) {
       if (!body || typeof body !== 'object' || Array.isArray(body) || !Array.isArray(body.pairs)) {
         throw httpError(400, 'BAD_REQUEST', '发布请求必须提供 pairs 数组并逐项携带 expectedVersion');
@@ -1479,7 +1541,7 @@ export function createMockStore() {
 
     createSkill(body = {}) {
       const projectName = asText(body.projectName).trim() || 'default';
-      const requestedSpaces = normalizeSpaceIds(body.skillSpaces);
+      const requestedSpaces = validateCreateSpaces(body.skillSpaces);
       const source = asText(body.source).trim();
       let name = asText(body.name).trim();
       let description = preserveText(body.description);

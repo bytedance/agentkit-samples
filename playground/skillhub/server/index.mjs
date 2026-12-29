@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { AgentKitError, VolcOpenApiClient, createCredentialProvider } from './agentkit.mjs';
 import { authenticate } from './auth.mjs';
 import { loadConfig } from './config.mjs';
-import { createMockStore } from './mock.mjs';
+import { createMockSessions } from './mock-sessions.mjs';
 import { sanitizeSecurityReport } from './security-report.mjs';
 import { readZip, writeZip } from '../lib/zip.mjs';
 import {
@@ -31,7 +31,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
 const config = loadConfig();
-const mockStore = config.mode === 'mock' ? createMockStore() : null;
+const mockSession = config.mode === 'mock' ? createMockSessions() : null;
 const getCredentials = createCredentialProvider(config.cloud);
 const client = new VolcOpenApiClient({
   endpoint: config.cloud.endpoint,
@@ -46,9 +46,17 @@ async function cached(key, ttlMs, loader, { refresh = false } = {}) {
   const hit = cache.get(key);
   const now = Date.now();
   if (!refresh && hit && hit.expiresAt > now) return hit.value;
-  const value = await loader();
-  cache.set(key, { value, expiresAt: now + ttlMs });
-  return value;
+  // 写请求失效缓存后，不允许先发出的慢查询把旧列表写回来。
+  const entry = { expiresAt: 0 };
+  cache.set(key, entry);
+  try {
+    const value = await loader();
+    if (cache.get(key) === entry) cache.set(key, { value, expiresAt: now + ttlMs });
+    return value;
+  } catch (error) {
+    if (cache.get(key) === entry) cache.delete(key);
+    throw error;
+  }
 }
 
 const toMs = (v) => {
@@ -1291,13 +1299,9 @@ async function readJsonBody(req, limit = 2 * 1024 * 1024) {
   return parsed;
 }
 
-async function handleMockApi(req, res, url, user) {
+async function handleMockApi(req, res, url, user, mockStore) {
   const { pathname, searchParams } = url;
   const method = req.method || 'GET';
-
-  if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'mock', service: 'mock', region: 'local' });
-  }
 
   if (method === 'GET' && pathname === '/api/meta') {
     const data = mockStore.meta();
@@ -1808,16 +1812,122 @@ async function executeConditionalPublish(pairs, { verifyLatest = true } = {}) {
   return receipts;
 }
 
+function managementId(segment) {
+  let id;
+  try {
+    id = decodeURIComponent(segment);
+  } catch {
+    throw httpBadRequest('BAD_REQUEST', '资源 ID 编码无效');
+  }
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id)) throw httpBadRequest('BAD_REQUEST', '资源 ID 无效');
+  return id;
+}
+
+function parseSpace(body) {
+  const name = trimText(body.name);
+  if (!/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(name)) {
+    throw httpBadRequest(
+      'INVALID_SPACE_NAME',
+      '空间名称应以英文字母开头，限 64 位，可使用英文字母、数字、点、下划线和连字符',
+    );
+  }
+  if (
+    (body.description !== undefined && typeof body.description !== 'string') ||
+    (body.projectName !== undefined && typeof body.projectName !== 'string')
+  ) {
+    throw httpBadRequest('BAD_REQUEST', '空间描述和项目名称必须是文本');
+  }
+  const description = trimText(body.description);
+  if ([...description].length > 255) throw httpBadRequest('BAD_REQUEST', '空间描述最多 255 个字符');
+  return { name, description, projectName: trimText(body.projectName) };
+}
+
+// 与发布共用队列，避免同一进程内的发布与移除交错，写入结果不确定时也清理列表缓存。
+function manageCloudResource(action, params, expectedVersion) {
+  return serializePublish(async () => {
+    if (action === 'RemoveSkillFromSkillSpace') {
+      const { bindings, invalidSpaceReasons } = await readCurrentBindings();
+      const key = params.SkillSpaceId + '\u0000' + params.SkillId;
+      if (invalidSpaceReasons.has(params.SkillSpaceId) || bindings.get(key) !== expectedVersion) {
+        cache.delete('spaces');
+        throw Object.assign(new Error('空间绑定已变化，请刷新后重试'), { status: 409, code: 'BINDING_CHANGED' });
+      }
+    }
+    try {
+      return await client.call(action, params);
+    } finally {
+      cache.delete('private');
+      cache.delete('spaces');
+    }
+  });
+}
+
+async function handleManagement(req, res, url, store) {
+  if (req.method === 'POST') {
+    if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return sendError(res, 415, 'UNSUPPORTED_MEDIA_TYPE', '请使用 JSON 提交空间信息');
+    }
+    const input = parseSpace(await readJsonBody(req));
+    if (store) return sendJson(res, 200, store.createSpace(input));
+    const result = await manageCloudResource('CreateSkillSpace', {
+      Name: input.name,
+      ...(input.description && { Description: input.description }),
+      ...(input.projectName && { ProjectName: input.projectName }),
+    });
+    const id = trimText(result.Id);
+    if (!id) return sendError(res, 502, 'BAD_RESPONSE', '云端未返回空间 ID，请刷新列表确认创建结果');
+    return sendJson(res, 200, { id });
+  }
+
+  const skill = url.pathname.match(/^\/api\/skills\/([^/]+)$/);
+  const space = url.pathname.match(/^\/api\/spaces\/([^/]+)$/);
+  const member = url.pathname.match(/^\/api\/spaces\/([^/]+)\/skills\/([^/]+)$/);
+  if (skill) {
+    const id = managementId(skill[1]);
+    if (store) store.deleteSkill(id);
+    else await manageCloudResource('DeleteSkill', { Id: id });
+  } else if (space) {
+    const id = managementId(space[1]);
+    if (store) store.deleteSpace(id);
+    else await manageCloudResource('DeleteSkillSpace', { Id: id });
+  } else if (member) {
+    const spaceId = managementId(member[1]);
+    const skillId = managementId(member[2]);
+    const expectedVersion = normalizeVersion(url.searchParams.get('expected_version'));
+    if (!expectedVersion) throw httpBadRequest('BAD_REQUEST', '请提供已确认的空间绑定版本');
+    if (store) store.removeMember(spaceId, skillId, expectedVersion);
+    else
+      await manageCloudResource(
+        'RemoveSkillFromSkillSpace',
+        { SkillSpaceId: spaceId, SkillId: skillId },
+        expectedVersion,
+      );
+  } else {
+    return sendError(res, 404, 'NOT_FOUND', '接口不存在');
+  }
+  return sendJson(res, 200, { ok: true });
+}
+
 async function handleApi(req, res, url) {
   const { pathname, searchParams } = url;
   const method = req.method || 'GET';
   const user = authenticate(req, config);
 
-  if (config.mode === 'mock') {
-    return handleMockApi(req, res, url, user);
-  }
-
   if (!isAllowedRead(method, pathname) && rejectIfWriteBlocked(res, user)) return;
+  if (mockSession && method === 'GET' && pathname === '/api/health') {
+    const scope = searchParams.get('session') === '1' ? mockSession(req, res).scope : undefined;
+    return sendJson(res, 200, { ok: true, mode: 'mock', service: 'mock', region: 'local', scope });
+  }
+  const session = mockSession?.(req, res);
+  const expectedScope = req.headers['x-skillhub-mock-scope'];
+  if (expectedScope && expectedScope !== session?.scope) {
+    return sendError(res, 409, 'MOCK_SESSION_CHANGED', 'Mock 会话已变更，请刷新页面后重试');
+  }
+  const store = session?.store;
+  if (method === 'DELETE' || (method === 'POST' && pathname === '/api/spaces')) {
+    return handleManagement(req, res, url, store);
+  }
+  if (store) return handleMockApi(req, res, url, user, store);
 
   if (method === 'GET' && pathname === '/api/health') {
     return sendJson(res, 200, {
@@ -2333,6 +2443,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(config.port, config.host, () => {
   console.log(
-    `[skillhub] listening on http://${config.host}:${config.port} mode=${config.mode} credentials=${config.cloud.credentialMode} region=${config.cloud.region}`,
+    `[skillhub] listening on http://${config.host}:${server.address().port} mode=${config.mode} credentials=${config.cloud.credentialMode} region=${config.cloud.region}`,
   );
 });

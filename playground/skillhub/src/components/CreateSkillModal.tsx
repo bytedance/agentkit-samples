@@ -92,13 +92,15 @@ export function CreateSkillModal({ open, mode, spaces, onClose, onToast, onCreat
     return spaces.filter((s) => !n || `${s.name} ${s.description} ${s.id}`.toLowerCase().includes(n));
   }, [spaces, spaceFilter]);
 
+  const availableSpaces = draft.spaces.filter((id) => spaces.some((space) => space.id === id));
+  const missingSpaces = draft.spaces.length - availableSpaces.length;
   const canSubmit = useMemo(() => {
-    if (!isWritableMode(mode)) return false;
+    if (!isWritableMode(mode) || missingSpaces > 0) return false;
     if (!draft.name.trim()) return false;
     if (draft.source === 'tos') return /^(tos:\/\/|https:\/\/)\S+/.test(draft.tosUrl.trim());
     if (draft.source === 'zip') return Boolean(draft.fileName);
     return Boolean(draft.skillMd.trim());
-  }, [draft, mode]);
+  }, [draft, mode, missingSpaces]);
 
   if (!open) return null;
 
@@ -308,6 +310,19 @@ export function CreateSkillModal({ open, mode, spaces, onClose, onToast, onCreat
             <span className="field-label">
               同时发布到技能空间 <em className="optional">可选 · {draft.spaces.length} 已选</em>
             </span>
+            {missingSpaces > 0 && (
+              <div className="form-error" role="alert">
+                有 {missingSpaces} 个已选空间已不在列表中。
+                <button
+                  type="button"
+                  className="text-link"
+                  disabled={!writable || submitting}
+                  onClick={() => patch({ spaces: availableSpaces })}
+                >
+                  移除失效选项
+                </button>
+              </div>
+            )}
             <div className="space-picker">
               <div className="space-picker-search">
                 <input

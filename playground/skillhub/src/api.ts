@@ -14,12 +14,29 @@ export class ApiError extends Error {
   }
 }
 
+let mockScope: string | undefined;
+
+export async function initializeSession() {
+  const health = await request<{ mode: string; scope?: string }>('/api/health?session=1', {
+    signal: AbortSignal.timeout(10000),
+  });
+  if (health.mode === 'mock') {
+    if (!health.scope) throw new Error('Mock 会话初始化失败');
+    mockScope = health.scope;
+  }
+  return mockScope;
+}
+
 async function request<T>(input: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(input, {
       ...init,
-      headers: { accept: 'application/json', ...(init?.headers || {}) },
+      headers: {
+        accept: 'application/json',
+        ...(mockScope && { 'x-skillhub-mock-scope': mockScope }),
+        ...init?.headers,
+      },
     });
   } catch {
     throw new ApiError('无法连接到服务，请检查网络后重试。', 0, 'NETWORK_ERROR');
@@ -72,6 +89,19 @@ export const api = {
       `/api/spaces?q=${encodeURIComponent(q)}${refresh ? '&refresh=1' : ''}`,
     ),
   spaceDetail: (id: string) => request<SkillSpace>(`/api/spaces/${encodeURIComponent(id)}`),
+  createSpace: (payload: { name: string; description: string; projectName: string }) =>
+    request<{ id: string }>('/api/spaces', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deleteSkill: (id: string) => request<void>(`/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteSpace: (id: string) => request<void>(`/api/spaces/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  removeMember: (spaceId: string, skillId: string, version: string) =>
+    request<void>(
+      `/api/spaces/${encodeURIComponent(spaceId)}/skills/${encodeURIComponent(skillId)}?expected_version=${encodeURIComponent(version)}`,
+      { method: 'DELETE' },
+    ),
   publish: (pairs: Array<{ skillId: string; version: string; spaceId: string; expectedVersion: string | null }>) =>
     request<{
       receipts: Array<{ spaceId: string; skillId: string; version: string; status: string; message?: string }>;
