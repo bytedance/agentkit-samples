@@ -54,7 +54,7 @@ python CreateAgent.py \
   --environment-id "env_xxxxxxxxxxxxxxxxxxxx"
 ```
 
-提交前可先打印请求体，不访问网络：
+提交前可先打印请求体。预览无需配置 AK/SK，也不会访问网络。
 
 ```bash
 python CreateAgent.py \
@@ -67,6 +67,12 @@ python CreateAgent.py \
 JSON 字符串，便于临时覆盖请求体字段。
 
 ## 本地验证
+
+在本目录运行回归测试，只需 Python 标准库。
+
+```bash
+python -B -m unittest discover -s tests -v
+```
 
 验证相邻 Harness Infra 示例时，请使用目录 `requirements.txt` 中的固定依赖版本。
 例如 `resource_to_chat_http` 测试依赖 `anthropic==1.5.0`；如果临时安装未固定的

@@ -298,6 +298,11 @@ def top_call(
     *,
     config: ControlConfig,
 ) -> dict[str, Any]:
+    if not config.access_key or not config.secret_key:
+        raise RuntimeError(
+            "set VOLCENGINE_ACCESS_KEY/VOLCENGINE_SECRET_KEY, or pass "
+            "--access-key/--secret-key"
+        )
     query = {"Action": action, "Version": config.api_version}
     url = f"{config.scheme}://{config.host}/?{urlencode(query)}"
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode(
@@ -361,11 +366,6 @@ def control_config_from_args(args: argparse.Namespace) -> ControlConfig:
         "VOLCENGINE_AGENTKIT_SECRET_KEY",
         "VOLCENGINE_SECRET_KEY",
     )
-    if not access_key or not secret_key:
-        raise RuntimeError(
-            "set VOLCENGINE_ACCESS_KEY/VOLCENGINE_SECRET_KEY, or pass "
-            "--access-key/--secret-key"
-        )
     return ControlConfig(
         access_key=access_key,
         secret_key=secret_key,
