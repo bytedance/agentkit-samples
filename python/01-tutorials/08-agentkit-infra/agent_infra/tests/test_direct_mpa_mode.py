@@ -1669,6 +1669,14 @@ class DirectMpaModeTests(unittest.TestCase):
         self.assertEqual(update_body["SessionStoreId"], "ss-pg")
         self.assertIsInstance(update_body["Envs"], list)
         update_env_map = {item["Key"]: item["Value"] for item in update_body["Envs"]}
+        for key in (
+            "AGENTNATIVE_MANAGED_AUTH",
+            "AGENTNATIVE_SERVER_URL",
+            "MPA_WORKLOAD_POOL_NAME",
+            "MPA_WORKLOAD_IDENTITY_NAME",
+        ):
+            self.assertNotIn(key, create_body["Envs"])
+            self.assertNotIn(key, update_env_map)
         self.assertTrue(set(update_env_map).isdisjoint(mpa_client.PG_ALL_KEYS))
         self.assertFalse(
             any(k.startswith("DATABASE_POSTGRESQL_") for k in update_env_map)

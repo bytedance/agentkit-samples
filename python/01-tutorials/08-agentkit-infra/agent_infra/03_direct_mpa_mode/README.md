@@ -18,6 +18,10 @@ flowchart LR
     G["独享 RuntimeGateway (已就绪)"] -.->|"VPC / 子网"| M
 ```
 
+## API 参考
+
+部署后，可在浏览器中打开 [MPA 会话与飞书绑定接口文档](api-reference/mpa-api.html) 查看调用示例，或将 [OpenAPI 规范](api-reference/swagger.json) 导入 API 调试工具。
+
 ## 准备工作
 
 复用 `agent_infra/` 共享虚拟环境与 `config.yaml`（**无需额外安装云 SDK 或 psycopg2**）：

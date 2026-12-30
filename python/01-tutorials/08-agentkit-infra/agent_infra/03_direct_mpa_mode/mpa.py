@@ -90,12 +90,7 @@ DEFAULT_MAIN_IMAGE = (
 DEFAULT_WORKER_IMAGE = (
     "agentkit-platform-2112682748-cn-beijing.cr.volces.com/mpa/mpa_codex_worker:latest"
 )
-DEFAULT_AGENTNATIVE_URL = (
-    "https://sfnkh2hrp5ek2d0updbhp.apigateway-cn-beijing.volceapi.com"
-)
 DEFAULT_RUNTIME_COMMAND = "bash /app/run-runtime.sh"
-STUDIO_WORKLOAD_POOL_NAME = "agentkit-studio-workload"
-STUDIO_WORKLOAD_IDENTITY_NAME = "mi-a16e09c32def5f879e680d55-studio"
 MPA_RUNTIME_TAGS = [
     {"Key": "veadk:agent-type", "Value": "mpa"},
     {"Key": "veadk:managed", "Value": "true"},
@@ -2119,8 +2114,6 @@ def _build_mpa_runtime_envs(
         "IM_GATEWAY_STARTUP_ENABLED": "false",
         "CHANNEL_ADMIN_AUTH_MODE": "runtime_key",
         "MPA_AUTH_WATCH_ENABLED": "true",
-        "AGENTNATIVE_MANAGED_AUTH": "true",
-        "AGENTNATIVE_SERVER_URL": DEFAULT_AGENTNATIVE_URL,
         "A2A_TIP_VERIFY_ENABLED": "false",
         "DISABLE_JWT_AUTH": "true",
         "ENABLE_A2A": "true",
@@ -2129,8 +2122,6 @@ def _build_mpa_runtime_envs(
         "APPCENTER_RESOURCE_DISCOVERY_ENABLED": "false",
         "CLAW_SPACE_ID": claw_space_id,
         "MPA_AGENT_ID": mpa_agent_id,
-        "MPA_WORKLOAD_POOL_NAME": STUDIO_WORKLOAD_POOL_NAME,
-        "MPA_WORKLOAD_IDENTITY_NAME": STUDIO_WORKLOAD_IDENTITY_NAME,
         "MPA_FEISHU_EXCLUSIVE_GATEWAY_ID": gateway_id,
         "MPA_FEISHU_EXCLUSIVE_PUBLIC_IM_ENDPOINT": "false" if private_only else "true",
         "ENABLE_APMPLUS": "true",

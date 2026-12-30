@@ -1,0 +1,2592 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MPA 会话与飞书绑定",
+    "version": "12c0a97bf",
+    "x-revision": "12c0a97bf648460f783b20b38343dfd943151ac1",
+    "description": "会话接口使用 Authorization: Bearer <Runtime API Key>。飞书渠道管理使用 runtime_key 模式。为兼容新旧 Agent，请同时发送 Authorization 和 X-MPA-Channel-Key，后者填写同一把密钥的原值，不加 Bearer 前缀。x-user-id 标识操作用户。任务直发和 ADK 对话分别使用独立会话。不要跨模式传递 sessionId 或依赖上下文自动同步。另含飞书绑定、解绑。地址相对于 Runtime 根路径。 /run-task 和 /run_sse 统一使用 harness_agent，默认传普通 userId。/run-task 首轮 agentId 和 environmentId 均可省略，默认使用 Runtime 配置的 Agent 及其关联环境。按轮提交 harness 调试参数，省略的字段沿用 Agent 默认值。临时选择不修改 Agent 发布配置。示例中的用户、资源和会话 ID 请换成自己的。"
+  },
+  "paths": {
+    "/run-task": {
+      "post": {
+        "tags": [
+          "任务直发"
+        ],
+        "summary": "直发 Worker 任务",
+        "operationId": "run_task_run_task_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            },
+            "description": "同一操作重试时复用，不同操作使用不同值。"
+          },
+          {
+            "name": "x-user-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            },
+            "description": "如实例要求此头，由可信网关传递，保持与本次用户身份一致。"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/_Task"
+                  },
+                  {
+                    "$ref": "#/components/schemas/_ConsoleTask"
+                  }
+                ],
+                "title": "Payload"
+              },
+              "examples": {
+                "standard": {
+                  "summary": "原有调用",
+                  "value": {
+                    "appName": "harness_agent",
+                    "userId": "user_demo",
+                    "newMessage": {
+                      "role": "user",
+                      "parts": [
+                        {
+                          "text": "请列出三条周会准备事项。"
+                        }
+                      ]
+                    },
+                    "streaming": true
+                  }
+                },
+                "debugFirst": {
+                  "summary": "第一轮 · 使用 Runtime 默认配置验证提示词",
+                  "value": {
+                    "appName": "harness_agent",
+                    "userId": "user_demo",
+                    "newMessage": {
+                      "parts": [
+                        {
+                          "text": "请打个招呼。"
+                        }
+                      ]
+                    },
+                    "streaming": true,
+                    "harness": {
+                      "system_prompt": "每句话都以旺旺结尾。"
+                    }
+                  }
+                },
+                "debugNext": {
+                  "summary": "第二轮 · 同一会话改提示词",
+                  "value": {
+                    "appName": "harness_agent",
+                    "userId": "user_demo",
+                    "sessionId": "64a472dd-3f51-4951-9ce8-d6d7289be211",
+                    "newMessage": {
+                      "parts": [
+                        {
+                          "text": "请打个招呼。"
+                        }
+                      ]
+                    },
+                    "streaming": true,
+                    "harness": {
+                      "system_prompt": "每句话都以喵喵结尾。"
+                    }
+                  }
+                },
+                "debugAll": {
+                  "summary": "同时切换模型、提示词、Skill 和 MCP",
+                  "value": {
+                    "appName": "harness_agent",
+                    "userId": "user_demo",
+                    "sessionId": "64a472dd-3f51-4951-9ce8-d6d7289be211",
+                    "newMessage": {
+                      "parts": [
+                        {
+                          "text": "读取所选 Skill 的说明，再用指定 MCP 做一次只读查询，返回工具名和结果。"
+                        }
+                      ]
+                    },
+                    "streaming": true,
+                    "harness": {
+                      "model_name": "model-b",
+                      "system_prompt": "每句话都以喵喵结尾。",
+                      "skills": "ss-a:s-a",
+                      "mcp_service_ids": [
+                        "m-a"
+                      ]
+                    }
+                  }
+                },
+                "debugClear": {
+                  "summary": "清空本轮 Skill 和 MCP",
+                  "value": {
+                    "appName": "harness_agent",
+                    "userId": "user_demo",
+                    "sessionId": "64a472dd-3f51-4951-9ce8-d6d7289be211",
+                    "newMessage": {
+                      "parts": [
+                        {
+                          "text": "请打个招呼。"
+                        }
+                      ]
+                    },
+                    "streaming": true,
+                    "harness": {
+                      "skills": "",
+                      "mcp_service_ids": []
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SSE 事件流，按空行分帧",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "examples": {
+                  "standard": {
+                    "summary": "普通回答",
+                    "value": ": heartbeat\n\ndata: {\"id\":\"event_demo\",\"invocationId\":\"inv_demo\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"收到。\"}]}}\n\n"
+                  },
+                  "debug": {
+                    "summary": "第二轮提示词生效示意",
+                    "value": "data: {\"id\":\"ev2\",\"invocationId\":\"inv2\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"你好，喵喵\"}]}}\n\n"
+                  },
+                  "tools": {
+                    "summary": "MCP 工具回执示意（节选）",
+                    "value": "data: {\"id\":\"ev3\",\"invocationId\":\"inv3\",\"customMetadata\":{\"eventType\":\"tool.result\",\"source\":\"sandbox\"},\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call3\",\"name\":\"mcp_lookup\",\"response\":{\"status\":\"completed\"}}}]}}\n\n"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-MPA-Invocation-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "本轮调用 ID"
+              },
+              "X-Agent-Session-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "任务会话 ID，保存为 TASK_SESSION_ID，仅在后续 /run-task 示例中使用。"
+              }
+            }
+          },
+          "401": {
+            "description": "请检查 Runtime API Key 是否正确，以及网关是否透传 Authorization。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "用户与认证身份不符或无运行权限。external_model_is_pinned 表示该外部模型不允许此次切换。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "应用或指定的会话不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态、版本或幂等请求冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "检查模型和资源 ID。若使用 harness 且 Runtime 没有默认 Agent，请补充 agentId。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "目标 Agent 不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "任务由 Worker 执行。首轮省略 sessionId，保存响应头 X-Agent-Session-Id。后续任务继续调用 /run-task，传入此任务会话 ID。每轮使用新 Idempotency-Key，只有原请求重试时复用。请独立保存任务会话，不与对话会话共用。 请求直接返回 SSE，无需再次订阅。按空行拆帧，读取 data 中的 JSON，忽略注释心跳。正常结束时关闭流，无需等待 done 事件。收到 error 时检查 terminal，false 表示仍有后续事件。 appName 统一填 harness_agent，默认传普通 userId。首轮 agentId 和 environmentId 均可省略。未传 agentId 时使用 Runtime 默认 Agent，未传 environmentId 时使用所选 Agent 的关联环境。若使用 harness 调试而缺少默认绑定，请显式填写缺少的 ID。在 harness 中独立设置 model_name、system_prompt、skills、mcp_service_ids。未传的字段沿用 Agent 默认值。skills 传空字符串、mcp_service_ids 传空数组表示清空。修改只影响本轮，流结束后再发下一轮。",
+        "security": [
+          {
+            "RuntimeKey": []
+          }
+        ],
+        "x-access": "会话调用",
+        "x-source": "app/api/v1/adk.py:684 · run_task · app/api/adapters/harness/request.py:185",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "set -euo pipefail\n: \"${MPA_BASE:?请设置服务根地址}\" \"${RUNTIME_API_KEY:?请设置 Runtime API Key}\" \"${MPA_USER_ID:?请设置对应用户 ID}\"\n# 首轮默认使用 Runtime 配置。如需覆盖，可单独设置 MPA_AGENT_ID 或 MPA_ENV_ID，也可同时设置。\n# 首次请求不设置 TASK_SESSION_ID；后续任务可设为该任务会话的响应头值\nkey=${TASK_KEY:-$(uuidgen)}\ncurl -fsSNi \"${MPA_BASE%/}/run-task\" \\\n  -H \"Authorization: Bearer $RUNTIME_API_KEY\" \\\n  -H 'Content-Type: application/json' \\\n  -H 'Accept: text/event-stream' \\\n  -H \"Idempotency-Key: $key\" \\\n  --data-binary \"$(jq -nc --arg a \"${MPA_AGENT_ID:-}\" --arg e \"${MPA_ENV_ID:-}\" --arg uid \"$MPA_USER_ID\" --arg taskId \"${TASK_SESSION_ID:-}\" '{\n    appName:\"harness_agent\", userId:$uid,\n    newMessage:{role:\"user\",parts:[{text:\"请列出三条周会准备事项。\"}]},\n    streaming:true\n  } + (if $taskId != \"\" then {sessionId:$taskId} else\n      (if $a==\"\" then {} else {agentId:$a} end) +\n      (if $e==\"\" then {} else {environmentId:$e} end)\n    end)')\""
+          },
+          {
+            "lang": "Shell",
+            "label": "调试 · Runtime API Key",
+            "source": "set -euo pipefail\n: \"${MPA_BASE:?请设置服务根地址}\" \"${RUNTIME_API_KEY:?请设置 Runtime API Key}\" \"${MPA_USER_ID:?请设置当前用户 ID，例如 user_demo}\"\n# 首轮默认使用 Runtime 配置。如需覆盖，可单独设置 MPA_AGENT_ID 或 MPA_ENV_ID，也可同时设置。\n# 首轮可用默认提示词。下一轮设置 MPA_PROMPT 后重新执行。\n# 首轮省略 TASK_SESSION_ID，之后将响应头 X-Agent-Session-Id 赋给它。\nopts=$(jq -nc --arg p \"${MPA_PROMPT-每句话都以旺旺结尾。}\" '{system_prompt:$p}')\n# 调试资源时可替换 opts，例如下面一行（先换成真实 ID）\n# opts='{\"skills\":\"ss-a:s-a\",\"mcp_service_ids\":[\"m-a\"]}'\nbody=$(jq -nc --arg u \"$MPA_USER_ID\" --arg sid \"${TASK_SESSION_ID:-}\" --argjson opts \"$opts\" --arg a \"${MPA_AGENT_ID:-}\" --arg e \"${MPA_ENV_ID:-}\" '\n  {appName:\"harness_agent\",userId:$u,newMessage:{parts:[{text:\"请打个招呼。\"}]},streaming:true,harness:$opts}\n  + (if $sid != \"\" then {sessionId:$sid} else\n      (if $a==\"\" then {} else {agentId:$a} end) +\n      (if $e==\"\" then {} else {environmentId:$e} end)\n    end)')\ncurl -sSNi \"${MPA_BASE%/}/run-task\" \\\n  -H \"Authorization: Bearer $RUNTIME_API_KEY\" -H \"Content-Type: application/json\" \\\n  -H \"Accept: text/event-stream\" --data-binary \"$body\""
+          }
+        ],
+        "x-search-aliases": [
+          "调试",
+          "提示词",
+          "模型",
+          "技能",
+          "临时配置"
+        ]
+      }
+    },
+    "/apps/{app}/users/{user}/sessions": {
+      "post": {
+        "tags": [
+          "ADK 对话"
+        ],
+        "summary": "新建独立的对话会话",
+        "operationId": "create_session_apps__app__users__user__sessions_post",
+        "parameters": [
+          {
+            "name": "app",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App"
+            },
+            "example": "harness_agent",
+            "description": "填 harness_agent，与请求体 appName 保持一致。"
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User"
+            },
+            "example": "user_demo",
+            "description": "默认使用普通用户 ID，如 user_demo。复用已有会话须保持完整 userId 一致，路径段只做一次 URL 编码。"
+          },
+          {
+            "name": "x-user-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            },
+            "description": "如实例要求此头，由可信网关传递，保持与本次用户身份一致。"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/_CreateSession"
+                  },
+                  {
+                    "$ref": "#/components/schemas/_ConsoleCreate"
+                  }
+                ],
+                "default": {
+                  "state": {
+                    "studio:session_preview": ""
+                  }
+                },
+                "title": "Payload"
+              },
+              "examples": {
+                "standard": {
+                  "summary": "原有调用",
+                  "value": {}
+                },
+                "bound": {
+                  "summary": "调试前创建绑定会话",
+                  "value": {
+                    "agentId": "a-test",
+                    "environmentId": "e-test"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADKSession"
+                },
+                "example": {
+                  "appName": "harness_agent",
+                  "userId": "user_demo",
+                  "id": "920f421d-bb12-49c7-b33d-07110cb1d43b",
+                  "state": {},
+                  "events": [],
+                  "lastUpdateTime": 1798095600
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请检查 Runtime API Key 是否正确，以及网关是否透传 Authorization。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "用户与认证身份不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "应用不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "会话 ID 已被占用或已停用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求字段校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "使用与后续对话相同的应用、用户和认证身份。请求体可传 {}，从响应体 id 读取 CHAT_SESSION_ID。每段新对话创建一次。 若要调试 harness，请使用 harness_agent，正文同时传 agentId 和 environmentId，保存返回的 id。可选 agentVersion 必须是整数。",
+        "security": [
+          {
+            "RuntimeKey": []
+          }
+        ],
+        "x-access": "会话调用",
+        "x-source": "app/api/v1/adk.py:444 · create_session",
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "set -euo pipefail\n: \"${MPA_BASE:?请设置服务根地址}\" \"${RUNTIME_API_KEY:?请设置 Runtime API Key}\" \"${MPA_USER_ID:?请设置对应用户 ID}\"\nuser_path=$(jq -nr --arg uid \"$MPA_USER_ID\" '$uid | @uri')\nCHAT_SESSION_ID=$(curl -fsS \"${MPA_BASE%/}/apps/harness_agent/users/$user_path/sessions\" \\\n  -H \"Authorization: Bearer $RUNTIME_API_KEY\" -H 'Content-Type: application/json' \\\n  -d '{}' | jq -er '.id')\nprintf 'CHAT_SESSION_ID=%s\\n' \"$CHAT_SESSION_ID\""
+          },
+          {
+            "lang": "Shell",
+            "label": "调试 · Runtime API Key",
+            "source": "set -euo pipefail\n: \"${MPA_BASE:?请设置服务根地址}\" \"${RUNTIME_API_KEY:?请设置 Runtime API Key}\" \"${MPA_USER_ID:?请设置当前用户 ID，例如 user_demo}\"\n: \"${MPA_AGENT_ID:?请设置 Agent ID}\" \"${MPA_ENV_ID:?请设置环境 ID}\"\nuser_path=$(jq -nr --arg u \"$MPA_USER_ID\" '$u|@uri')\nCHAT_SESSION_ID=$(curl -sS \"${MPA_BASE%/}/apps/harness_agent/users/$user_path/sessions\" \\\n  -H \"Authorization: Bearer $RUNTIME_API_KEY\" -H \"Content-Type: application/json\" \\\n  -d \"$(jq -nc --arg a \"$MPA_AGENT_ID\" --arg e \"$MPA_ENV_ID\" '{agentId:$a,environmentId:$e}')\" | jq -er '.id')\nprintf \"CHAT_SESSION_ID=%s\\n\" \"$CHAT_SESSION_ID\""
+          }
+        ],
+        "x-search-aliases": [
+          "调试",
+          "绑定 Agent",
+          "harness"
+        ]
+      }
+    },
+    "/run_sse": {
+      "post": {
+        "tags": [
+          "ADK 对话"
+        ],
+        "summary": "发送对话消息并接收 SSE",
+        "operationId": "run_sse_run_sse_post",
+        "parameters": [
+          {
+            "name": "x-user-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            },
+            "description": "如实例要求此头，由可信网关传递，保持与本次用户身份一致。"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/_Run"
+                  },
+                  {
+                    "$ref": "#/components/schemas/_ConsoleRun"
+                  }
+                ],
+                "title": "Payload"
+              },
+              "examples": {
+                "standard": {
+                  "summary": "原有调用",
+                  "value": {
+                    "appName": "harness_agent",
+                    "userId": "user_demo",
+                    "newMessage": {
+                      "role": "user",
+                      "parts": [
+                        {
+                          "text": "请帮我起草一份读书会邀请。"
+                        }
+                      ]
+                    },
+                    "streaming": true,
+                    "sessionId": "920f421d-bb12-49c7-b33d-07110cb1d43b"
+                  }
+                },
+                "debugFirst": {
+                  "summary": "第一轮 · 验证提示词",
+                  "value": {
+                    "appName": "harness_agent",
+                    "userId": "user_demo",
+                    "sessionId": "920f421d-bb12-49c7-b33d-07110cb1d43b",
+                    "newMessage": {
+                      "parts": [
+                        {
+                          "text": "请打个招呼。"
+                        }
+                      ]
+                    },
+                    "streaming": true,
+                    "harness": {
+                      "system_prompt": "每句话都以旺旺结尾。"
+                    }
+                  }
+                },
+                "debugNext": {
+                  "summary": "第二轮 · 同一会话改提示词",
+                  "value": {
+                    "appName": "harness_agent",
+                    "userId": "user_demo",
+                    "sessionId": "920f421d-bb12-49c7-b33d-07110cb1d43b",
+                    "newMessage": {
+                      "parts": [
+                        {
+                          "text": "请打个招呼。"
+                        }
+                      ]
+                    },
+                    "streaming": true,
+                    "harness": {
+                      "system_prompt": "每句话都以喵喵结尾。"
+                    }
+                  }
+                },
+                "debugAll": {
+                  "summary": "同时切换模型、提示词、Skill 和 MCP",
+                  "value": {
+                    "appName": "harness_agent",
+                    "userId": "user_demo",
+                    "sessionId": "920f421d-bb12-49c7-b33d-07110cb1d43b",
+                    "newMessage": {
+                      "parts": [
+                        {
+                          "text": "读取所选 Skill 的说明，再用指定 MCP 做一次只读查询，返回工具名和结果。"
+                        }
+                      ]
+                    },
+                    "streaming": true,
+                    "harness": {
+                      "model_name": "model-b",
+                      "system_prompt": "每句话都以喵喵结尾。",
+                      "skills": "ss-a:s-a",
+                      "mcp_service_ids": [
+                        "m-a"
+                      ]
+                    }
+                  }
+                },
+                "debugClear": {
+                  "summary": "清空本轮 Skill 和 MCP",
+                  "value": {
+                    "appName": "harness_agent",
+                    "userId": "user_demo",
+                    "sessionId": "920f421d-bb12-49c7-b33d-07110cb1d43b",
+                    "newMessage": {
+                      "parts": [
+                        {
+                          "text": "请打个招呼。"
+                        }
+                      ]
+                    },
+                    "streaming": true,
+                    "harness": {
+                      "skills": "",
+                      "mcp_service_ids": []
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SSE 事件流，按空行分帧",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "examples": {
+                  "standard": {
+                    "summary": "普通回答",
+                    "value": ": heartbeat\n\ndata: {\"id\":\"event_demo\",\"invocationId\":\"inv_demo\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"收到。\"}]}}\n\n"
+                  },
+                  "debug": {
+                    "summary": "第二轮提示词生效示意",
+                    "value": "data: {\"id\":\"ev2\",\"invocationId\":\"inv2\",\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"你好，喵喵\"}]}}\n\n"
+                  },
+                  "tools": {
+                    "summary": "MCP 工具回执示意（节选）",
+                    "value": "data: {\"id\":\"ev3\",\"invocationId\":\"inv3\",\"customMetadata\":{\"eventType\":\"tool.result\",\"source\":\"sandbox\"},\"content\":{\"parts\":[{\"functionResponse\":{\"id\":\"call3\",\"name\":\"mcp_lookup\",\"response\":{\"status\":\"completed\"}}}]}}\n\n"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-MPA-Invocation-Id": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "本轮调用 ID"
+              }
+            }
+          },
+          "401": {
+            "description": "请检查 Runtime API Key 是否正确，以及网关是否透传 Authorization。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "用户与认证身份不符或无运行权限。external_model_is_pinned 表示该外部模型不允许此次切换。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "应用或指定的会话不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态、版本或幂等请求冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求字段校验失败。检查模型、资源 ID 和 Agent 绑定。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "目标 Agent 不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "sessionId 必填。请使用 POST /apps/{app}/users/{user}/sessions 响应体中的 id。保持 appName、userId 和 sessionId 一致，追问时仍调用 /run_sse。不要使用任务会话 ID。 请求直接返回 SSE，无需再次订阅。按空行拆帧，读取 data 中的 JSON，忽略注释心跳。正常结束时关闭流，无需等待 done 事件。收到 error 时检查 terminal，false 表示仍有后续事件。 appName 统一填 harness_agent，默认传普通 userId。先创建绑定 Agent 的会话，始终使用该会话返回的 id。在 harness 中独立设置 model_name、system_prompt、skills、mcp_service_ids。未传的字段沿用 Agent 默认值。skills 传空字符串、mcp_service_ids 传空数组表示清空。修改只影响本轮，流结束后再发下一轮。",
+        "security": [
+          {
+            "RuntimeKey": []
+          }
+        ],
+        "x-access": "会话调用",
+        "x-source": "app/api/v1/adk.py:679 · run_sse · app/api/adapters/harness/request.py:185",
+        "x-search-aliases": [
+          "/run-sse",
+          "调试",
+          "提示词",
+          "模型",
+          "技能",
+          "临时配置"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "set -euo pipefail\n: \"${MPA_BASE:?请设置服务根地址}\" \"${RUNTIME_API_KEY:?请设置 Runtime API Key}\" \"${MPA_USER_ID:?请设置对应用户 ID}\"\n# 在同一终端执行建会话示例，或设置已有的对话会话 ID\n: \"${CHAT_SESSION_ID:?请设置已有会话 ID}\"\ncurl -fsSNi \"${MPA_BASE%/}/run_sse\" \\\n  -H \"Authorization: Bearer $RUNTIME_API_KEY\" \\\n  -H 'Content-Type: application/json' \\\n  -H 'Accept: text/event-stream' \\\n  --data-binary \"$(jq -nc --arg uid \"$MPA_USER_ID\" --arg sid \"$CHAT_SESSION_ID\"  '{\n    appName:\"harness_agent\", userId:$uid, sessionId:$sid,\n    newMessage:{role:\"user\",parts:[{text:\"请帮我起草一份读书会邀请。\"}]},\n    streaming:true\n  }')\""
+          },
+          {
+            "lang": "Shell",
+            "label": "调试 · Runtime API Key",
+            "source": "set -euo pipefail\n: \"${MPA_BASE:?请设置服务根地址}\" \"${RUNTIME_API_KEY:?请设置 Runtime API Key}\" \"${MPA_USER_ID:?请设置当前用户 ID，例如 user_demo}\"\n: \"${CHAT_SESSION_ID:?先创建绑定会话，保存响应中的 id}\"\n# 首轮可用默认提示词。下一轮设置 MPA_PROMPT 后重新执行。\nopts=$(jq -nc --arg p \"${MPA_PROMPT-每句话都以旺旺结尾。}\" '{system_prompt:$p}')\n# 调试资源时可替换 opts，例如下面一行（先换成真实 ID）\n# opts='{\"skills\":\"ss-a:s-a\",\"mcp_service_ids\":[\"m-a\"]}'\nbody=$(jq -nc --arg u \"$MPA_USER_ID\" --arg sid \"${CHAT_SESSION_ID:-}\" --argjson opts \"$opts\" '\n  {appName:\"harness_agent\",userId:$u,newMessage:{parts:[{text:\"请打个招呼。\"}]},streaming:true,harness:$opts}\n  + {sessionId:$sid}')\ncurl -sSNi \"${MPA_BASE%/}/run_sse\" \\\n  -H \"Authorization: Bearer $RUNTIME_API_KEY\" -H \"Content-Type: application/json\" \\\n  -H \"Accept: text/event-stream\" --data-binary \"$body\""
+          }
+        ]
+      }
+    },
+    "/api/v1/channels/feishu/bindings": {
+      "post": {
+        "tags": [
+          "飞书绑定"
+        ],
+        "summary": "发起扫码绑定",
+        "operationId": "create_feishu_binding_api_v1_channels_feishu_bindings_post",
+        "parameters": [
+          {
+            "name": "x-user-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            },
+            "description": "由可信服务端传递当前登录用户 ID。扫码与轮询保持一致，私有 Bot 解绑时必须匹配绑定所有者。"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeishuQrCodeTriggerRequest"
+              },
+              "example": {
+                "bindingType": "shared",
+                "domain": "feishu"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "创建成功。按处理器返回值列出主要字段，实际响应可能包含扩展字段。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelBindingState"
+                },
+                "example": {
+                  "id": "bind_demo",
+                  "status": "PENDING",
+                  "bindingType": "shared",
+                  "loginUrl": "https://example.com/feishu/authorize",
+                  "pollAfterSeconds": 3,
+                  "expiresAt": "2026-12-24T07:10:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请核对两个鉴权头。Authorization 使用 Bearer 前缀，X-MPA-Channel-Key 直接传相同的 Runtime API Key。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "缺少有效绑定身份或操作权限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求字段校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游服务调用失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "依赖或功能暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "创建扫码请求，默认 private。共享 Bot 请显式传 shared。展示 loginUrl 或 qrCodeImage，按 pollAfterSeconds 等待后，用 id 查询进度。201 表示已创建扫码请求。",
+        "security": [
+          {
+            "RuntimeKey": [],
+            "ChannelKey": []
+          }
+        ],
+        "x-access": "飞书管理",
+        "x-source": "app/api/v1/channels.py:719 · create_feishu_binding",
+        "x-response-projection": true
+      }
+    },
+    "/api/v1/channels/feishu/bindings/{binding_id}": {
+      "get": {
+        "tags": [
+          "飞书绑定"
+        ],
+        "summary": "查询扫码结果",
+        "operationId": "read_feishu_binding_api_v1_channels_feishu_bindings__binding_id__get",
+        "parameters": [
+          {
+            "name": "binding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Binding Id"
+            },
+            "description": "发起扫码绑定返回的 id。",
+            "example": "bind_demo"
+          },
+          {
+            "name": "x-user-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            },
+            "description": "由可信服务端传递当前登录用户 ID。扫码与轮询保持一致，私有 Bot 解绑时必须匹配绑定所有者。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功。按处理器返回值列出主要字段，实际响应可能包含扩展字段。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelBindingState"
+                },
+                "example": {
+                  "id": "bind_demo",
+                  "status": "BOUND",
+                  "bindingType": "shared",
+                  "loginUrl": "https://example.com/feishu/authorize",
+                  "pollAfterSeconds": 3,
+                  "expiresAt": "2026-12-24T07:10:00Z",
+                  "appId": "cli_demo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请核对两个鉴权头。Authorization 使用 Bearer 前缀，X-MPA-Channel-Key 直接传相同的 Runtime API Key。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "缺少有效绑定身份或操作权限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "扫码请求不存在或发起身份不一致",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求字段校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "渠道管理凭据未配置或依赖不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "沿用发起扫码时的身份。PENDING 时按 pollAfterSeconds 继续查询，BOUND 表示绑定完成。EXPIRED 需重新发起，FAILED 先检查 lastErrorCode 和 lastErrorMessage。",
+        "security": [
+          {
+            "RuntimeKey": [],
+            "ChannelKey": []
+          }
+        ],
+        "x-access": "飞书管理",
+        "x-source": "app/api/v1/channels.py:783 · read_feishu_binding",
+        "x-response-projection": true
+      }
+    },
+    "/api/v1/channels/feishu/bindings/manual": {
+      "post": {
+        "tags": [
+          "飞书绑定"
+        ],
+        "summary": "用应用凭据手动绑定",
+        "operationId": "create_feishu_manual_binding_api_v1_channels_feishu_bindings_manual_post",
+        "parameters": [
+          {
+            "name": "x-user-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            },
+            "description": "由可信服务端传递当前登录用户 ID。扫码与轮询保持一致，私有 Bot 解绑时必须匹配绑定所有者。"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeishuConfig"
+              },
+              "example": {
+                "bindingType": "shared",
+                "appId": "cli_demo",
+                "appSecret":
+                  "<FEISHU_APP_SECRET>"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "创建成功。按处理器返回值列出主要字段，实际响应可能包含扩展字段。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualBinding"
+                },
+                "example": {
+                  "status": "BOUND",
+                  "appId": "cli_demo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数或业务条件不满足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请核对两个鉴权头。Authorization 使用 Bearer 前缀，X-MPA-Channel-Key 直接传相同的 Runtime API Key。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "缺少有效绑定身份或操作权限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态、版本或幂等请求冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求字段校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游服务调用失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "依赖或功能暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "已有飞书应用时可直接提交 appId 和 appSecret，成功返回 BOUND。新绑定省略 bindingType 默认 private，已有绑定省略时沿用原类型。凭据仅从可信服务端提交。",
+        "security": [
+          {
+            "RuntimeKey": [],
+            "ChannelKey": []
+          }
+        ],
+        "x-access": "飞书管理",
+        "x-source": "app/api/v1/channels.py:751 · create_feishu_manual_binding",
+        "x-response-projection": true
+      }
+    },
+    "/api/v1/channels": {
+      "get": {
+        "tags": [
+          "飞书解绑"
+        ],
+        "summary": "查询已绑定的飞书 Bot",
+        "operationId": "list_channels_api_v1_channels_get",
+        "parameters": [
+          {
+            "name": "x-user-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            },
+            "description": "由可信服务端传递当前登录用户 ID。扫码与轮询保持一致，私有 Bot 解绑时必须匹配绑定所有者。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListChannelsResponse"
+                },
+                "example": {
+                  "channels": [
+                    {
+                      "channel": "feishu",
+                      "appId": "cli_demo",
+                      "bindingType": "shared",
+                      "enabled": true,
+                      "createdAt": "2026-12-24T07:00:00Z",
+                      "updatedAt": "2026-12-24T07:00:00Z"
+                    },
+                    {
+                      "channel": "feishu",
+                      "appId": "cli_private_demo",
+                      "bindingType": "private",
+                      "enabled": true,
+                      "createdAt": "2026-12-24T07:00:00Z",
+                      "updatedAt": "2026-12-24T07:00:00Z",
+                      "ownerUserId": "user_demo",
+                      "imGatewayUuid": "gateway_demo"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请核对两个鉴权头。Authorization 使用 Bearer 前缀，X-MPA-Channel-Key 直接传相同的 Runtime API Key。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "缺少有效绑定身份或操作权限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求字段校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "渠道管理凭据未配置或依赖不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "接口返回全部渠道。筛选 channel 为 feishu 的记录，核对 appId、bindingType、ownerUserId 和 imGatewayUuid。解绑后再查一次，确认该记录已移除。",
+        "security": [
+          {
+            "RuntimeKey": [],
+            "ChannelKey": []
+          }
+        ],
+        "x-access": "飞书管理",
+        "x-source": "app/api/v1/channels.py:399 · list_channels"
+      },
+      "delete": {
+        "tags": [
+          "飞书解绑"
+        ],
+        "summary": "解绑指定飞书 Bot",
+        "operationId": "delete_channel_api_v1_channels_delete",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "feishu"
+              ],
+              "type": "string",
+              "title": "Channel"
+            },
+            "description": "本示例固定为 feishu。",
+            "example": "feishu"
+          },
+          {
+            "name": "appId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Appid"
+            },
+            "description": "目标飞书应用的 App ID。",
+            "example": "cli_demo"
+          },
+          {
+            "name": "accountResource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Accountresource"
+            },
+            "description": "仅私有 Bot 解绑时填写。取同一条记录的 imGatewayUuid，不能使用扫码请求 id。共享 Bot 请省略此参数。"
+          },
+          {
+            "name": "x-user-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            },
+            "description": "由可信服务端传递当前登录用户 ID。扫码与轮询保持一致，私有 Bot 解绑时必须匹配绑定所有者。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelDeleteResponse"
+                },
+                "example": {
+                  "success": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数错误，或私有绑定的所有者、类型、资源标识已变化",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请核对两个鉴权头。Authorization 使用 Bearer 前缀，X-MPA-Channel-Key 直接传相同的 Runtime API Key。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "缺少有效绑定身份或操作权限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到对应的飞书绑定",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求字段校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "网关解绑未确认，请回查当前绑定",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "渠道管理凭据未配置或依赖不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "使用查询参数，无请求体。共享 Bot 只传 channel 和 appId。私有 Bot 请以绑定所有者身份传入 accountResource，值取当前绑定记录的 imGatewayUuid。解绑会注销网关绑定并移除本地渠道记录。",
+        "security": [
+          {
+            "RuntimeKey": [],
+            "ChannelKey": []
+          }
+        ],
+        "x-access": "飞书管理",
+        "x-source": "app/api/v1/channels.py:432 · delete_channel"
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "properties": {
+          "detail": {
+            "description": "字符串、对象或校验详情，由具体错误决定。"
+          }
+        }
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "FeishuQrCodeTriggerRequest": {
+        "properties": {
+          "bindingType": {
+            "type": "string",
+            "enum": [
+              "shared",
+              "private"
+            ],
+            "title": "Bindingtype",
+            "default": "private",
+            "description": "shared 为共享 Bot，private 为私有 Bot。"
+          },
+          "domain": {
+            "type": "string",
+            "enum": [
+              "feishu",
+              "lark"
+            ],
+            "title": "Domain",
+            "default": "feishu"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "FeishuQrCodeTriggerRequest"
+      },
+      "ChannelBindingState": {
+        "type": "object",
+        "properties": {
+          "qrCodeImage": {
+            "description": "用于扫码授权的二维码。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appId": {
+            "description": "飞书应用 ID。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastErrorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastErrorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "本次扫码请求标识，供查询绑定结果使用。"
+          },
+          "bindingType": {
+            "type": "string",
+            "description": "shared 为共享 Bot，private 为私有 Bot。",
+            "enum": [
+              "shared",
+              "private"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "以 BOUND 为绑定成功标志。"
+          },
+          "loginUrl": {
+            "type": "string",
+            "description": "用于展示给绑定人的授权链接。"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "扫码请求过期时间。"
+          },
+          "pollAfterSeconds": {
+            "type": "integer",
+            "description": "下次查询前应等待的秒数。"
+          }
+        }
+      },
+      "FeishuConfig": {
+        "properties": {
+          "bindingType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "shared",
+                  "private"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bindingtype",
+            "description": "shared 为共享 Bot，private 为私有 Bot。"
+          },
+          "appId": {
+            "type": "string",
+            "title": "Appid",
+            "description": "飞书应用 ID。"
+          },
+          "appSecret": {
+            "type": "string",
+            "format": "password",
+            "title": "Appsecret",
+            "writeOnly": true,
+            "description": "飞书应用密钥，仅限服务端使用。"
+          },
+          "openId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openid"
+          },
+          "tenantBrand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenantbrand"
+          },
+          "domain": {
+            "type": "string",
+            "enum": [
+              "feishu",
+              "lark"
+            ],
+            "title": "Domain",
+            "default": "feishu"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "appId",
+          "appSecret"
+        ],
+        "title": "FeishuConfig"
+      },
+      "ManualBinding": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "BOUND"
+          },
+          "appId": {
+            "type": "string"
+          }
+        }
+      },
+      "ListChannelsResponse": {
+        "properties": {
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelRecord"
+            },
+            "type": "array",
+            "title": "Channels"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channels"
+        ],
+        "title": "ListChannelsResponse"
+      },
+      "ChannelRecord": {
+        "properties": {
+          "boundByUserId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundbyuserid"
+          },
+          "boundByAuthMode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundbyauthmode"
+          },
+          "ownerUserId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owneruserid",
+            "description": "当前绑定的所有者 ID。"
+          },
+          "bindingType": {
+            "type": "string",
+            "enum": [
+              "shared",
+              "private"
+            ],
+            "title": "Bindingtype",
+            "default": "shared",
+            "description": "shared 为共享 Bot，private 为私有 Bot。"
+          },
+          "channel": {
+            "type": "string",
+            "title": "Channel"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "appName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appname"
+          },
+          "appId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appid",
+            "description": "飞书应用 ID。"
+          },
+          "imGatewayUuid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imgatewayuuid",
+            "description": "私有 Bot 解绑时用作 accountResource。"
+          },
+          "groupSessionScope": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "group",
+                  "group_sender",
+                  "group_topic",
+                  "group_topic_sender"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groupsessionscope"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat",
+            "description": "创建时间"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updatedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "ChannelRecord"
+      },
+      "ChannelDeleteResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "ChannelDeleteResponse"
+      },
+      "_Task": {
+        "properties": {
+          "agentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentid",
+            "description": "可选。首轮省略时使用 Runtime 默认 Agent；续跑时沿用原会话绑定。"
+          },
+          "appName": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Appname",
+            "description": "填 harness_agent，与创建会话时的应用名保持一致。"
+          },
+          "userId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Userid",
+            "description": "与当前请求中的用户身份保持一致。"
+          },
+          "newMessage": {
+            "$ref": "#/components/schemas/_Message",
+            "description": "parts 至少包含一段非空文本。"
+          },
+          "streaming": {
+            "type": "boolean",
+            "title": "Streaming",
+            "default": true,
+            "description": "设为 false 时过滤部分增量消息，响应仍为 SSE。"
+          },
+          "customMetadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object",
+                "maxProperties": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custommetadata"
+          },
+          "sessionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[!-~]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessionid",
+            "description": "任务会话 ID。首次省略，同模式续跑时传 TASK_SESSION_ID。"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "appName",
+          "userId",
+          "newMessage"
+        ],
+        "title": "_Task",
+        "description": "标准 ADK 请求。"
+      },
+      "_Message": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "const": "user",
+            "title": "Role",
+            "default": "user"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/_TextPart"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Parts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parts"
+        ],
+        "title": "_Message"
+      },
+      "_TextPart": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "_TextPart"
+      },
+      "_ConsoleTask": {
+        "properties": {
+          "agentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentid",
+            "description": "可选。首轮省略时使用 Runtime 默认 Agent；续跑时沿用原会话绑定。"
+          },
+          "appName": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Appname",
+            "description": "填 harness_agent，与创建会话时的应用名保持一致。",
+            "examples": [
+              "harness_agent"
+            ]
+          },
+          "userId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Userid",
+            "description": "默认传普通字符串，如 user_demo。与当前请求中的用户身份保持一致。复用控制台的复合用户会话时，传原来的完整字符串，如 [\"10000001\",\"a-test\"]。同一会话保持 userId 不变。",
+            "examples": [
+              "user_demo"
+            ]
+          },
+          "newMessage": {
+            "$ref": "#/components/schemas/_Message",
+            "description": "parts 至少包含一段非空文本。"
+          },
+          "streaming": {
+            "type": "boolean",
+            "title": "Streaming",
+            "default": true,
+            "description": "设为 false 时过滤部分增量消息，响应仍为 SSE。"
+          },
+          "customMetadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custommetadata"
+          },
+          "sessionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[!-~]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessionid",
+            "description": "任务会话 ID。首次省略，同模式续跑时传 TASK_SESSION_ID。"
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessTurnOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness",
+            "description": "本轮可选的模型、系统提示词、Skill 和 MCP。只传想覆盖的字段，详见 HarnessTurnOptions。"
+          },
+          "agentVersion": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentversion",
+            "description": "绑定的非负整数版本，受管草稿使用数字 0。复用会话时通常省略。"
+          },
+          "environmentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environmentid",
+            "description": "可选。首轮省略时使用所选 Agent 的关联环境；续跑时如传入须与会话绑定一致。"
+          },
+          "stateDelta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statedelta"
+          },
+          "refreshSnapshot": {
+            "type": "boolean",
+            "const": false,
+            "title": "Refreshsnapshot",
+            "default": false
+          },
+          "fileIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 0,
+            "title": "Fileids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "appName",
+          "userId",
+          "newMessage"
+        ],
+        "title": "_ConsoleTask",
+        "description": "使用 harness_agent 的控制台兼容请求，支持按轮调试。"
+      },
+      "_Run": {
+        "properties": {
+          "agentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentid"
+          },
+          "appName": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Appname",
+            "description": "填 harness_agent，与创建会话时的应用名保持一致。"
+          },
+          "userId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Userid",
+            "description": "与当前请求中的用户身份保持一致。"
+          },
+          "newMessage": {
+            "$ref": "#/components/schemas/_Message",
+            "description": "parts 至少包含一段非空文本。"
+          },
+          "streaming": {
+            "type": "boolean",
+            "title": "Streaming",
+            "default": true,
+            "description": "设为 false 时过滤部分增量消息，响应仍为 SSE。"
+          },
+          "customMetadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object",
+                "maxProperties": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custommetadata"
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Sessionid",
+            "description": "独立对话会话的 CHAT_SESSION_ID，来自 ADK 建会话响应体的 id。"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "appName",
+          "userId",
+          "newMessage",
+          "sessionId"
+        ],
+        "title": "_Run",
+        "description": "标准 ADK 请求。"
+      },
+      "_ConsoleRun": {
+        "properties": {
+          "agentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentid",
+            "description": "Agent ID。已绑定时可省略，提供时须与会话绑定一致。"
+          },
+          "appName": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Appname",
+            "description": "填 harness_agent，与创建会话时的应用名保持一致。",
+            "examples": [
+              "harness_agent"
+            ]
+          },
+          "userId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Userid",
+            "description": "默认传普通字符串，如 user_demo。与当前请求中的用户身份保持一致。复用控制台的复合用户会话时，传原来的完整字符串，如 [\"10000001\",\"a-test\"]。同一会话保持 userId 不变。",
+            "examples": [
+              "user_demo"
+            ]
+          },
+          "newMessage": {
+            "$ref": "#/components/schemas/_Message",
+            "description": "parts 至少包含一段非空文本。"
+          },
+          "streaming": {
+            "type": "boolean",
+            "title": "Streaming",
+            "default": true,
+            "description": "设为 false 时过滤部分增量消息，响应仍为 SSE。"
+          },
+          "customMetadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custommetadata"
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Sessionid",
+            "description": "独立对话会话的 CHAT_SESSION_ID，来自 ADK 建会话响应体的 id。"
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessTurnOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness",
+            "description": "本轮可选的模型、系统提示词、Skill 和 MCP。只传想覆盖的字段，详见 HarnessTurnOptions。"
+          },
+          "agentVersion": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentversion",
+            "description": "绑定的非负整数版本，受管草稿使用数字 0。复用会话时通常省略。"
+          },
+          "environmentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environmentid",
+            "description": "云环境 ID，须与绑定一致。新建任务时可与 agentId 一起指定。"
+          },
+          "stateDelta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statedelta"
+          },
+          "refreshSnapshot": {
+            "type": "boolean",
+            "const": false,
+            "title": "Refreshsnapshot",
+            "default": false
+          },
+          "fileIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 0,
+            "title": "Fileids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "appName",
+          "userId",
+          "newMessage",
+          "sessionId"
+        ],
+        "title": "_ConsoleRun",
+        "description": "使用 harness_agent 的控制台兼容请求，支持按轮调试。"
+      },
+      "_CreateSession": {
+        "properties": {
+          "sessionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessionid",
+            "description": "会话标识"
+          },
+          "state": {
+            "$ref": "#/components/schemas/_StudioSessionState"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "_CreateSession"
+      },
+      "_StudioSessionState": {
+        "properties": {
+          "studio:session_preview": {
+            "type": "string",
+            "title": "Studio:Session Preview",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "_StudioSessionState"
+      },
+      "_ConsoleCreate": {
+        "properties": {
+          "agentVersion": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentversion"
+          },
+          "agentId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Agentid"
+          },
+          "environmentId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Environmentid"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "events": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array",
+                "maxItems": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events"
+          },
+          "fileIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 0,
+            "title": "Fileids"
+          },
+          "skills": {
+            "items": {},
+            "type": "array",
+            "maxItems": 0,
+            "title": "Skills"
+          },
+          "resources": {
+            "items": {},
+            "type": "array",
+            "maxItems": 0,
+            "title": "Resources"
+          },
+          "refreshSnapshot": {
+            "type": "boolean",
+            "const": false,
+            "title": "Refreshsnapshot",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "agentId",
+          "environmentId"
+        ],
+        "title": "_ConsoleCreate",
+        "description": "Only consume the binding and ID. Console state never supplies runtime credentials."
+      },
+      "ADKSession": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "appName": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "object",
+            "properties": {
+              "agentId": {
+                "type": "string"
+              },
+              "environmentId": {
+                "type": "string"
+              },
+              "agentVersion": {
+                "type": "integer"
+              },
+              "agentkit_config": {
+                "type": "object",
+                "description": "展示用默认配置，不能证明本轮实际模型。",
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "system": {
+                    "type": "string"
+                  }
+                }
+              },
+              "agentkit_skills": {
+                "type": "array",
+                "description": "SkillId 回显格式为 ss-xxx/s-xxx，请求时用冒号。",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "Type": {
+                      "type": "string"
+                    },
+                    "SkillId": {
+                      "type": "string"
+                    },
+                    "Version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "agentkit_mcp_servers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "Type": {
+                      "type": "string"
+                    },
+                    "MCPServiceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "lastUpdateTime": {
+            "type": "number"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "HarnessTurnOptions": {
+        "title": "本轮调试参数",
+        "type": "object",
+        "description": "仅适用于 appName=harness_agent。MPA 支持该别名，普通 userId 即可调试。可独立设置下列四项。调用时按字段覆盖，下一轮如果还要使用就再次传入。不要传密钥、地址或绑定信息。",
+        "additionalProperties": true,
+        "properties": {
+          "model_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512,
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "使用当前 Runtime 可选的完整模型 ID 或别名。固定外部模型仅支持同一官方方舟服务内切换，沿用原地址和凭据。",
+            "examples": [
+              "model-b"
+            ]
+          },
+          "system_prompt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 32000,
+            "description": "替换本轮业务系统提示词。空字符串清空业务提示词，平台约束继续生效。",
+            "examples": [
+              "每句话都以旺旺结尾。"
+            ]
+          },
+          "skills": {
+            "type": "string",
+            "pattern": "^(?:ss-[a-z0-9]{1,124}:s-[a-z0-9]{1,125}(?:,ss-[a-z0-9]{1,124}:s-[a-z0-9]{1,125}){0,19})?$",
+            "description": "技能空间 ID:技能 ID。多个用英文逗号分隔，不加空格，最多 20 项且不能重复。空字符串清空。执行时由服务端固定版本。",
+            "examples": [
+              "ss-a:s-a,ss-b:s-b",
+              ""
+            ]
+          },
+          "mcp_service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^m-[a-z0-9]{1,126}$"
+            },
+            "uniqueItems": true,
+            "maxItems": 32,
+            "description": "当前项目下可用的受管 MCP 服务 ID，最多 32 项，不重复。传 [] 清空。",
+            "examples": [
+              [
+                "m-a"
+              ],
+              []
+            ]
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "RuntimeKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Runtime API Key。授权框只填密钥原值，请求中使用 Authorization: Bearer <Runtime API Key>。"
+      },
+      "ChannelKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-MPA-Channel-Key",
+        "description": "飞书接口兼容旧版 Agent 所需的请求头。填写与 RuntimeKey 相同的密钥原值，不加 Bearer 前缀。新版 Agent 也接受此头。"
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "替换为目标 Runtime 根地址，含网关前缀"
+    }
+  ],
+  "tags": [
+    {
+      "name": "任务直发"
+    },
+    {
+      "name": "ADK 对话"
+    },
+    {
+      "name": "飞书绑定"
+    },
+    {
+      "name": "飞书解绑"
+    }
+  ]
+}
