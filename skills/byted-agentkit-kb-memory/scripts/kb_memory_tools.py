@@ -188,7 +188,9 @@ def search_memory(query: str, user_id: str, top_k: int) -> dict[str, Any]:
     )
     _raise_for_mem0(response)
     payload = response.json()
-    raw_results = payload if isinstance(payload, list) else payload.get("results", [])
+    raw_results = payload.get("results") if isinstance(payload, dict) else payload
+    if not isinstance(raw_results, list):
+        raise RuntimeError("Invalid Mem0 search response: expected a list or an object with a results list")
     results = [_entry_to_dict(item) for item in raw_results]
     return {
         "tool": "search_memory",

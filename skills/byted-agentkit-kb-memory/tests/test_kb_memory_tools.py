@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import types
 from pathlib import Path
 from unittest import mock
+
+import pytest
 
 
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "kb_memory_tools.py"
@@ -119,3 +122,35 @@ def test_search_knowledge_uses_veadk_knowledgebase(monkeypatch):
     assert result["results"] == [
         {"content": "需要身份证明。", "metadata": {"doc": "faq"}, "score": 0.9}
     ]
+
+
+@pytest.mark.parametrize("payload", [[{"memory": "喜欢中文"}], {"results": []}])
+def test_search_memory_accepts_supported_responses(monkeypatch, capsys, payload):
+    module = load_module()
+    monkeypatch.setenv("DATABASE_MEM0_BASE_URL", "https://mem0.example.com")
+    monkeypatch.setenv("DATABASE_MEM0_API_KEY", "secret-key")
+
+    with mock.patch("requests.post", return_value=FakeResponse(payload)):
+        status = module.main(["search-memory", "--query", "q", "--user-id", "u"])
+
+    output = capsys.readouterr()
+    assert status == 0
+    results = json.loads(output.out)["results"]
+    assert [entry["content"] for entry in results] == (
+        ["喜欢中文"] if isinstance(payload, list) else []
+    )
+
+
+@pytest.mark.parametrize("payload", [{}, {"results": None}, {"results": {}}, "invalid", None])
+def test_search_memory_rejects_invalid_responses(monkeypatch, capsys, payload):
+    module = load_module()
+    monkeypatch.setenv("DATABASE_MEM0_BASE_URL", "https://mem0.example.com")
+    monkeypatch.setenv("DATABASE_MEM0_API_KEY", "secret-key")
+
+    with mock.patch("requests.post", return_value=FakeResponse(payload)):
+        status = module.main(["search-memory", "--query", "q", "--user-id", "u"])
+
+    output = capsys.readouterr()
+    assert status == 1
+    assert output.out == ""
+    assert "Invalid Mem0 search response" in output.err
