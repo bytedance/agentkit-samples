@@ -1,0 +1,83 @@
+apiVersion: agentinfra.example/v1alpha1
+kind: SampleCase
+metadata:
+  name: launch-existing-basic
+  owner: "AgentKit samples maintainers"
+spec:
+  maturity: specified
+  phase: P0
+  blueprint: launch/existing
+  source: existing-code
+
+  scenario: 一个已经在别处运行的 HTTP Agent，不改业务核心代码迁入托管 Runtime，并证明迁入前后行为一致。
+
+  customerValue: 存量 Agent 获得托管 Runtime 的弹性、隔离和可观测，迁移的风险用行为对比来控制，随时可以回退。
+
+  requires:
+    - artifact-build
+    - artifact-image-ref
+    - runtime
+    - egress-rule
+    - credential-binding
+    - postgresql-database
+    - session-store
+    - trace
+    - tags
+
+  resourceTemplate: resources.yaml
+
+  customerProvides:
+    - 存量 Agent 的代码或镜像
+    - 一批可以回放的样例请求和期望结果
+    - 迁入前的入口地址，用作对比的基线
+
+  customerInputsBase: ../../blueprints/launch/customer-inputs.yaml
+  customerInputs:
+    - {id: baseline-endpoint, kind: resource-reference, requiredFor: [prototype, integration, delivery], description: 原应用入口和固定版本，可用仓库的本地基线替代。}
+    - {id: replay-and-rollback, kind: config, requiredFor: [prototype, integration, delivery], description: 去标识回放数据、行为比对规则及回退条件。}
+    - {id: source-or-image, kind: resource-reference, requiredFor: [integration, delivery], description: 二选一，固定提交的源码地址与构建入口，或带不可变摘要的镜像地址。}
+    - {id: application-dependencies, kind: config, requiredFor: [integration, delivery], description: 框架及版本、启动命令与协议、非秘密环境变量及应用依赖清单。}
+    - id: artifact-read-identity
+      kind: credential-reference
+      requiredFor: [integration, delivery]
+      when: 源码或镜像是私有的，且已有工作负载角色无法读取。
+      description: 仅读取所需仓库或制品的凭据引用。
+      consumer: 源码构建身份或镜像拉取身份
+    - id: dependency-credentials
+      kind: credential-reference
+      requiredFor: [integration, delivery]
+      when: 存量应用使用外部依赖且运行进程需要获准的凭据。
+      description: 按消费方登记环境变量或配置槽位与独立凭据来源的映射。模型 Key 由 Runtime 进程环境提供，平台注入与获准 Consumer 的绑定尚待真实验证，不传显式 Workload 配置。
+      consumer: Agent Runtime
+    - id: state-backend
+      kind: resource-reference
+      requiredFor: [integration, delivery]
+      when: 原应用需要迁移或继续使用业务数据与多轮会话。
+      description: PostgreSQL 或会话库引用、保留期限、回退和恢复要求。
+    - id: baseline-invoke-auth
+      kind: credential-reference
+      requiredFor: [integration, delivery]
+      when: 原应用入口需要独立验收凭据。
+      description: 原入口的验收凭据或受控验证身份引用。目标 Runtime 使用共用输入中的独立引用。
+      consumer: 验收执行环境
+
+  acceptanceIdeas:
+    - 迁入后的入口可以调用
+    - 同一批请求在迁入前后的结果一致
+    - 调用产生的 Trace 能查到
+    - Runtime 模型 Key 有效且与获准 Consumer 绑定，不以明文出现在任何输出里
+    - 可以回退到迁入之前
+    - 迁入前开始的多轮会话在候选侧继续，业务事实与基线一致（E19）。
+    - 回切后原服务可读取候选侧已保存的会话上下文（E19）。
+
+  acceptance:
+    base: ../../blueprints/launch/existing/acceptance.yaml
+    extra: []
+
+  openQuestions:
+    - VeADK 支持由官方 Runtime 文档和部署教程确认，固定候选版本的兼容性以真实验证为准
+    - S02 发布框架范围已由 `docs/s02-framework-support.json` 确认为固定订单 Demo 的 VeADK 源码构建；外部产品评审单、承接人与日期为 UNKNOWN，其他框架和客户自带镜像保持未验证或 blocked
+    - S02 候选已在北京真实部署，五组模型回放、Trace 和完整无变更 Plan 通过；不代表跨环境或发布版兼容性
+    - Terraform terraform_data 在 Apply 中构建发布镜像；可发布蓝图的制品接口仍待确认
+    - 拒绝审计、用量归因、全量标签和批准的性能阈值仍缺关键证据
+    - 当前三阶段流程已移除显式 Identity，平台模型 Key 注入与绑定尚待真实验证；旧身份路径的历史结果不证明新路径通过

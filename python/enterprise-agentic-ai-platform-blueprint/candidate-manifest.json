@@ -1,0 +1,510 @@
+{
+  "schema_version": 1,
+  "scenarios": {
+    "s01": "samples/launch-new-basic",
+    "s02": "samples/launch-existing-basic"
+  },
+  "terraform_roots": [
+    "samples/launch-new-basic/terraform",
+    "samples/launch-new-basic/terraform/image",
+    "samples/launch-existing-basic/terraform",
+    "samples/launch-existing-basic/terraform/image",
+    "modules/build-dependencies",
+    "modules/build-dependencies/references",
+    "modules/model-dependencies"
+  ],
+  "files": {
+    ".gitignore": {
+      "group": "candidate-verification",
+      "sha256": "ee428c7ed1abe2195989944b4be66f8a0870d1843ba6fbbec5d05f128a098d60"
+    },
+    "LICENSE": {
+      "group": "release-legal",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "NOTICE": {
+      "group": "release-legal",
+      "sha256": "35b6ff9dd296214664b282a5d39a5479d2eb28fcfb2d197636dc50741cff310a"
+    },
+    "README.md": {
+      "group": "candidate-documentation",
+      "sha256": "399cbf596a7626a537dae2f76648aa785c6fac6b6adbcd7e285e5adc09c71c5e"
+    },
+    "THIRD-PARTY-NOTICES.md": {
+      "group": "release-legal",
+      "sha256": "269a1e333fe91a27b09117aae4a306d9f6792c508427f0f63756eea3e35e48d5"
+    },
+    "blueprints/launch/customer-inputs.yaml": {
+      "group": "contract",
+      "sha256": "5dcecff7f4afa6a30870ccdab3de85b5d6cbcdb92662ce0a4039332db0ea9e87"
+    },
+    "blueprints/launch/existing/acceptance.yaml": {
+      "group": "contract",
+      "sha256": "4cd5f0c0ec75a0b2707def19aa66762ebc5dc8c2d59788cf7a61f8c7962d1ccf"
+    },
+    "blueprints/launch/new/acceptance.yaml": {
+      "group": "contract",
+      "sha256": "3980d7dcc834e69248cc039d5f2f9b17b858f4bcecc8b06413202ce6df149fab"
+    },
+    "deploy.py": {
+      "group": "entrypoint:scoped-to-s01-s02",
+      "sha256": "85cc9a704bd860d8d92a4caeba5cc49c32c200167f09986c186072ebd321edca"
+    },
+    "docs/customer-deployment.md": {
+      "group": "candidate-documentation",
+      "sha256": "aa3eee75215a34bc88377f750765cbf732f410dcb95d5ee33f1a016570463452"
+    },
+    "docs/development-test-authorization.md": {
+      "group": "candidate-documentation",
+      "sha256": "bf4843ea36fea71ccedf90ad3da8f9ddcef302999258d354c670c3508bd07475"
+    },
+    "docs/s02-framework-support.json": {
+      "group": "shared-config:attribution-redacted",
+      "sha256": "70a7b505ecf14b51a6f88ae65e7c11c6b48fcc61ef67938f11781fc12e6493a9"
+    },
+    "engine/__init__.py": {
+      "group": "shared-engine",
+      "sha256": "b589f775ff3999d99aab1c8981c53f1865d2b040de1ecb0f455e1001715a21f8"
+    },
+    "engine/bootstrap/__init__.py": {
+      "group": "shared-engine",
+      "sha256": "8f465269b10cd3c1217a2d5bd87c2321751d17a9e1502868cbeddda9fb6e247b"
+    },
+    "engine/bootstrap/customer_inputs.py": {
+      "group": "shared-engine",
+      "sha256": "59dd7d7a42ff7b4275d4dc1e0035d982069a39885de65040f32d7ce59c183a82"
+    },
+    "engine/bootstrap/doctor.py": {
+      "group": "shared-engine",
+      "sha256": "574d8cb8522c9a21c5d4046d2e7ef23c138b8bf80631f813d3d331944b980001"
+    },
+    "engine/bootstrap/inputs.py": {
+      "group": "shared-engine",
+      "sha256": "5a63fdd9ae699cca75231b900d591a08d5b86a801740a972b359c3961c43e1f9"
+    },
+    "engine/bootstrap/official_provider.py": {
+      "group": "shared-engine",
+      "sha256": "0ca86b99f46cb500dfb2bb13f2ed2d44a3ffd17ed4d2b95d9977360417c3089e"
+    },
+    "engine/bootstrap/provider_package.py": {
+      "group": "shared-engine",
+      "sha256": "68ad621aa5990d1bf9ffbb609e8419c55c4c1178935f3a9d12d0855d2fd3c449"
+    },
+    "engine/bootstrap/readiness.py": {
+      "group": "shared-engine",
+      "sha256": "97ca17fa1b0ab98af7c7dcae3151d7bc7a89d8b84b29853a4d030c02dc771898"
+    },
+    "engine/bootstrap/setup.py": {
+      "group": "shared-engine",
+      "sha256": "acf5d67e4244c45f10513a085b686b74164f0445b05769a6a208810501f4508c"
+    },
+    "engine/bootstrap/tools.py": {
+      "group": "shared-engine",
+      "sha256": "f382cebfb137fab4cb80d5153a87f1718b077858147590c63276b6dc7c6e71ed"
+    },
+    "engine/build/__init__.py": {
+      "group": "shared-engine",
+      "sha256": "c0553668ee1ff2b327baf46a295475cd4365a7405c0ad0ea2b6641d80534969a"
+    },
+    "engine/build/cloud_build.py": {
+      "group": "shared-engine",
+      "sha256": "bbc993c071783606437bebaa79dbfc30b4f8e361754956128589eb2e3a76109f"
+    },
+    "engine/build/cloud_image.py": {
+      "group": "shared-engine",
+      "sha256": "8a0cacfcf4d5c996c7b182d0be9b33769895313f23baedf5a4c25e86f3062d57"
+    },
+    "engine/errors.py": {
+      "group": "shared-engine",
+      "sha256": "aad67a972d6684022da70aa19b69231085a4fcda4780fb99e7dc30e66c014fbd"
+    },
+    "engine/provision/__init__.py": {
+      "group": "shared-engine",
+      "sha256": "19227eaa1f7e36c6990995dc5c97c9efa9d7770c88406f33f7cd20ff3c740dc5"
+    },
+    "engine/provision/authorization.py": {
+      "group": "shared-engine",
+      "sha256": "21b0390d37f8a02ce4200df89c0da7212ad8a723667ad762d2ac0b24ebfb3034"
+    },
+    "engine/provision/build_dependencies.py": {
+      "group": "shared-engine",
+      "sha256": "0a7daceb85c84e0902e868cdeec7a2d763c8ca84032e123ddb1866ebd573bc64"
+    },
+    "engine/provision/cloud.py": {
+      "group": "shared-engine",
+      "sha256": "ed564717f4f665f7796de75d11b7b2bc35085c91de853c225dfdada7e806aaea"
+    },
+    "engine/provision/customer.py": {
+      "group": "shared-engine",
+      "sha256": "4f0b446bc2f423609cd7a196929aab1ac022f60658d3f623e348a2f445fe179b"
+    },
+    "engine/provision/destroy.py": {
+      "group": "shared-engine",
+      "sha256": "366582b5d7345f85291c6e84f4dd05726804e305d5bc2ea8235fb35a54da8ef7"
+    },
+    "engine/provision/discovery.py": {
+      "group": "shared-engine",
+      "sha256": "ca96dff1cb27339444a09ce56dc2305f91c881586b1b9fc90d50ef2cc7ca4b56"
+    },
+    "engine/provision/model_dependencies.py": {
+      "group": "shared-engine",
+      "sha256": "41b8403b81bb6a8c39ec0dd1bac18a2171ce8bff2c0a82a4c935a5fd65044d5c"
+    },
+    "engine/provision/model_handoff.py": {
+      "group": "shared-engine",
+      "sha256": "232499d835db62c55db3496af1fa1262993f26b5e4aa4b39b278112c0bed86e0"
+    },
+    "engine/provision/profile.py": {
+      "group": "shared-engine",
+      "sha256": "c8c5fb9016e3813c0f45dfec8f474f2c3a267efa4463d5ceaea4d6ca0dcf0511"
+    },
+    "engine/provision/role_permissions.py": {
+      "group": "shared-engine",
+      "sha256": "3bb96d72402903c8d007cc754dba6ee18c22655641ad86399fe0d5d2c8901aa6"
+    },
+    "engine/provision/runtime_delivery.py": {
+      "group": "shared-engine",
+      "sha256": "549e1cbe378417778c82826658484bf1ba7026d770c5bbfe3fcc6c57e0735c57"
+    },
+    "engine/provision/scope_draft.py": {
+      "group": "shared-engine",
+      "sha256": "8ac5c4b6c76c4c4e6986c8551b5d2999d42d351d9baed2cde539819a32db17d2"
+    },
+    "engine/provision/terraform.py": {
+      "group": "shared-engine",
+      "sha256": "4e32e68d210fdd19cc246f41da3903024742128bccc581b98173d91ae670730e"
+    },
+    "engine/requirements.txt": {
+      "group": "shared-config",
+      "sha256": "c980385980c09f62145b18081eb447150250e6a5922b297f70c71b81f684ba19"
+    },
+    "engine/runtime_model_key.py": {
+      "group": "shared-engine",
+      "sha256": "65db810e90e5de7e79dfb6d9ad6eaf2a3a4486b5c07e025aefa8b5a9144e7f48"
+    },
+    "engine/source_files.py": {
+      "group": "shared-engine",
+      "sha256": "1528fc48140c52c217fd6a2e872bd0ac3d0a831342208dddef4826c46914e364"
+    },
+    "engine/verify/__init__.py": {
+      "group": "shared-engine",
+      "sha256": "40d1907e97a0219721a20edd8db46274151ee52772bc62aad417ead64a246ee6"
+    },
+    "engine/verify/acceptance.py": {
+      "group": "shared-engine",
+      "sha256": "d5b11f9a457bec46baa9ec6b7c0445579914a47cf5226709d82fd3db6ba02fb0"
+    },
+    "engine/verify/benchmark.py": {
+      "group": "shared-engine",
+      "sha256": "6b7453f0f35885edde09a8d45f509ab310834e34d5268026523d48d04fe7d838"
+    },
+    "engine/verify/benchmark_app.py": {
+      "group": "shared-engine",
+      "sha256": "dd5e11df8471541275f9525667cc421ceb18262129dc21964291a642cc218e75"
+    },
+    "engine/verify/cleanup_readback.py": {
+      "group": "shared-engine",
+      "sha256": "72133d4796e53fd947318f078535b032fe6dcfb2ae7de31affa6b671e5ca6619"
+    },
+    "engine/verify/credential_scan.py": {
+      "group": "shared-engine",
+      "sha256": "cebe2b491a9293f056db83b6441138dec2dfbb3a1e41d457283de2a9c2942127"
+    },
+    "engine/verify/data_plane.py": {
+      "group": "shared-engine",
+      "sha256": "37078ac22a0e969335ff33057cc5ecdc8a815fcca2dbc448fa2b7d69d1fe50e5"
+    },
+    "engine/verify/delivery_attribution.py": {
+      "group": "shared-engine",
+      "sha256": "5844093a6d031909feae1bb5e34a340214c7b691aa1b3835dd7418fe42c8c658"
+    },
+    "engine/verify/environment.py": {
+      "group": "shared-engine",
+      "sha256": "482c006b9f45857fa923b64f4ca604ca7ef2543d57e6fac50a6fb04ec7625ee4"
+    },
+    "engine/verify/f01_readback.py": {
+      "group": "shared-engine",
+      "sha256": "1eedd0dd94a5e36e0dc014dbb13f1a48c465b00c19a782f424cace7fde3980c3"
+    },
+    "engine/verify/framework_support.py": {
+      "group": "shared-engine",
+      "sha256": "9c91cf902dbc070c8677e64cb1d4fbc78049cd3ee9600e95b9ba4c8a00ddf781"
+    },
+    "engine/verify/fundamentals.py": {
+      "group": "shared-engine",
+      "sha256": "df7bc3bbfd304b325c9fe0f6154a1c4e81bcfe7fa69c447685bc38b62b49a570"
+    },
+    "engine/verify/gateway_audit.py": {
+      "group": "shared-engine",
+      "sha256": "37f13e1b155491b90d49f9f4d5f895724e6fed743b8b88f1675f5719be31d87f"
+    },
+    "engine/verify/oidc.py": {
+      "group": "shared-engine",
+      "sha256": "429c46ce4a2725e6eb12202d3ba70b64112c36ed3f738e6bbdaaa2df83b4fbff"
+    },
+    "engine/verify/report.py": {
+      "group": "shared-engine",
+      "sha256": "28dfdec60ff6769419f070c3d9aa98a0e7e4f47edb69128b71e5262757ff3a22"
+    },
+    "engine/verify/report_adapters.py": {
+      "group": "shared-engine",
+      "sha256": "0a686801d7c782f40f62894a2df940a86c47bbeab6a0e1964438ea019e757cdd"
+    },
+    "engine/verify/security_probe.py": {
+      "group": "shared-engine",
+      "sha256": "996b5402513243072405c6deae2ef81c39be43edf4a95f2657a84ca203aa443a"
+    },
+    "modules/build-dependencies/.terraform.lock.hcl": {
+      "group": "terraform:modules/build-dependencies",
+      "sha256": "f688cf165e6a41222c6801908f247a5ea516b9cd5eb2e40fa198744766c92d6b"
+    },
+    "modules/build-dependencies/main.tf": {
+      "group": "terraform:modules/build-dependencies",
+      "sha256": "5a51da3cec15aa2fc458c2cba0f4759d165e89a9680d2c8433913b20299e6e65"
+    },
+    "modules/build-dependencies/references/.terraform.lock.hcl": {
+      "group": "terraform:modules/build-dependencies/references",
+      "sha256": "36d7cce34ab23dfbb3aaf27f0763ce228ab4bc09239b8b853fde5489dade7ff4"
+    },
+    "modules/build-dependencies/references/main.tf": {
+      "group": "terraform:modules/build-dependencies/references",
+      "sha256": "3d023604a717472fd6b0dfbf3c3eca96a1e3f79c1cc11a56608a51bf8af239ea"
+    },
+    "modules/cloud-pipeline-parameters.json": {
+      "group": "shared-config",
+      "sha256": "ceac8f1356adea6ba00599bba8d6518bcc07e02e2739493f70fffff87a7b8ddf"
+    },
+    "modules/cloud-pipeline.yaml": {
+      "group": "shared-config",
+      "sha256": "019a2094ac83174514d7cdc6482932aa2cf933dac5028ffaa4864499c63637b8"
+    },
+    "modules/model-dependencies/.terraform.lock.hcl": {
+      "group": "terraform:modules/model-dependencies",
+      "sha256": "f688cf165e6a41222c6801908f247a5ea516b9cd5eb2e40fa198744766c92d6b"
+    },
+    "modules/model-dependencies/main.tf": {
+      "group": "terraform:modules/model-dependencies",
+      "sha256": "cb5203bc27dbc66251e39aa0575e6da26bbcc20b60953b2facec02f0c9ae480b"
+    },
+    "modules/preflight-requirements.json": {
+      "group": "shared-config",
+      "sha256": "10fec280d07d2f27d6e863259c636a6c5ad538c6acc5a798720ee235580a8ec8"
+    },
+    "modules/region-support.json": {
+      "group": "shared-config",
+      "sha256": "5e841f86eb4edc35d4dc83c0d113846d225ab352ec9c5e599ac15e01c304071e"
+    },
+    "samples/launch-existing-basic/README.md": {
+      "group": "candidate-documentation",
+      "sha256": "a2c54c1404b8c0f39ea974a352d548a5f9f946555f68125c0f4c4d6551df850d"
+    },
+    "samples/launch-existing-basic/case.yaml": {
+      "group": "s02:attribution-redacted",
+      "sha256": "e5c71b222685e2c5f4c93f9002b7bcbfc3359f1821256c0db45878fb90bd5251"
+    },
+    "samples/launch-existing-basic/delivery/config.example.json": {
+      "group": "s02",
+      "sha256": "3a53e2c3b2ff771249e0618a958d49a71ba7088f8ea073df3911d00cd333faf9"
+    },
+    "samples/launch-existing-basic/delivery/customer_migration.py": {
+      "group": "s02",
+      "sha256": "7e12a92c11b5407167d8adb10223349f51e2d83aafd06037a14ea9d01b93f27a"
+    },
+    "samples/launch-existing-basic/delivery/discovery.py": {
+      "group": "s02",
+      "sha256": "98231a568a1335d5679bd7663ab2fa6c9ca6288e64ded34cd0ff56242fe98423"
+    },
+    "samples/launch-existing-basic/delivery/migration.py": {
+      "group": "s02",
+      "sha256": "59ca3bfb7e04cd6c33b5b46ae1426d3712814e31c4b9ce9f450d623641408dc9"
+    },
+    "samples/launch-existing-basic/delivery/requirements.txt": {
+      "group": "s02",
+      "sha256": "d8aee67e7b3637b3c565c4af8151b02ccf5ccd56c7ee89a0258ff5d535a3b415"
+    },
+    "samples/launch-existing-basic/delivery/s02_cleanup.py": {
+      "group": "s02",
+      "sha256": "1fab6981b437c14a72e198567480498459acc9e3a95b0e7358c2ac5d281a0aca"
+    },
+    "samples/launch-existing-basic/delivery/s02_replay.py": {
+      "group": "s02",
+      "sha256": "0e160cab369b76a3dcdb5705bd3eff686cbe48db2e3d55b4868728d8b0f205bf"
+    },
+    "samples/launch-existing-basic/deploy.py": {
+      "group": "s02",
+      "sha256": "1c293ab619d739c91286554f2e60e7bf46083615542bd2e0246abfcca1d33df9"
+    },
+    "samples/launch-existing-basic/docs/user-guide.md": {
+      "group": "candidate-documentation",
+      "sha256": "d1d8543111790572c9ecacd77b836c14789fce651bae2e80d9e5ac93006e2ab0"
+    },
+    "samples/launch-existing-basic/fixtures/evaluation-policy.yaml": {
+      "group": "s02",
+      "sha256": "bb1a1fff20c85db0194df51dbcbbe41469c7312c1e306e4cc5be6d057572eb09"
+    },
+    "samples/launch-existing-basic/fixtures/requests.yaml": {
+      "group": "s02",
+      "sha256": "6ed0b5227e9686f16081d14ad46457bddfdef87d91eb16603f127a0b10d2c08e"
+    },
+    "samples/launch-existing-basic/migration_precheck.py": {
+      "group": "s02",
+      "sha256": "2e6133752456f7f9807ba377a68495dad23a6df606e21ec6bd82321ebb2e7b29"
+    },
+    "samples/launch-existing-basic/resources.yaml": {
+      "group": "s02",
+      "sha256": "72592fc94dd9b5ca585e2219eb27c8d9b3decc3beda797bede7f43ac88b199c5"
+    },
+    "samples/launch-existing-basic/runtime/.dockerignore": {
+      "group": "s02",
+      "sha256": "b0024c31b66b1f05a62d846b4cbfbb7ddb7181b7959f9497c4909f3343f77994"
+    },
+    "samples/launch-existing-basic/runtime/Dockerfile": {
+      "group": "s02",
+      "sha256": "d4acf4801de82abe2d5e981deb34651f576aed7e5ea45329bb0a26be54a485ad"
+    },
+    "samples/launch-existing-basic/runtime/agent/Dockerfile": {
+      "group": "s02",
+      "sha256": "ccd67f1e68c71ad98ce84f6ffcbf84968cd952cf2f2d63cf9c4d6f5dd1105bc5"
+    },
+    "samples/launch-existing-basic/runtime/agent/app.py": {
+      "group": "s02",
+      "sha256": "40c5834a7298033e0bd1dae816283bd89cc95348ef5808aec2f2ca1a3333d71a"
+    },
+    "samples/launch-existing-basic/runtime/agent/managed_app.py": {
+      "group": "s02",
+      "sha256": "3596f73c035842660689a4da4fc3087fee516e83a6ba75b7db912c9b6c2740de"
+    },
+    "samples/launch-existing-basic/runtime/agent/model_evidence.py": {
+      "group": "s02",
+      "sha256": "7cef6a2a6c3d0b11c267e62f641aa67ba1fe388ff490def93e1abc1896f67d6b"
+    },
+    "samples/launch-existing-basic/runtime/build-inputs.json": {
+      "group": "s02",
+      "sha256": "83b4f6a954c1f9a2d4f818ba2acd4ef403f36773a0aebaa65a6ba7491a5fb144"
+    },
+    "samples/launch-existing-basic/runtime/model_key_bootstrap.py": {
+      "group": "s02",
+      "sha256": "cc46f504c1caf290b13d02500199e6ddb6910003062a357a61a326ae223e1fbe"
+    },
+    "samples/launch-existing-basic/terraform/.terraform.lock.hcl": {
+      "group": "terraform:samples/launch-existing-basic/terraform",
+      "sha256": "f7e6624e4c683430ceb13a38b334cbe85d1ae25b524bf9458988ffdcf6b80379"
+    },
+    "samples/launch-existing-basic/terraform/image.tf": {
+      "group": "terraform:samples/launch-existing-basic/terraform",
+      "sha256": "db58b9f71a1aa2e4b37fe642f162167b1b7f36e6cf34bea7b62cb36eb0546335"
+    },
+    "samples/launch-existing-basic/terraform/image/.terraform.lock.hcl": {
+      "group": "terraform:samples/launch-existing-basic/terraform/image",
+      "sha256": "f7e6624e4c683430ceb13a38b334cbe85d1ae25b524bf9458988ffdcf6b80379"
+    },
+    "samples/launch-existing-basic/terraform/image/main.tf": {
+      "group": "terraform:samples/launch-existing-basic/terraform/image",
+      "sha256": "2f605a540fa5281e1e9f02bc3993aca0024cb1efe4221d70be21b347f1ab2293"
+    },
+    "samples/launch-existing-basic/terraform/image_artifact.py": {
+      "group": "s02",
+      "sha256": "204474922094240b8fd1114e29042f61837b3a391cd69274621435792d54a89b"
+    },
+    "samples/launch-existing-basic/terraform/main.tf": {
+      "group": "terraform:samples/launch-existing-basic/terraform",
+      "sha256": "b8b5899077fda9e74c1b67b4ab47172ca97d115ccbd3b012330af76295830159"
+    },
+    "samples/launch-existing-basic/terraform/role.tf": {
+      "group": "terraform:samples/launch-existing-basic/terraform",
+      "sha256": "0cc7c5f54a8ca018506867dad759e2425b91c7af7ef4b2f4fc6549a33e9020da"
+    },
+    "samples/launch-existing-basic/terraform/runtime.tf": {
+      "group": "terraform:samples/launch-existing-basic/terraform",
+      "sha256": "83200d3ccb382edfef010158735862a1760b2ab2f78ea0cacde93f27b2cfde88"
+    },
+    "samples/launch-new-basic/README.md": {
+      "group": "candidate-documentation",
+      "sha256": "544d69d34f82eb6b85ec4622f6dcb22aec9b7c8f259ad52472fef6572b62b395"
+    },
+    "samples/launch-new-basic/case.yaml": {
+      "group": "s01",
+      "sha256": "c4fb7aa653e66016a10fd14189e964e731bd5552d91d02b491a02bd3cf552dcd"
+    },
+    "samples/launch-new-basic/delivery/config.example.json": {
+      "group": "s01",
+      "sha256": "68afb333bd89c5bf8ec1259d9de1ca2798aefa46b96e786dce52d60a630fe9fc"
+    },
+    "samples/launch-new-basic/delivery/customer.py": {
+      "group": "s01",
+      "sha256": "adb5cb3171b5b1c08751748ae31c46ae951301bb6f822381fe5cad414dad2d5f"
+    },
+    "samples/launch-new-basic/delivery/s01_cloud.py": {
+      "group": "s01",
+      "sha256": "066fced5db4563c229aea7beba29b7d0572ee21cfd36f85ec16041ea4ac13e91"
+    },
+    "samples/launch-new-basic/delivery/s01_ops.py": {
+      "group": "s01",
+      "sha256": "75363f1a016e112822fd54fcd6b0299115360f0a5d7774a45de06550993057c0"
+    },
+    "samples/launch-new-basic/delivery/s01_replay.py": {
+      "group": "s01",
+      "sha256": "09b60c461464beb89640c21470cb526e47e1e3bc7eb57ec87121276211b7b39a"
+    },
+    "samples/launch-new-basic/deploy.py": {
+      "group": "s01",
+      "sha256": "fb55bda3fb88699baee96343a642a4ddc27a375db818edd4167658244bd579b8"
+    },
+    "samples/launch-new-basic/docs/user-guide.md": {
+      "group": "candidate-documentation",
+      "sha256": "a22974038083126a800806768bc06e3f7747fb1800c8ca98b38c7a403f2f2112"
+    },
+    "samples/launch-new-basic/fixtures/requests.yaml": {
+      "group": "s01",
+      "sha256": "2ce6703da88cdba6f8e11f427b18beddea36b884e0efff6296785c1b2daff81c"
+    },
+    "samples/launch-new-basic/resources.yaml": {
+      "group": "s01",
+      "sha256": "6564cf9ed986b9c11991f689b910ab7299be0976ae5d2ac069e6e5464addc2ea"
+    },
+    "samples/launch-new-basic/runtime/.dockerignore": {
+      "group": "s01",
+      "sha256": "2af5a27aa47043c1a9a71c0829666e1beb52543cbeb268d715a9ad2b36bed4f3"
+    },
+    "samples/launch-new-basic/runtime/Dockerfile": {
+      "group": "s01",
+      "sha256": "3bb496d41de25f816890890c8f0ee335858eebcf3b523fa115e89291450f03dc"
+    },
+    "samples/launch-new-basic/runtime/model_key_bootstrap.py": {
+      "group": "s01",
+      "sha256": "57d4d4f4c1e927dc8a47664740ddc288e423cbe62e2bc5109624107b960a0886"
+    },
+    "samples/launch-new-basic/terraform/.terraform.lock.hcl": {
+      "group": "terraform:samples/launch-new-basic/terraform",
+      "sha256": "f7e6624e4c683430ceb13a38b334cbe85d1ae25b524bf9458988ffdcf6b80379"
+    },
+    "samples/launch-new-basic/terraform/image.tf": {
+      "group": "terraform:samples/launch-new-basic/terraform",
+      "sha256": "7c389fd9d4b3a88ad278881f0d0aee6993c3aec65b5f269b2700b8c92586aa96"
+    },
+    "samples/launch-new-basic/terraform/image/.terraform.lock.hcl": {
+      "group": "terraform:samples/launch-new-basic/terraform/image",
+      "sha256": "f7e6624e4c683430ceb13a38b334cbe85d1ae25b524bf9458988ffdcf6b80379"
+    },
+    "samples/launch-new-basic/terraform/image/main.tf": {
+      "group": "terraform:samples/launch-new-basic/terraform/image",
+      "sha256": "141db8edbb7ce8e2d80ba135f7d4f26fe5ff4870b7f8079d42bdbe5167293a95"
+    },
+    "samples/launch-new-basic/terraform/image_artifact.py": {
+      "group": "s01",
+      "sha256": "2d470ce665c4f46277a30f0b9bbc43ea7fb95586af4791a82bfee655e2631f2d"
+    },
+    "samples/launch-new-basic/terraform/main.tf": {
+      "group": "terraform:samples/launch-new-basic/terraform",
+      "sha256": "870a4b230ef704ca9eab791f554f7381f4c9f0a1d314228221978be817880887"
+    },
+    "samples/launch-new-basic/terraform/role.tf": {
+      "group": "terraform:samples/launch-new-basic/terraform",
+      "sha256": "1766b9eba06cbf90f0f7922c8535d86bdc1dbf155bdde75b9a01f7382bdb09a2"
+    },
+    "samples/launch-new-basic/terraform/runtime.tf": {
+      "group": "terraform:samples/launch-new-basic/terraform",
+      "sha256": "cd1449d34ba043eefe3d790719d35c529a9a30b824434708b36b4ab8e559e495"
+    }
+  }
+}

@@ -1,0 +1,368 @@
+{
+  "schema_version": 1,
+  "kind": "region-support-matrix",
+  "updated": "2026-12-23",
+  "source": "由仓库内入口代码、用户文档和真实验收记录整理。外部文档只作参考，不据此推断任何主体支持的地域。engine/bootstrap/doctor.py 读取本文件判断 S01–S06 的目标地域；文件缺失或格式错误时 doctor 的地域判定按默认拒绝阻断。",
+  "rules": [
+    "platform_constraint.allowed_regions 为列表时，列表之外的地域阻断；为 UNKNOWN 表示仓库内没有已知限制，不代表平台在任何地域可用。",
+    "platform_constraint.basis：entry-enforced 表示入口代码拒绝其他地域；entry-hardcoded 表示入口固定使用该地域、不接受地域参数；none-known 表示仓库内没有已知限制。platform_reason 说明限制是否来自云平台，仓库内没有依据时为 UNKNOWN。",
+    "validated 只收真实环境、由 Terraform 交付（provisionedBy 不是 manual 或 fake）且地域有书面依据的记录；报告结论可以是部分通过，限制写在 summary。provisioned_by_stated 为 false 表示报告正文描述了 Terraform 保存计划 Apply，但没有逐字写 provisionedBy。",
+    "unconfirmed 列出真实但地域或来源待确认的记录，不计入已验证地域；region 为 UNKNOWN 表示记录未写地域。",
+    "不从已验证地域推断到其他地域。不在 validated 中的地域，交付结果不能计入发布证据。"
+  ],
+  "external_references": [
+    {
+      "url": "https://docs.volcengine.com/docs/agentkit/new-feature-release-notes",
+      "accessed": "2026-12-10",
+      "note": "AgentKit 官方新功能发布记录，按功能列出发布地域；访问时所见条目的发布地域为华北2（北京）和／或华东2（上海）。发布记录不是可用性矩阵，未逐项映射到本仓库主体，不据此放宽或收紧任何主体的地域判定。"
+    }
+  ],
+  "subjects": [
+    {
+      "id": "s01",
+      "path": "samples/launch-new-basic",
+      "platform_constraint": {
+        "allowed_regions": "UNKNOWN",
+        "basis": "none-known",
+        "platform_reason": "UNKNOWN",
+        "sources": ["samples/launch-new-basic/deploy.py", "docs/customer-deployment.md"],
+        "note": "入口接受 --region 或 profile 的 terraform.region，默认 cn-beijing，不限制地域。"
+      },
+      "validated": [
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-07",
+          "evidence": "samples/launch-new-basic/docs/validation/s01-independent-delivery-20261207.md",
+          "region_source": "samples/launch-new-basic/docs/validation/s01-independent-delivery-20261207.md",
+          "provisioned_by": "terraform",
+          "provisioned_by_stated": false,
+          "summary": "北京非生产账号，客户根入口从空运行目录部署；调用、Trace、零变更和清理通过，E08 拒绝审计与 E15 标签为 blocked。"
+        },
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-01",
+          "evidence": "samples/launch-new-basic/docs/validation/s01-agentkit-cloud-runtime-validation.md",
+          "region_source": "samples/launch-new-basic/docs/validation/s01-agentkit-cloud-runtime-validation.md",
+          "provisioned_by": "terraform",
+          "provisioned_by_stated": true,
+          "summary": "北京验证账号，CLI 云构建镜像经 Terraform 部署；调用、Trace、零变更和清理通过；候选 Provider。"
+        },
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-01",
+          "evidence": "samples/launch-new-basic/docs/validation/s01-customer-entry-validation.md",
+          "region_source": "samples/launch-new-basic/docs/validation/s01-customer-entry-validation.md",
+          "provisioned_by": "terraform",
+          "provisioned_by_stated": true,
+          "summary": "历史分阶段客户入口 Demo，不代表当前入口。"
+        }
+      ],
+      "unconfirmed": []
+    },
+    {
+      "id": "s02",
+      "path": "samples/launch-existing-basic",
+      "platform_constraint": {
+        "allowed_regions": "UNKNOWN",
+        "basis": "none-known",
+        "platform_reason": "UNKNOWN",
+        "sources": ["samples/launch-existing-basic/deploy.py", "docs/customer-deployment.md"],
+        "note": "入口接受 --region 或 profile 的 terraform.region，默认 cn-beijing，不限制地域。"
+      },
+      "validated": [
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-02",
+          "evidence": "samples/launch-existing-basic/docs/validation/s02-migration-cli-validation.md",
+          "region_source": "samples/launch-existing-basic/docs/validation/s02-migration-cli-validation.md",
+          "provisioned_by": "terraform",
+          "provisioned_by_stated": false,
+          "summary": "北京非生产验证环境；迁移、五组业务零差异、回退和新增 Runtime 清理通过，完整 G2 未通过。"
+        },
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-01",
+          "evidence": "samples/launch-existing-basic/docs/validation/s02-exclusive-runtime-audit.md",
+          "region_source": "samples/launch-existing-basic/docs/validation/s02-exclusive-runtime-audit.md",
+          "provisioned_by": "terraform",
+          "provisioned_by_stated": false,
+          "summary": "北京非生产验证账号；专属入口 TLS 拒绝审计、业务对照、零变更和清理通过。"
+        }
+      ],
+      "unconfirmed": []
+    },
+    {
+      "id": "s03",
+      "path": "samples/launch-new-tool-mcp",
+      "platform_constraint": {
+        "allowed_regions": ["cn-beijing"],
+        "basis": "entry-enforced",
+        "platform_reason": "UNKNOWN",
+        "sources": ["samples/launch-new-tool-mcp/deploy.py", "samples/launch-new-tool-mcp/delivery.py", "engine/bootstrap/inputs.py", "docs/customer-deployment.md", "README.md"],
+        "note": "入口对其他地域返回 S03_TARGET_INVALID。仓库内没有说明这是云平台限制还是实现选择。"
+      },
+      "validated": [],
+      "unconfirmed": [
+        {
+          "region": "cn-beijing",
+          "date": "UNKNOWN",
+          "evidence": "samples/launch-new-tool-mcp/docs/validation/s03-agent-model-trace-validation.md",
+          "reason": "真实 Terraform 部署与调用记录，但报告未写明地域；按入口只接受 cn-beijing 推断为北京，待在报告中确认。"
+        },
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-01",
+          "evidence": "samples/launch-new-tool-mcp/docs/validation/s03-exclusive-aed-acceptance.md",
+          "reason": "报告只在执行时间后标注“（北京）”，未写明部署地域；按入口只接受 cn-beijing 推断为北京，待确认。"
+        }
+      ]
+    },
+    {
+      "id": "s04",
+      "path": "samples/launch-new-knowledge-qa",
+      "platform_constraint": {
+        "allowed_regions": ["cn-beijing"],
+        "basis": "entry-enforced",
+        "platform_reason": "UNKNOWN",
+        "sources": ["samples/launch-new-knowledge-qa/customer_foundation.py", "engine/bootstrap/inputs.py", "docs/customer-deployment.md", "README.md"],
+        "note": "配置校验要求 region 为 cn-beijing，否则返回 S04_CUSTOMER_CONFIG_SCOPE。仓库内没有说明这是云平台限制还是实现选择。"
+      },
+      "validated": [
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-02",
+          "evidence": "samples/launch-new-knowledge-qa/docs/validation/s04-fresh-root-execution.md",
+          "region_source": "samples/launch-new-knowledge-qa/docs/user-guide.md",
+          "provisioned_by": "terraform",
+          "provisioned_by_stated": true,
+          "summary": "全新根进程 Demo 验收 passed、完整 Plan 零变更；用户指南写明该报告为北京地域实测；VPC 平台自动安全组残留，清理 blocked。"
+        }
+      ],
+      "unconfirmed": []
+    },
+    {
+      "id": "s05",
+      "path": "samples/launch-new-code-sandbox",
+      "platform_constraint": {
+        "allowed_regions": "UNKNOWN",
+        "basis": "none-known",
+        "platform_reason": "UNKNOWN",
+        "sources": ["samples/launch-new-code-sandbox/delivery.py", "docs/customer-deployment.md"],
+        "note": "入口接受 --region，默认 cn-beijing，不限制地域。"
+      },
+      "validated": [],
+      "unconfirmed": [
+        {
+          "region": "UNKNOWN",
+          "date": "UNKNOWN",
+          "evidence": "samples/launch-new-code-sandbox/docs/validation/s05-new-image-runtime-execution.md",
+          "reason": "存量 Runtime 经 Terraform 更新计划换镜像后业务通过，但报告未写地域，完整 Plan 未收敛；首次完整部署仍 blocked。"
+        }
+      ]
+    },
+    {
+      "id": "s06",
+      "path": "samples/launch-new-feishu-sales",
+      "platform_constraint": {
+        "allowed_regions": ["cn-beijing"],
+        "basis": "entry-enforced",
+        "platform_reason": "UNKNOWN",
+        "sources": ["samples/launch-new-feishu-sales/deploy.py", "samples/launch-new-feishu-sales/delivery.py", "engine/bootstrap/inputs.py", "docs/customer-deployment.md", "README.md"],
+        "note": "入口对其他地域返回 S06_TARGET_INVALID。仓库内没有说明这是云平台限制还是实现选择。"
+      },
+      "validated": [
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-06",
+          "evidence": "samples/launch-new-feishu-sales/docs/validation/s06-e2e-20261206.md",
+          "region_source": "samples/launch-new-feishu-sales/docs/validation/s06-e2e-20261206.md",
+          "provisioned_by": "terraform",
+          "provisioned_by_stated": false,
+          "summary": "根入口多阶段 Apply，地域 cn-beijing；单员工授权、MCP 正反调用通过，Provider 公网空 VPC 校验失败，完整 Terraform、双员工消息与同请求 Trace 未通过。"
+        }
+      ],
+      "unconfirmed": [
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-03",
+          "evidence": "samples/launch-new-feishu-sales/docs/validation/s06-customer-entry-validation.md",
+          "reason": "历史冻结包全新目录单进程部署通过，但报告未写明地域；按入口只接受 cn-beijing 推断为北京，待确认。"
+        }
+      ]
+    },
+    {
+      "id": "s07",
+      "path": "samples/launch-new-efs-workspace",
+      "platform_constraint": {
+        "allowed_regions": ["cn-beijing"],
+        "basis": "entry-enforced",
+        "platform_reason": "UNKNOWN",
+        "sources": ["samples/launch-new-efs-workspace/deploy.py", "deploy.py"],
+        "note": "入口对其他地域返回 S07_REGION_INVALID。doctor 不支持 S07，本条只作记录。仓库内没有说明这是云平台限制还是实现选择。"
+      },
+      "validated": [
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-08",
+          "evidence": "samples/launch-new-efs-workspace/docs/validation/s07-e2e-preparation-20261208.md",
+          "region_source": "samples/launch-new-efs-workspace/docs/validation/s07-e2e-preparation-20261208.md",
+          "provisioned_by": "terraform",
+          "provisioned_by_stated": false,
+          "summary": "STS 核对目标账号与北京地域；本轮可执行业务验收通过，完整 S07 因原生 EFS 用户策略、正式 Provider 和费用归因 blocked。"
+        },
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-07",
+          "evidence": "samples/launch-new-efs-workspace/docs/validation/s07-referenced-project-20261207.md",
+          "region_source": "samples/launch-new-efs-workspace/docs/validation/s07-referenced-project-20261207.md",
+          "provisioned_by": "terraform",
+          "provisioned_by_stated": false,
+          "summary": "北京非生产账号引用环境的项目验收、业务与清理分项通过，full_s07_acceptance=false。"
+        }
+      ],
+      "unconfirmed": []
+    },
+    {
+      "id": "f01",
+      "path": "samples/fundamentals/userpool-runtime",
+      "platform_constraint": {
+        "allowed_regions": ["cn-beijing"],
+        "basis": "entry-hardcoded",
+        "platform_reason": "UNKNOWN",
+        "sources": ["samples/fundamentals/userpool-runtime/deploy.py", "samples/fundamentals/userpool-runtime/stage2_login.py"],
+        "note": "入口代码固定 REGION=cn-beijing，不接受地域参数；doctor 对 F01 不做地域判定。"
+      },
+      "validated": [
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-05",
+          "evidence": "samples/fundamentals/userpool-runtime/validation/README.md",
+          "region_source": "samples/fundamentals/userpool-runtime/validation/README.md",
+          "provisioned_by": "terraform",
+          "provisioned_by_stated": false,
+          "summary": "北京非生产账号，Stage 1 由 Terraform 建池和两用户、读回、收敛、清理通过；同页记录 2026-12-06 Stage 2 真实 Apply 与 A/B 验收，完整验收待全新复验（TF-20）。"
+        }
+      ],
+      "unconfirmed": []
+    },
+    {
+      "id": "f02",
+      "path": "samples/fundamentals/runtime-release",
+      "platform_constraint": {"allowed_regions": "UNKNOWN", "basis": "none-known", "platform_reason": "UNKNOWN", "sources": ["engine/verify/fundamentals.py"], "note": "配置的 region 由使用者填写，入口不限制。"},
+      "validated": [],
+      "unconfirmed": [
+        {
+          "region": "cn-beijing",
+          "date": "2026-12-11",
+          "evidence": "samples/fundamentals/runtime-release/validation/f02-main-20261211.md",
+          "reason": "北京非生产实测通过。资源由所有者 Terraform 根创建并清理，F02 报告标注 provisioned_by: external。独立创建入口的交付范围尚未验证。"
+        }
+      ]
+    },
+    {
+      "id": "f03",
+      "path": "samples/fundamentals/model-gateway",
+      "platform_constraint": {"allowed_regions": "UNKNOWN", "basis": "none-known", "platform_reason": "UNKNOWN", "sources": ["engine/verify/fundamentals.py"], "note": "配置的 region 由使用者填写，入口不限制。"},
+      "validated": [],
+      "unconfirmed": [
+        {
+          "region": "cn-beijing",
+          "date": "UNKNOWN",
+          "evidence": "TODO.md",
+          "reason": "只有任务台账记载北京非生产双模型、双 Consumer 对照通过；用例目录没有验收记录，环境来源未写明。"
+        }
+      ]
+    },
+    {
+      "id": "f04",
+      "path": "samples/fundamentals/managed-credentials",
+      "platform_constraint": {"allowed_regions": "UNKNOWN", "basis": "none-known", "platform_reason": "UNKNOWN", "sources": ["engine/verify/fundamentals.py"], "note": "配置的 region 由使用者填写，入口不限制。"},
+      "validated": [],
+      "unconfirmed": []
+    },
+    {
+      "id": "f05",
+      "path": "samples/fundamentals/mcp-tool-authorization",
+      "platform_constraint": {"allowed_regions": "UNKNOWN", "basis": "none-known", "platform_reason": "UNKNOWN", "sources": ["engine/verify/fundamentals.py"], "note": "配置的 region 由使用者填写，入口不限制。"},
+      "validated": [],
+      "unconfirmed": [
+        {
+          "region": "cn-beijing",
+          "date": "UNKNOWN",
+          "evidence": "TODO.md",
+          "reason": "只有任务台账记载北京非生产 S03 KeyAuth Toolset 白名单、查单与匿名 401 通过；用例目录没有验收记录。"
+        }
+      ]
+    },
+    {
+      "id": "f06",
+      "path": "samples/fundamentals/knowledge-retrieval-source",
+      "platform_constraint": {"allowed_regions": "UNKNOWN", "basis": "none-known", "platform_reason": "UNKNOWN", "sources": ["engine/verify/fundamentals.py"], "note": "配置的 region 由使用者填写，入口不限制。"},
+      "validated": [],
+      "unconfirmed": [
+        {
+          "region": "UNKNOWN",
+          "date": "2026-12-07",
+          "evidence": "TODO.md",
+          "reason": "只有任务台账记载在 Terraform 创建的 S04 OAuth Runtime 上五次真实调用通过，未写地域；用例目录没有验收记录。"
+        }
+      ]
+    },
+    {
+      "id": "f07",
+      "path": "samples/fundamentals/persistent-session-recovery",
+      "platform_constraint": {"allowed_regions": "UNKNOWN", "basis": "none-known", "platform_reason": "UNKNOWN", "sources": ["engine/verify/fundamentals.py"], "note": "配置的 region 由使用者填写，入口不限制。"},
+      "validated": [],
+      "unconfirmed": []
+    },
+    {
+      "id": "f08",
+      "path": "samples/fundamentals/sandbox-execution-reclaim",
+      "platform_constraint": {"allowed_regions": "UNKNOWN", "basis": "none-known", "platform_reason": "UNKNOWN", "sources": ["engine/verify/fundamentals.py"], "note": "配置的 region 由使用者填写，入口不限制。"},
+      "validated": [],
+      "unconfirmed": [
+        {
+          "region": "UNKNOWN",
+          "date": "2026-12-07",
+          "evidence": "TODO.md",
+          "reason": "只有任务台账记载使用历史 Ready Runtime／Tool 完成双任务验收，未写地域；用例目录没有验收记录。"
+        }
+      ]
+    },
+    {
+      "id": "f09",
+      "path": "samples/fundamentals/efs-workspace-mount",
+      "platform_constraint": {"allowed_regions": "UNKNOWN", "basis": "none-known", "platform_reason": "UNKNOWN", "sources": ["engine/verify/fundamentals.py"], "note": "配置的 region 由使用者填写，入口不限制。"},
+      "validated": [],
+      "unconfirmed": []
+    },
+    {
+      "id": "f11",
+      "path": "samples/fundamentals/sandbox-network-controls",
+      "platform_constraint": {"allowed_regions": "UNKNOWN", "basis": "none-known", "platform_reason": "UNKNOWN", "sources": ["engine/verify/fundamentals.py"], "note": "配置的 region 由使用者填写，入口不限制。"},
+      "validated": [],
+      "unconfirmed": []
+    },
+    {
+      "id": "f12",
+      "path": "samples/fundamentals/long-term-memory-isolation",
+      "platform_constraint": {"allowed_regions": ["cn-beijing"], "basis": "entry-enforced", "platform_reason": "UNKNOWN", "sources": ["samples/fundamentals/long-term-memory-isolation/deploy.py", "samples/fundamentals/long-term-memory-isolation/README.md"], "note": "入口仅接受北京。F12 双用户与删除实测引用已有库，属于行为验收，不计入 Terraform 交付的地域证据。"},
+      "validated": [],
+      "unconfirmed": []
+    },
+    {
+      "id": "f15",
+      "path": "samples/fundamentals/user-groups-role-mapping",
+      "platform_constraint": {"allowed_regions": ["cn-beijing"], "basis": "implementation", "platform_reason": "UNKNOWN", "sources": ["samples/fundamentals/user-groups-role-mapping/deploy.py"], "note": "入口限定北京；已核对只读引用与真实 Plan，云端 CRUD/组授权验收未执行，其他地域 UNKNOWN。"},
+      "validated": [],
+      "unconfirmed": []
+    },
+    {
+      "id": "UNKNOWN",
+      "path": "samples/fundamentals/private-egress-boundary",
+      "platform_constraint": {"allowed_regions": "UNKNOWN", "basis": "none-known", "platform_reason": "UNKNOWN", "sources": ["samples/fundamentals/private-egress-boundary/case.yaml"], "note": "历史单会话探针，无注册入口。f11 对应 sandbox-network-controls。"},
+      "validated": [],
+      "unconfirmed": []
+    }
+  ]
+}

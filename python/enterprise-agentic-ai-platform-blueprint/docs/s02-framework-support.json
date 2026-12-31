@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "decisions": [
+    {
+      "candidate": "s02-bundled-orders-demo",
+      "framework": "VeADK",
+      "version": "1.0.10",
+      "versions": {
+        "veadk": "1.0.10",
+        "google-adk": "2.2.0",
+        "agentkit-sdk-python": "0.8.1"
+      },
+      "source": "repository-source",
+      "source_sha256": "9196d738a96282348bce907da0206b81409fc0091affb04e55a8bd8f15502eec",
+      "artifact": "source-build",
+      "base_image": "agentkit-prod-public-cn-beijing.cr.volces.com/template/hello_world",
+      "base_image_digest": "sha256:fe855ab96d094b37f9b09fbc701fd3d00066dd12825c18e85f65555f16babe70",
+      "image_digest": null,
+      "protocol": "GET /healthz; POST /invoke {\"input\": \"<text>\"}",
+      "environment_names": [
+        "MODEL_AGENT_API_BASE",
+        "MODEL_AGENT_NAME",
+        "MODEL_AGENT_PROVIDER"
+      ],
+      "persistent_state": false,
+      "status": "approved",
+      "decision_ref": "launch-existing-framework-scope-20261223",
+      "reviewed_by": "Repository owner",
+      "reviewer_role": "repository-owner",
+      "confirmed_at": "2026-12-23",
+      "confirmation_basis": "Repository owner approved the fixed VeADK Demo scope. External product confirmation is unknown.",
+      "unsupported_boundary": "S02 仅支持仓库固定订单 Demo 候选的 VeADK 源码构建；其他框架、其他版本组合、客户自带镜像、任意源码自动迁移和有状态迁移均不在已批准范围，保持未验证或 blocked。",
+      "unsupported": [
+        "其他框架、其他版本或未列入 versions 的依赖组合",
+        "客户自带镜像；application.framework 仅声明，未在镜像内校验，真实迁入和撤回未验证",
+        "任意源码自动迁移或自动依赖分析",
+        "有状态迁移、会话数据迁移和线上流量切换",
+        "非 s02-http-json/v1 协议或缺少 /healthz、/invoke 的入口"
+      ],
+      "limitations": [
+        "Only the exact registered source and image digests are covered.",
+        "Existing approval does not establish any new candidate's independent account acceptance."
+      ]
+    }
+  ]
+}

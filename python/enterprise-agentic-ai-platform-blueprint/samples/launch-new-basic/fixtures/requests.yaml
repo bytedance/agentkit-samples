@@ -1,0 +1,34 @@
+# launch-new-basic 的测试数据。
+# 注意：请求体的结构取决于托管 Runtime 的入口协议，目前未知（docs/real-api-mapping.md 的 invoke）。
+# 下面的 body 是占位；协议确认后按真实结构改写，case 的名字保持不变。
+version: 1
+protocol: UNKNOWN            # 确认后写入口协议的名称和版本
+
+cases:
+  - name: hello
+    purpose: 确认入口可调用
+    request:
+      body:
+        input: "你好"
+    expect:
+      status: 200
+
+  - name: sample-task
+    purpose: 完成一个最小的任务，确认模型调用接通
+    request:
+      body:
+        input: "用一句话说明什么是 Agent。"
+    expect:
+      status: 200
+      # 经过模型的输出不要求逐字相同，只检查结构
+      match:
+        - { path: $.output, operator: exists }
+
+unauthorized:
+  purpose: 不带凭据调用，应当被拒绝
+  request:
+    body:
+      input: "你好"
+    auth: none
+  expect:
+    denied: true

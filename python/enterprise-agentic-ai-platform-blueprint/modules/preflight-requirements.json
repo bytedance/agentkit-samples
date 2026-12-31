@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "kind": "preflight-requirements",
+  "updated": "2026-12-26",
+  "source": "由各场景 Terraform 根模块实际创建的资源（samples/launch-*/terraform 与 modules/）盘点，结合配额中心 quota.ListProductQuotas 的真实返回字段核对。用量未上报或接口未验证的项标 UNKNOWN，doctor 只探测不阻断。",
+  "rules": [
+    "engine/bootstrap/doctor.py 在检测到 VOLCENGINE_ACCESS_KEY 与 VOLCENGINE_SECRET_KEY 时读取本文件，做云侧只读预检（STS GetCallerIdentity、IAM ListAttachedUserPolicies、quota.ListProductQuotas）；无凭据时保持纯离线，不触网。",
+    "needed 为正整数时表示该场景默认创建路径消耗的数量；剩余量 = total_quota - total_usage，小于 needed 即阻断（PREFLIGHT_QUOTA_INSUFFICIENT）。needed 为 UNKNOWN 时只读取用量并标 unknown，绝不阻断。",
+    "total_usage.value 为 null（平台未上报用量）或查不到匹配行时，该项标 unknown 不阻断；不得用默认配额推断余量。",
+    "category=network 的配额（vpc/subnet/security_group）在场景引用既有网络时跳过：S04 见 references.network.vpc_id，S05 见 sandbox_network.vpc_id，S06 见配置 vpc_id。引用既有网络不代表该资源余量充足，只代表本次不创建。",
+    "iam_actions 列出只读预检实际调用的 SDK 方法；doctor v1 只核对调用者附加了至少一个 IAM 策略（空策略阻断），不模拟逐操作授权，具体操作权限由平台在 Apply 时校验并返回明确错误码。",
+    "文件缺失或格式无效只跳过云侧预检并标 unknown，不阻断部署；地域支持矩阵（region-support.json）缺失仍按默认拒绝阻断地域判定。",
+    "agentkit Runtime／Gateway 等资源在配额中心没有总量配额（仅有按网关档位的端点计数），本文件不列；其可用性由入口在 preflight 阶段只读核对。"
+  ],
+  "subjects": {
+    "s01": {
+      "quotas": [
+        {"provider_code": "tos", "quota_code": "BucketNumber", "needed": 1, "note": "build-dependencies 创建构建产物桶"},
+        {"provider_code": "iam", "quota_code": "RolesPerAccount", "needed": "UNKNOWN", "note": "创建 runtime 角色；配额中心未上报 usage"},
+        {"provider_code": "cr", "quota_code": "instanceEnterpriseStandard", "needed": "UNKNOWN", "note": "创建 CR 命名空间/仓库；实例级配额代码与用量口径待核实"}
+      ],
+      "iam_actions": ["sts.GetCallerIdentity", "iam.ListAttachedUserPolicies", "quota.ListProductQuotas", "cr.ListTags"]
+    },
+    "s02": {
+      "quotas": [
+        {"provider_code": "iam", "quota_code": "RolesPerAccount", "needed": "UNKNOWN", "note": "创建 runtime 角色；配额中心未上报 usage"},
+        {"provider_code": "cr", "quota_code": "instanceEnterpriseStandard", "needed": "UNKNOWN", "note": "复用或创建镜像仓库；实例级配额代码与用量口径待核实"}
+      ],
+      "iam_actions": ["sts.GetCallerIdentity", "iam.ListAttachedUserPolicies", "quota.ListProductQuotas", "cr.ListTags"]
+    },
+    "s03": {
+      "quotas": [
+        {"provider_code": "iam", "quota_code": "RolesPerAccount", "needed": "UNKNOWN", "note": "创建工具相关角色；配额中心未上报 usage"},
+        {"provider_code": "cr", "quota_code": "instanceEnterpriseStandard", "needed": "UNKNOWN", "note": "专属网关日志等；实例级配额代码与用量口径待核实"}
+      ],
+      "iam_actions": ["sts.GetCallerIdentity", "iam.ListAttachedUserPolicies", "quota.ListProductQuotas"]
+    },
+    "s04": {
+      "quotas": [
+        {"provider_code": "vpc", "quota_code": "vpc", "needed": 1, "category": "network", "note": "customer 默认创建 VPC；references.network.vpc_id 存在时跳过"},
+        {"provider_code": "vpc", "quota_code": "vpc/subnet", "needed": 1, "category": "network", "note": "customer 默认创建子网；引用既有网络时跳过"},
+        {"provider_code": "tos", "quota_code": "BucketNumber", "needed": 1, "note": "customer cloud-image 创建构建桶"},
+        {"provider_code": "iam", "quota_code": "RolesPerAccount", "needed": "UNKNOWN", "note": "创建 runtime 角色；配额中心未上报 usage"},
+        {"provider_code": "cr", "quota_code": "instanceEnterpriseStandard", "needed": "UNKNOWN", "note": "创建镜像仓库；实例级配额代码与用量口径待核实"}
+      ],
+      "iam_actions": ["sts.GetCallerIdentity", "iam.ListAttachedUserPolicies", "quota.ListProductQuotas", "cr.ListTags"]
+    },
+    "s05": {
+      "quotas": [
+        {"provider_code": "vpc", "quota_code": "vpc", "needed": 1, "category": "network", "note": "默认创建沙箱 VPC；sandbox_network.vpc_id 存在时跳过"},
+        {"provider_code": "vpc", "quota_code": "vpc/subnet", "needed": 1, "category": "network", "note": "默认创建子网；引用既有网络时跳过"},
+        {"provider_code": "vpc", "quota_code": "security_group", "needed": 1, "category": "network", "note": "默认创建沙箱安全组；引用既有网络时跳过"},
+        {"provider_code": "tos", "quota_code": "BucketNumber", "needed": 1, "note": "build-dependencies 创建构建产物桶"},
+        {"provider_code": "iam", "quota_code": "RolesPerAccount", "needed": "UNKNOWN", "note": "创建 runtime 角色；配额中心未上报 usage"}
+      ],
+      "iam_actions": ["sts.GetCallerIdentity", "iam.ListAttachedUserPolicies", "quota.ListProductQuotas", "cr.ListTags"]
+    },
+    "s06": {
+      "quotas": [
+        {"provider_code": "vpc", "quota_code": "vpc", "needed": 1, "category": "network", "note": "默认创建网络；配置 vpc_id 存在时跳过"},
+        {"provider_code": "vpc", "quota_code": "vpc/subnet", "needed": 1, "category": "network", "note": "默认创建子网；引用既有网络时跳过"},
+        {"provider_code": "iam", "quota_code": "RolesPerAccount", "needed": "UNKNOWN", "note": "创建多个业务角色；配额中心未上报 usage"},
+        {"provider_code": "cr", "quota_code": "instanceEnterpriseStandard", "needed": "UNKNOWN", "note": "创建交付镜像仓库；实例级配额代码与用量口径待核实"}
+      ],
+      "iam_actions": ["sts.GetCallerIdentity", "iam.ListAttachedUserPolicies", "quota.ListProductQuotas", "cr.ListTags"]
+    }
+  }
+}

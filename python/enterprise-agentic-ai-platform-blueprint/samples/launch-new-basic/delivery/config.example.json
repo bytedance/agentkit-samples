@@ -1,0 +1,36 @@
+{
+  "schema_version": 2,
+  "environment": "validation",
+  "expected_account_id": "0000000000",
+  "terraform": {
+    "region": "cn-beijing",
+    "delivery_run": "replace-with-a-unique-test-run",
+    "tags": {
+      "project": "agent-demo",
+      "environment": "validation"
+    },
+    "model_route": {
+      "gateway_id": "mg-replace",
+      "provider_id": "p-replace",
+      "model_id": "pm-replace",
+      "model_name": "replace-with-a-model-name",
+      "api_base_url": "https://replace.apigateway-cn-beijing.volceapi.com/p-replace"
+    },
+    "model_token_quota": {
+      "time_window": 60,
+      "value": 1000
+    },
+    "runtime_image_build": {
+      "registry": "replace-registry",
+      "namespace": "replace-namespace",
+      "repository": "s01-hello-world",
+      "existing_registry": true,
+      "existing_namespace": true,
+      "existing_repository": false
+    },
+    "runtime_deployment": {
+      "role_name": "replace-with-a-runtime-role",
+      "inbound_key_name": "x-api-key"
+    }
+  }
+}

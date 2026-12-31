@@ -1,0 +1,45 @@
+apiVersion: agentinfra.example/v1alpha1
+kind: SampleResources
+metadata:
+  name: launch-new-basic
+spec:
+  resources:
+    workspace:
+      mode: reference
+      from: integration
+      when: 复用客户已有的工作空间。
+      inputs: [workspace, target-environment]
+      ready: 能确认工作空间属于目标环境，交付身份获准使用。
+      terraform: input
+      gaps: [TF-03]
+    agent:
+      mode: create
+      from: delivery
+      inputs: [agent-template, application-and-tags, deployment-role]
+      ready: 读回预期模板和应用版本，确认它与 Runtime 的关联。
+      terraform: blocked
+      gaps: [TF-02]
+    runtime:
+      mode: create
+      from: delivery
+      inputs: [target-environment, application-and-tags, deployment-role, runtime-role, runtime-invoke-auth]
+      ready: Shared Runtime 就绪，授权调用成功，未授权请求被拒。
+      terraform: blocked
+      gaps: [TF-02, TF-05]
+    model-gateway-key:
+      mode: reference
+      from: integration
+      inputs: [model-endpoint, model-budget, model-api-key]
+      ready: 授权的模型请求成功，实际配额符合试点预算。
+      terraform: input
+      gaps: [TF-03]
+    credential-binding:
+      mode: configure
+      from: delivery
+      when: 模型或 Runtime 入口需要可用凭据；不由 S01 创建身份池、Workload 或 Key Provider。
+      inputs: [model-api-key, runtime-invoke-auth]
+      ready: Runtime 环境提供匹配选定 Consumer 的模型 Key，授权调用成功；后台注入与授权归因需真实证据。
+      terraform: blocked
+      gaps: [TF-17]
+    trace: {mode: configure, from: delivery, inputs: [trace-workspace], ready: 真实调用的 traceId 可查询。, terraform: blocked, gaps: [TF-04]}
+    tags: {mode: configure, from: delivery, inputs: [application-and-tags], ready: 支持标签的资源可以按交付归因查询。, terraform: blocked, gaps: [TF-04]}

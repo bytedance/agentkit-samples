@@ -22,6 +22,13 @@ AgentKit 代码工坊为让您快速上手 AgentKit 平台，提供了不同入�
 | [`agentkit-sdk-python`](https://pypi.org/project/agentkit-sdk-python/) | 您需要安装 `agentkit-sdk-python` 来与 AgentKit 平台进行交互 |
 | Docker（可选） | 用于本地容器构建 |
 
+## ➤ 解决方案列表
+
+| 场景 | 适合什么需求 | 怎么判断部署有效 |
+|---|---|---|
+| [S01 基础新建](python/enterprise-agentic-ai-platform-blueprint/samples/launch-new-basic/README.md) | 从最小应用模板发布一个 Agent，验证入站鉴权和模型接入 | Runtime 就绪；授权调用返回预期结果；匿名调用被拒绝；按要求核对 Trace |
+| [S02 默认订单 Demo](python/enterprise-agentic-ai-platform-blueprint/samples/launch-existing-basic/README.md) | 用仓库提供的源码交付订单查询 Agent，无需准备原服务 | 核对[五组订单用例](python/enterprise-agentic-ai-platform-blueprint/samples/launch-existing-basic/fixtures/requests.yaml)、业务输出和 `lookup_order` 的工具结果 |
+
 ## ➤ 样例列表
 
 | **名称**                                                                                                                    | **难度** | **描述**                                                             |

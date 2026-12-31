@@ -1,0 +1,49 @@
+apiVersion: agentinfra.example/v1alpha1
+kind: SampleCase
+metadata:
+  name: launch-new-basic
+  owner: REPLACE_WITH_BLUEPRINT_OWNER
+spec:
+  maturity: specified
+  phase: P0
+  blueprint: launch/new
+  source: new-template
+
+  scenario: 从模板新建一个最小的 Agent，能调用模型并留下可查询的 Trace。
+
+  customerValue: 团队在分钟级得到一个真实可调用的 Agent 入口，后续的工具、知识和业务逻辑都在它之上叠加。
+
+  requires:
+    - workspace
+    - agent
+    - runtime
+    - model-gateway-key
+    - credential-binding
+    - trace
+    - tags
+
+  resourceTemplate: resources.yaml
+
+  customerProvides:
+    - 选定样本模板版本和一条获准的冒烟问题
+
+  customerInputsBase: ../../blueprints/launch/customer-inputs.yaml
+  customerInputs:
+    - {id: agent-template, kind: config, requiredFor: [integration, delivery], description: 样本模板版本及一条冒烟问题。S01 的联调和交付使用共用模型接入与预算字段。}
+
+  acceptanceIdeas:
+    - 版本升级与回退由 F02 验收。同一 Runtime 和入口完成基线、候选、恢复三阶段，读回递增正式版本和制品摘要，验证业务可用及恢复原制品。
+    - 入口可以调用并返回结果
+    - 调用产生的 Trace 能在观测系统查到
+    - 未授权的调用被拒绝
+    - 从开始到就绪的分段耗时有记录
+
+  acceptance:
+    base: ../../blueprints/launch/new/acceptance.yaml
+    extra: []
+
+  openQuestions:
+    - 当前候选 CreateRuntime 如何在无自建 Identity 的路径注入选定 Consumer 的模型 Key，并提供授权归因证据
+    - 托管 Runtime 入口的调用协议和鉴权方式是什么（决定 fixtures 里请求的写法）
+    - 默认模板是哪一个
+    - 未授权调用的拒绝是否有可查询的审计记录

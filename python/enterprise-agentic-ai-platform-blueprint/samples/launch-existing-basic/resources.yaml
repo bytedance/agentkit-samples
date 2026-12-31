@@ -1,0 +1,63 @@
+apiVersion: agentinfra.example/v1alpha1
+kind: SampleResources
+metadata:
+  name: launch-existing-basic
+spec:
+  resources:
+    artifact-build:
+      mode: create
+      from: delivery
+      when: 选用源码构建。与引用已有镜像二选一。
+      inputs: [source-or-image, application-dependencies, artifact-read-identity]
+      ready: 构建结果能追溯到固定提交和部署版本。
+      terraform: blocked
+      gaps: [TF-06]
+    artifact-image-ref:
+      mode: reference
+      from: integration
+      when: 选用已有镜像。与源码构建二选一。
+      inputs: [source-or-image, artifact-read-identity]
+      ready: 目标 Runtime 可以读取指定镜像摘要。
+      terraform: input
+      gaps: [TF-06]
+    runtime:
+      mode: create
+      from: delivery
+      inputs: [target-environment, source-or-image, application-dependencies, baseline-endpoint, replay-and-rollback, runtime-invoke-auth]
+      ready: 目标入口就绪，同批请求回放和回退达到约定条件。
+      terraform: blocked
+      gaps: [TF-02, TF-06, TF-13]
+    egress-rule:
+      mode: configure
+      from: delivery
+      when: 运行时交付要声明应用出网策略。
+      inputs: [egress-allowlist, private-network]
+      ready: 所需依赖可达，出网规则符合已批准清单。
+      terraform: blocked
+      gaps: [TF-07]
+    credential-binding:
+      mode: configure
+      from: delivery
+      when: 应用或制品路径需要下游凭据。
+      inputs: [dependency-credentials, artifact-read-identity]
+      ready: 所选 Consumer Key 经共享 ephemeral/write-only 输入传入 Runtime，独立核对绑定并完成迁移回放；不依赖平台自动注入，不显式创建 Workload 或凭据 Provider。
+      terraform: blocked
+      gaps: [TF-07, TF-17]
+    postgresql-database:
+      mode: reference
+      from: integration
+      when: 存量应用的业务或会话数据使用 PostgreSQL。
+      inputs: [state-backend, private-network, dependency-credentials]
+      ready: 目标身份按现有约定访问数据，可按备份与回退要求验证。
+      terraform: input
+      gaps: [TF-14]
+    session-store:
+      mode: configure
+      from: delivery
+      when: 存量应用选用 AgentKit Session Store 保存持久会话。
+      inputs: [state-backend, dependency-credentials]
+      ready: 会话绑定可读回，同一用户跨实例能续读。
+      terraform: blocked
+      gaps: [TF-14]
+    trace: {mode: configure, from: delivery, inputs: [trace-workspace], ready: 迁入后的真实请求可查到 Trace。, terraform: blocked, gaps: [TF-04]}
+    tags: {mode: configure, from: delivery, inputs: [application-and-tags], ready: 目标资源的标签和用量可归因到本次迁移。, terraform: blocked, gaps: [TF-04]}

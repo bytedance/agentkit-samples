@@ -1,0 +1,114 @@
+# launch-existing-basic 的测试数据：对迁入前（基线）和迁入后的入口回放同一批请求。
+# 这些请求按示例 Agent 自己的 HTTP 接口书写（agent/app.py）。
+# 托管 Runtime 如果要求不同的入口协议，迁入后一侧需要适配，这里的期望结果不变。
+version: 1
+protocol: sample-http-v1     # 示例 Agent 自己的接口：POST /invoke {"input": "<text>"}
+
+cases:
+  - name: health
+    purpose: 确认入口可调用
+    request:
+      method: GET
+      path: /healthz
+    expect:
+      status: 200
+      match:
+        - { path: $.status, operator: equals, value: ok }
+
+replay:
+  # 迁移两侧均调用真实模型；模型事实经过工具结果校验，再返回原核心的确定性输出。
+  # 此处逐字段比较业务输出和工具记录，不比较模型自然语言；Token 必须为正数。
+  compare:
+    - { path: "$.output", rule: exact }
+    - { path: "$.tool_calls[*].name", rule: exact }
+    - { path: "$.tool_calls[*].args", rule: exact }
+    - { path: "$.tool_calls[*].result", rule: exact }
+
+  cases:
+    - name: order-shipped
+      request:
+        method: POST
+        path: /invoke
+        body: { input: "订单 A1001 到哪了" }
+      expect:
+        status: 200
+        output: "Order A1001 is shipped, arriving in 2 days."
+        tool_calls:
+          - { name: lookup_order, args: { order_id: A1001 }, result: { status: shipped, eta: "2 days" } }
+
+    - name: order-processing
+      request:
+        method: POST
+        path: /invoke
+        body: { input: "Where is order A1002?" }
+      expect:
+        status: 200
+        output: "Order A1002 is processing, arriving in 5 days."
+        tool_calls:
+          - { name: lookup_order, args: { order_id: A1002 }, result: { status: processing, eta: "5 days" } }
+
+    - name: order-not-found
+      request:
+        method: POST
+        path: /invoke
+        body: { input: "查一下 Z9999" }
+      expect:
+        status: 200
+        output: "Order Z9999 was not found."
+        tool_calls:
+          - { name: lookup_order, args: { order_id: Z9999 }, result: { status: not_found } }
+
+    - name: no-order-id
+      request:
+        method: POST
+        path: /invoke
+        body: { input: "你好" }
+      expect:
+        status: 200
+        output: "Please provide an order id like A1001."
+        tool_calls: []
+
+    - name: invalid-request
+      request:
+        method: POST
+        path: /invoke
+        body: { text: "缺少 input 字段" }
+      expect:
+        status: 400
+
+session_replay:
+  cases:
+    - name: shipped-order-followup
+      session_id: shipped-order
+      turns:
+        - input: "订单 A1001 到哪了"
+          expect: &session_shipped
+            status: 200
+            output: "Order A1001 is shipped, arriving in 2 days."
+            tool_calls:
+              - { name: lookup_order, args: { order_id: A1001 }, result: { status: shipped, eta: "2 days" } }
+        - input: "它什么时候到？"
+          expect: *session_shipped
+    - name: processing-order-followup
+      session_id: processing-order
+      turns:
+        - input: "Where is order A1002?"
+          expect: &session_processing
+            status: 200
+            output: "Order A1002 is processing, arriving in 5 days."
+            tool_calls:
+              - { name: lookup_order, args: { order_id: A1002 }, result: { status: processing, eta: "5 days" } }
+        - input: "When will it arrive?"
+          expect: *session_processing
+        - input: "Is it still being processed?"
+          expect: *session_processing
+
+unauthorized:
+  purpose: 不带凭据调用迁入后的入口，应当被托管 Runtime 的入口拒绝
+  request:
+    method: POST
+    path: /invoke
+    body: { input: "订单 A1001 到哪了" }
+    auth: none
+  expect:
+    denied: true

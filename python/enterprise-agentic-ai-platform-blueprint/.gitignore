@@ -1,0 +1,13 @@
+__pycache__/
+.venv/
+.terraform/
+*.tfstate*
+*.tfplan
+*.plan
+*.tfvars
+*.tfvars.json
+.env
+.env.*
+*.pem
+*.key
+/.github/workflows/

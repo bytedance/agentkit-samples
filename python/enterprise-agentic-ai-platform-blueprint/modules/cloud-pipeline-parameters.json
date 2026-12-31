@@ -1,0 +1,16 @@
+[
+  {"Key": "TOS_BUCKET_NAME", "Value": "", "Dynamic": true, "Secret": false},
+  {"Key": "TOS_REGION", "Value": "", "Dynamic": true, "Secret": false},
+  {"Key": "DOCKERFILE_PATH", "Value": "/workspace/agentkit-app/Dockerfile", "Dynamic": true, "Secret": false},
+  {"Key": "DOWNLOAD_PATH", "Value": "/workspace", "Dynamic": true, "Secret": false},
+  {"Key": "PROJECT_ROOT_DIR", "Value": "/workspace/agentkit-app", "Dynamic": true, "Secret": false},
+  {"Key": "TOS_PROJECT_FILE_NAME", "Value": "", "Dynamic": true, "Secret": false},
+  {"Key": "TOS_PROJECT_FILE_PATH", "Value": "", "Dynamic": true, "Secret": false},
+  {"Key": "CR_NAMESPACE", "Value": "", "Dynamic": true, "Secret": false},
+  {"Key": "CR_INSTANCE", "Value": "", "Dynamic": true, "Secret": false},
+  {"Key": "CR_DOMAIN", "Value": "", "Dynamic": true, "Secret": false},
+  {"Key": "CR_OCI", "Value": "", "Dynamic": true, "Secret": false},
+  {"Key": "CR_TAG", "Value": "", "Dynamic": true, "Secret": false},
+  {"Key": "CR_REGION", "Value": "", "Dynamic": true, "Secret": false},
+  {"Key": "AGENTKIT_MANAGED_SIDECAR_BASE_IMAGE", "Value": "", "Dynamic": true, "Secret": false}
+]

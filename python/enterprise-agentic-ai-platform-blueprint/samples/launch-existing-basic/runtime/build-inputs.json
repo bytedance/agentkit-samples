@@ -1,0 +1,8 @@
+[
+  {"archive": "Dockerfile", "source": "runtime/Dockerfile"},
+  {"archive": ".dockerignore", "source": "runtime/.dockerignore"},
+  {"archive": "agent/app.py", "source": "runtime/agent/app.py"},
+  {"archive": "agent/managed_app.py", "source": "runtime/agent/managed_app.py"},
+  {"archive": "agent/model_evidence.py", "source": "runtime/agent/model_evidence.py"},
+  {"archive": "runtime/model_key_bootstrap.py", "source": "runtime/model_key_bootstrap.py"}
+]

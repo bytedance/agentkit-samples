@@ -1,0 +1,8 @@
+volcenginesdk-core==5.0.59
+volcenginesdk-sts==5.0.59
+volcenginesdk-iam==5.0.59
+volcenginesdk-cr==5.0.59
+volcenginesdk-quota==5.0.59
+volcenginesdk-apmplusserver==5.0.59
+tos==2.9.3
+PyYAML==6.0.3

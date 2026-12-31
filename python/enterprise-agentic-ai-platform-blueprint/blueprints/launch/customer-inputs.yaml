@@ -1,0 +1,83 @@
+apiVersion: agentinfra.example/v1alpha1
+kind: CustomerInputs
+metadata:
+  name: launch-common
+spec:
+  inputs:
+    - id: target-environment
+      kind: config
+      requiredFor: [integration, delivery]
+      when: 联调涉及云资源，或进入托管交付。
+      description: 获准的云账号、IAM 项目、地域和目标环境。
+    - id: application-and-tags
+      kind: config
+      requiredFor: [integration, delivery]
+      when: 本次需要部署托管 Runtime 或创建或绑定云资源。
+      description: 应用或 Agent 名称、资源归属和归因标签。
+    - id: workspace
+      kind: resource-reference
+      requiredFor: [integration, delivery]
+      when: 复用客户已有的工作空间。
+      description: 目标环境中的工作空间 ID。
+    - id: private-network
+      kind: resource-reference
+      requiredFor: [integration, delivery]
+      when: 接入私网 Runtime、后端、数据库或沙箱。
+      description: 已批准的 VPC、子网和网络范围。
+    - id: egress-allowlist
+      kind: config
+      requiredFor: [integration, delivery]
+      when: 交付范围需要声明出网策略。
+      description: 已批准的出网域名和目的地。无外部访问需求时登记空清单。
+    - id: deployment-role
+      kind: resource-reference
+      requiredFor: [integration, delivery]
+      when: 由交付流水线创建、配置或绑定云资源。
+      description: 部署身份的最小权限角色和获准的作用范围。
+    - id: runtime-role
+      kind: resource-reference
+      requiredFor: [integration, delivery]
+      when: 运行进程通过云角色访问资源。
+      description: 运行时角色与授权范围，优先使用角色签发的短期凭据。
+    - id: identity-workload
+      kind: resource-reference
+      requiredFor: [integration, delivery]
+      when: 使用 Agent Identity 按引用取用出站凭据。
+      description: 目标账号与项目中的 Workload Pool 和 Workload 名称，以及可签名调用 Identity API 的受控执行角色。
+    - id: credential-store
+      kind: resource-reference
+      requiredFor: [integration, delivery]
+      when: 场景使用托管的静态凭据或用户 OAuth。
+      description: 各消费方使用的凭据系统与命名空间、已授权的引用以及轮换负责人。静态凭据或 OAuth 配置由所有者预先入库。
+    - id: trace-workspace
+      kind: resource-reference
+      requiredFor: [integration, delivery]
+      when: 复用客户已有的观测工作区。
+      description: 观测工作区 ID、Trace 查询身份和授权范围。
+    - id: runtime-invoke-auth
+      kind: credential-reference
+      requiredFor: [integration, delivery]
+      when: 托管或已有 Runtime 入口需要独立的验收调用授权。
+      description: 所选 Runtime 入口的获准调用凭据引用，或取得短期凭据的验证身份引用。
+      consumer: 验收执行环境
+    - id: model-endpoint
+      kind: resource-reference
+      requiredFor: [prototype, integration, delivery]
+      when: 所选场景或执行路径调用在线模型。
+      description: 已获准的模型或推理接入点 ID。使用工具的模型路径须支持工具调用。
+    - id: model-budget
+      kind: config
+      requiredFor: [integration, delivery]
+      when: 联调或交付路径调用在线模型。
+      description: 模型调用预算、配额或限额及允许的调用量。
+    - id: model-api-key
+      kind: credential-reference
+      requiredFor: [prototype, integration, delivery]
+      when: 所选路径调用在线模型且模型接入要求 API Key。
+      description: 方舟或模型网关 API Key 的凭据引用。
+      consumer: 调用模型的 VeADK 进程或 Agent Runtime
+    - id: performance-targets
+      kind: config
+      requiredFor: [integration, delivery]
+      when: 本次包含容量与可用性验收。
+      description: 目标请求速率或并发、请求构成、配额与预算、p95 延迟、错误率和恢复目标。

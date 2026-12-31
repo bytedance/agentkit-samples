@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!.dockerignore
+!agent/
+!agent/app.py
+!agent/managed_app.py
+!agent/model_evidence.py
+!runtime/
+!runtime/model_key_bootstrap.py
+!runtime_model_key.py

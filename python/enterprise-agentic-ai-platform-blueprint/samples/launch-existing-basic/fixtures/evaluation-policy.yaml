@@ -1,0 +1,12 @@
+# S02 离线基线的评测策略（经评审后冻结）。
+# 结果摘要按规范 JSON 计算本文件内容的 SHA-256；放行检查只读取本文件，不接受命令行阈值。
+# 修改任何一项都会使已有结果的策略摘要不符，须按新策略重跑。
+# 平台侧把策略冻结到版本的能力为 UNKNOWN，这里只在离线摘要和台账中记录。
+version: 1
+evaluator:
+  id: s02-deterministic-compare   # migration.compare_response：逐字段比较业务输出和工具记录
+  version: 1
+thresholds:
+  min_pass_rate: 1.0              # 回放用例与会话轮次全部通过
+min_sessions: 2                   # 夹具 session_replay 中至少两组多轮会话
+evidence_valid_for_seconds: 86400 # 证据有效期 24 小时，过期须重跑

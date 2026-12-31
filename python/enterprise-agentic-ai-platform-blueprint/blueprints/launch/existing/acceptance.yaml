@@ -1,0 +1,71 @@
+# Launch-Existing 的默认验收契约。格式见 docs/blueprint-contract.md 第四节。
+apiVersion: agentinfra.example/v1alpha1
+kind: AcceptanceContract
+metadata:
+  name: launch-existing-acceptance
+  version: 0.1.0
+spec:
+  suites:
+    - type: smoke
+      assertions:
+        - id: agent.endpoint-reachable          # E01
+          verifier: http-invoke
+          input: { fixture: fixtures/requests.yaml, case: health }
+          expected: { operator: equals, path: $.status, value: 200 }
+          evidence: { require: [request_id, observed_at] }
+        - id: telemetry.trace-queryable         # E14
+          verifier: trace-exists
+          expected: { operator: exists, path: $.traceId }
+          evidence: { require: [trace_id, observed_at] }
+
+    - type: scenario
+      assertions:
+        - id: migration.behavior-unchanged      # E02
+          verifier: replay-compare
+          input:
+            fixture: fixtures/requests.yaml
+            baseline: env:BASELINE_ENDPOINT_URL   # 迁入前的入口
+            candidate: env:AGENT_ENDPOINT_URL     # 迁入后的入口
+          expected: { operator: equals, path: $.mismatches, value: 0 }
+          evidence: { require: [compared_cases, observed_at] }
+        - id: delivery.ready-within             # E13；阈值是占位，以实测为准
+          verifier: stage-duration
+          expected: { operator: less_or_equal, value: 900, unit: seconds }
+          evidence: { require: [stage_durations] }
+
+    - type: negative
+      assertions:
+        # S02 用不带凭据的 /invoke 取证，只证明认证层拒绝，不证明授权层。
+        - id: access.denies-unauthorized        # E08
+          verifier: gateway-denial
+          twin: agent.endpoint-reachable        # 同一入口带正确凭据必须在同一轮通过
+          expected: { operator: denied, value: authentication }
+          evidence: { require: [audit_id, observed_at] }
+
+    - type: scenario
+      appliesTo: terraform
+      assertions:
+        - id: terraform.reapply-no-change       # E05
+          verifier: tf-plan-empty
+          expected: { operator: equals, path: $.changes, value: 0 }
+          evidence: { require: [plan_summary, observed_at] }
+        - id: terraform.destroy-keeps-referenced  # E07
+          verifier: tf-destroy-excludes-referenced
+          expected: { operator: equals, path: $.referencedInDestroyPlan, value: 0 }
+          evidence: { require: [plan_summary, observed_at] }
+        # 模型网关控制面与数据面（InnerGetModelGatewayConsumer）查询同一张 gateway_consumer_api_keys 表，
+        # 删除后独立 Get 精确返回 404 NotFound 即证明旧 Key 已吊销（数据面缓存 TTL 30s），无需重放明文。
+        - id: credential.model-gateway-key-revoked
+          verifier: model-gateway-key-revoked
+          expected: { operator: equals, path: $.revoked, value: true }
+          evidence: { require: [resource_ids, request_id, observed_at] }
+        # KeyAuth Runtime 删除后须经受管销毁回执或同账号 CloudTrail，叠加 Identity ListInboundAuthConfigs（返回 0 且空列表）
+        # 及精确 GetInboundAuthConfig 404 NotFound 确认入站 API Key 已回收（CRED-02）。
+        - id: credential.runtime-inbound-key-reclaimed
+          verifier: identity-inbound-key-reclaimed
+          expected: { operator: equals, path: $.reclaimed, value: true }
+          evidence: { require: [resource_ids, request_id, observed_at] }
+        - id: attribution.tags-present          # E15
+          verifier: tags-present
+          expected: { operator: exists, path: $.tags.blueprint }
+          evidence: { require: [resource_ids, observed_at] }
