@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import run as sample
+from manual_backend import VKEBackend
 
 
 class SubstrateSampleTests(unittest.TestCase):
@@ -234,6 +235,73 @@ class SubstrateSampleTests(unittest.TestCase):
                 "target", "create", "-f", "-", payload={"secret": "private-fixture"}
             )
         self.assertNotIn("private-fixture", str(error.exception))
+
+    def test_forward_rejects_cluster_change_and_redacts_secret_errors(self):
+        backend = VKEBackend.__new__(VKEBackend)
+        backend.cluster_id = "target"
+        backend.vke = Mock()
+        backend.vke.call.return_value = {
+            "Code": 403,
+            "Body": "rejected private-fixture",
+        }
+        with self.assertRaises(RuntimeError):
+            backend.kubectl("other", "get", "service", "ax-server")
+        backend.vke.call.assert_not_called()
+        with self.assertRaises(RuntimeError) as error:
+            backend.request(
+                "POST",
+                "/api/v1/namespaces/ax-system/secrets",
+                {"key": "private-fixture"},
+            )
+        self.assertNotIn("private-fixture", str(error.exception))
+        self.assertEqual(backend.vke.call.call_args.args[1]["ClusterId"], "target")
+
+    def test_forward_missing_object_and_private_create(self):
+        backend = VKEBackend.__new__(VKEBackend)
+        backend.cluster_id = "target"
+        backend.vke = Mock()
+        backend.vke.call.return_value = {"Code": 404, "Body": "{}"}
+        self.assertEqual(
+            json.loads(
+                backend.kubectl(
+                    "target",
+                    "-n",
+                    "ax-system",
+                    "get",
+                    "secret",
+                    "owned",
+                    "--ignore-not-found",
+                )
+            ),
+            {},
+        )
+        backend.vke.call.return_value = {"Code": 201, "Body": "{}"}
+        _, secret, _ = sample.manifest(self.config, self.conn, "revision")
+        backend.kubectl("target", "create", "-f", "-", payload=secret)
+        args = backend.vke.call.call_args.args[1]
+        self.assertEqual(args["Method"], "POST")
+        self.assertEqual(args["Path"], "/api/v1/namespaces/ax-system/secrets")
+        self.assertNotIn("last-applied-configuration", args["Body"])
+
+    def test_manual_install_never_adopts_existing_release(self):
+        backend = VKEBackend.__new__(VKEBackend)
+        backend.cluster_id = "target"
+        backend.market = Mock()
+        backend.request = Mock(return_value={"metadata": {"name": "exists"}})
+        with self.assertRaisesRegex(RuntimeError, "already exists"):
+            backend.install(self.config["substrate"], {}, Mock())
+        self.assertEqual(
+            [c.args[0] for c in backend.market.call.call_args_list], ["GetRelease"]
+        )
+
+    def test_dispatcher_has_ax_network_policy_label(self):
+        _, _, deployment = sample.manifest(self.config, self.conn, "revision")
+        self.assertEqual(
+            deployment["spec"]["template"]["metadata"]["labels"][
+                "app.kubernetes.io/name"
+            ],
+            "ax-client",
+        )
 
 
 if __name__ == "__main__":

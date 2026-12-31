@@ -1,7 +1,32 @@
 # 控制面账号配置沿用 ../../agent_infra/config.yaml，不在此文件保存密钥。
 substrate:
+  mode: manual # 用户管理员身份安装；managed 为旧版 AKX/Rider 安装方式
   name: ax-substrate-selfhost
-  vke_cluster_id: "" # 必填：同账号、同地域、尚未绑定 Environment 的已有 VKE 集群
+  vke_cluster_id: "" # 必填：管理员可操作的专用测试集群
+  releases:
+    postgres:
+      namespace: postgres-system
+      version: 0.1.0
+      values: {}
+    rustfs:
+      namespace: storage-system
+      version: v1.0.3
+      values: {}
+    substrate:
+      namespace: ate-system
+      version: v1.0.1-vke.261210.2
+      values:
+        ateApiServer: {replicas: 1, externalVolumesEnabled: false}
+    ax:
+      namespace: ax-system
+      version: 0.3.1-vke.261209
+      values:
+        axServer: {replicas: 1}
+        workerPool:
+          replicas: 2 # 为业务 Actor 与 golden snapshot 预留并发容量
+          resources:
+            requests: {cpu: 1000m, memory: 2Gi}
+            limits: {cpu: 1500m, memory: 4Gi}
   snapshot_storage_type: RustFS # RustFS 或 TOS
   # snapshot_tos_config:
   #   Bucket: your-snapshot-bucket
@@ -15,11 +40,13 @@ substrate:
   #     Endpoint: tos-cn-beijing.ivolces.com
   #     RoleName: your-artifact-role
 dispatcher:
+  transport: forward # 使用用户签名的 VKE ForwardKubernetesApi，无需开放 kube-apiserver 公网
   # 必填：kubectl config get-contexts 中目标集群的准确 context，部署前核对 cluster ID。
   context: ""
   # 来自 AKX master 的北京默认镜像 DML；其他地域需替换为可拉取的 OMA/vke-ax 镜像。
   image: temp-cr-images-cn-beijing.cr.volces.com/vefaas-public/dispatcher@sha256:f42c8ddf92a9b7ff8225523a29ee1e3f13856d6577c525aba38a5ba933483e2e
-  worker_image: enterprise-public-cn-beijing.cr.volces.com/vefaas-public/agentkit-selfhostsandbox@sha256:83022b2eaa8ecadaace3940882e1c3ef4c75c8c3433895397e0b4a7b57c47508
+  # 基础 ant/bash/Python 镜像；须有 /usr/bin/python3 和 gem 用户，并为 atelet 配置仓库凭据。
+  worker_image: temp-cr-images-cn-beijing.cr.volces.com/zyp-test/agentkit-selfhostsandbox@sha256:08bd784ea1c2967d3fa3bf808b914510078eea1eed8b27178dad629642358d67
   # 同集群 AX，无需 AX 网关 Key；不关闭 Guest TLS 验证。
   ax_server: http://ax-server.ax-system.svc:8080
   ax_guest_proxy: https://atenet-guest-proxy.ate-system.svc:443

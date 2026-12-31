@@ -1,0 +1,7 @@
+# 由 AX CLI 提交给 AX gRPC API；这不是 Kubernetes CRD。
+apiVersion: ax.io/v1alpha1
+kind: Workspace
+metadata:
+  name: harness-infra
+  atespace: default
+spec: {}

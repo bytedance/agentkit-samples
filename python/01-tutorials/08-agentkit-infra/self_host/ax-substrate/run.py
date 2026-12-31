@@ -1,4 +1,4 @@
-"""Create Substrate through AKX and bind its AX dispatcher to an MA SelfHosted env."""
+"""以用户身份安装 Substrate/AX，将 Dispatcher 接入 MA SelfHosted 工具队列。"""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ ENV_NAMES = (
     "AGENTKIT_ENVIRONMENT_KEY",
 )
 NAMESPACE = "ax-system"
+FORWARD_BACKEND = None
 
 
 def read_object(path):
@@ -179,7 +180,8 @@ def manifest(config, conn, revision):
     if len(name) > 63:
         raise RuntimeError("Dispatcher name exceeds Kubernetes limit")
     labels = {
-        "app.kubernetes.io/name": "ax-dispatcher",
+        "app.kubernetes.io/name": "ax-client",
+        "app.kubernetes.io/component": "ax-dispatcher",
         "app.kubernetes.io/instance": name,
     }
     meta = {"name": name, "namespace": NAMESPACE, "labels": labels}
@@ -252,7 +254,11 @@ def manifest(config, conn, revision):
                                     {
                                         "clusterTrustBundle": {
                                             "signerName": "servicedns.podcert.ate.dev/identity",
-                                            "labelSelector": {},
+                                            "labelSelector": {
+                                                "matchLabels": {
+                                                    "podcert.ate.dev/canarying": "live"
+                                                }
+                                            },
                                             "path": "ca.crt",
                                         },
                                     }
@@ -268,6 +274,8 @@ def manifest(config, conn, revision):
 
 
 def kube(context, *args, payload=None):
+    if FORWARD_BACKEND is not None:
+        return FORWARD_BACKEND.kubectl(context, *args, payload=payload)
     command = ["kubectl", "--context", context, *args]
     result = subprocess.run(
         command,
@@ -328,6 +336,8 @@ def verify_round(events, marker):
 
 
 def main():
+    global FORWARD_BACKEND
+    FORWARD_BACKEND = None
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
@@ -375,11 +385,15 @@ def main():
     )
     if args.dry_run:
         if args.command == "create-substrate":
-            print(
-                json.dumps(
-                    create_request(config, "<persisted-on-execution>", True), indent=2
+            if config.get("substrate", {}).get("mode", "managed") == "manual":
+                print(yaml.safe_dump(config["substrate"], sort_keys=False))
+            else:
+                print(
+                    json.dumps(
+                        create_request(config, "<persisted-on-execution>", True),
+                        indent=2,
+                    )
                 )
-            )
         elif args.command == "deploy":
             conn = dict(
                 zip(
@@ -401,6 +415,41 @@ def main():
         raise RuntimeError(
             "State belongs to a different control plane/account project configuration"
         )
+    mode = config.get("substrate", {}).get("mode", "managed")
+    if mode not in {"manual", "managed"}:
+        raise RuntimeError("substrate.mode must be manual or managed")
+    backend = None
+    if mode == "manual":
+        from manual_backend import VKEBackend
+
+        cluster_id = required(
+            config["substrate"].get("vke_cluster_id"), "substrate.vke_cluster_id"
+        )
+        if state and (
+            state.get("mode") != "manual" or state.get("cluster_id") != cluster_id
+        ):
+            raise RuntimeError(
+                "Manual cluster differs from recorded state; use a new --state"
+            )
+        backend = VKEBackend(client.config, cluster_id)
+        if config.get("dispatcher", {}).get("transport", "forward") == "forward":
+            FORWARD_BACKEND = backend
+        if args.command == "delete-substrate":
+            raise RuntimeError(
+                "Manual charts are retained; uninstall only reviewed releases explicitly"
+            )
+        if args.command in {"create-substrate", "status-substrate"}:
+            state.update(
+                control_scope=client.scope, mode="manual", cluster_id=cluster_id
+            )
+            save(args.state, state)
+            if args.command == "create-substrate":
+                backend.install(
+                    config["substrate"], state, lambda: save(args.state, state)
+                )
+            backend.wait_ready(args.timeout)
+            print("Manual Substrate/AX ready; no VKE-AX Environment created")
+            return
     if args.command == "create-substrate":
         if state.get("deleted"):
             raise RuntimeError("This Substrate was deleted; use a new --state")
@@ -459,7 +508,11 @@ def main():
                 time.sleep(5)
         return
     options = config.get("dispatcher", {})
-    context = required(options.get("context"), "dispatcher.context")
+    context = (
+        backend.cluster_id
+        if FORWARD_BACKEND is not None
+        else required(options.get("context"), "dispatcher.context")
+    )
     if args.command == "cleanup-dispatcher":
         record = state.get("dispatcher")
         if not record:
@@ -510,14 +563,21 @@ def main():
         return
     conn = connection(os.environ)
     validate_target(client, conn)
-    substrate = client.call(
-        "GetEnvironment",
-        {
-            "EnvironmentId": required(
-                state.get("substrate_environment_id"), "create-substrate state"
-            )
-        },
-    )
+    if backend is not None:
+        backend.wait_ready(args.timeout)
+        substrate = {
+            "Status": "Active",
+            "Config": {"Type": "VKE-AX", "VkeClusterId": backend.cluster_id},
+        }
+    else:
+        substrate = client.call(
+            "GetEnvironment",
+            {
+                "EnvironmentId": required(
+                    state.get("substrate_environment_id"), "create-substrate state"
+                )
+            },
+        )
     if (
         substrate.get("Status") != "Active"
         or (substrate.get("Config") or {}).get("Type") != "VKE-AX"

@@ -1,0 +1,11 @@
+# 固定 ant 的来源；该阶段只提取静态链接的工具执行程序。
+FROM enterprise-public-cn-beijing.cr.volces.com/vefaas-public/agentkit-selfhostsandbox@sha256:83022b2eaa8ecadaace3940882e1c3ef4c75c8c3433895397e0b4a7b57c47508 AS source
+FROM docker.m.daocloud.io/library/python@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1
+COPY --from=source /usr/local/bin/ant /usr/local/bin/ant
+RUN ln -s /usr/local/bin/python3 /usr/bin/python3 && groupadd --gid 1000 gem && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash gem && mkdir -p /workspace && chown gem:gem /workspace && ant --version && /usr/bin/python3 -I -S -c 'import pwd; assert pwd.getpwnam("gem").pw_uid == 1000' && runuser -u gem -- bash -c 'printf test > /workspace/check && test "$(cat /workspace/check)" = test && rm /workspace/check'
+ENV USER_UID=1000 USER_GID=1000
+LABEL ax.sample.source_digest="sha256:83022b2eaa8ecadaace3940882e1c3ef4c75c8c3433895397e0b4a7b57c47508"
+LABEL ax.sample.profile="minimal-ant-bash-python"
+WORKDIR /workspace
+ENTRYPOINT []
+CMD ["sleep", "infinity"]

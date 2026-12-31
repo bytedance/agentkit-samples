@@ -1,6 +1,52 @@
 # AX / Substrate 线上验证记录
 
-验证日期：2026-12-31。结论：环境创建和 MA 数据面鉴权通过，端到端工具执行被阻塞。
+## 管理员手动安装：当前验收
+
+验证日期：2026-12-31。已按用户授权改为在 zyp-test 集群
+`cdcqs8hp0rllvg6duj8jg` 使用管理员身份安装 PostgreSQL、RustFS、Substrate 和 AX。
+MA 保持 SelfHosted，管理 Agent、Session、Work；Dispatcher 接入队列，AX / Substrate 执行工具。
+组件初始化 Job 完成，Dispatcher Running/Ready，Workspace `default/harness-infra` Ready。
+Substrate 和三个 AX Worker 已迁移到 Ubuntu 24.04 节点 172.31.59.199、200、201，
+实际内核 `6.8.0-138-generic`；运行组件限定 `ax.sample/kernel-compatible=true`。
+
+MA Environment `e-yf2uidkydc40onq7cr87` Active；Runtime
+`r-yf2umqxypsmh41jiys41` Ready，Agent `a-yf2umy07i840onq7cwmf` Active，
+Session `sesn-yf2umzzugw32r9mg9phv` 已创建。下面历史记录中的“未创建 Agent 和 Session”
+及集群 RBAC 限制仅对应之前的 managed 安装尝试。
+
+同一 Session 两轮真实工具验收已通过，最终 Session idle：
+
+| 轮次 | 行为 | matching tool_use_id | tool_result | idle/end_turn |
+| --- | --- | --- | --- | --- |
+| 1 | 写入并读取文件 | call_7ftyxirccwuhm6f3a7zcwi3i | sequence=45，is_error=false | sequence=48 |
+| 2 | 仅读取同一文件 | call_pc1o7rfsrfi0rkm1ac2289he | sequence=53，is_error=false | sequence=57 |
+
+两次真实输出均为 `SUBSTRATE_OK_a9e7e73afefe400a882d9fb854230486`，
+文件 `/workspace/SUBSTRATE_OK_a9e7e73afefe400a882d9fb854230486.txt`。
+结果时间 2026-12-31 12:55:08、12:55:25（UTC+8）。
+Task UID `698b17e7-2c00-41e4-83da-03b0cf6084c9`，Actor UID
+`fbcfc061-e820-4ff0-977c-ebb7f6359b42`，模板 `ax-d4d947dea203c9eb`。
+GetTask 回读运行镜像
+`temp-cr-images-cn-beijing.cr.volces.com/zyp-test/agentkit-selfhostsandbox@sha256:08bd784ea1c2967d3fa3bf808b914510078eea1eed8b27178dad629642358d67`。
+镜像 148390597 bytes、7 层、linux/amd64、ant 1.32.0，包含基础 bash/Python/文件工具，
+补齐 `/usr/bin/python3`、gem UID/GID 1000、可写用户目录；不包含浏览器、桌面、多版本 Node、预装 Skills。
+
+修复已实证的两个问题：Linux 5.15 不支持 Substrate 所需 OverlayFS lowerdir+；
+初版基础镜像缺少 Dispatcher 固定使用的 Python 路径和降权用户。
+旧失败轮次已中断并回读 idle，旧 Task 通过 AX DeleteTask / Terminate 正式回收。
+atelet 的私有仓库凭据插件保留，临时旧节点清理覆盖已撤销。
+
+详细安装限制、运行镜像和资源记录见本机报告
+`/home/zhuyuanpeng/project/ax-substrate-manual-validation.md`。
+本次在 STG MA 控制面及真实 VKE / APIG 上验收。17 项离线测试、Ruff、镜像构建及
+隔离 Python 降权后执行 ant 通过，git diff --check 通过。未提交或推送 Git。
+最终 Substrate / Worker 使用兼容内核与证书就绪双选择器；原五个节点及存储保留。
+底座、节点、SessionStore、Runtime 和 MA 环境可能继续计费。
+
+## 历史：managed 安装尝试
+
+以下为切换管理员手动安装之前的记录。验证日期：2026-12-31。
+当时结论：环境创建和 MA 数据面鉴权通过，端到端工具执行被阻塞。
 本次调用 STG 控制面及真实 VKE / APIG 资源，未验证生产控制面。
 
 ## 已通过的调用
@@ -41,7 +87,7 @@ Substrate GetEnvironment 回读 RequestId：202612311040473FC97AAC1E6883ED8D30�
 目标集群的公网 API 可达，但 Kubernetes RBAC 明确拒绝当前用户：
 
 ```text
-services "ax-server" is forbidden: User "84698926-kdcqrv9s0bgqsko3i7o70"
+services "ax-server" is forbidden: User "<cluster-user>"
 cannot get resource "services" in API group "" in the namespace "ax-system"
 ```
 
