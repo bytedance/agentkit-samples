@@ -23,6 +23,7 @@
 | 目录 | 用途 |
 | --- | --- |
 | [AgentKit](agentkit_sandbox_mode/README.md) | AppO Runtime Dispatcher 与 AgentKit 工具实例 |
+| [AX / Substrate](ax-substrate/README.md) | 在 VKE 安装 Substrate / AX，接入 MA SelfHosted 队列 |
 | [Kubernetes](k8s_mode/README.md) | Kubernetes 内的 Dispatcher 与工具 Worker |
 | [本地模式](local_mode/README.md) | 本机 ant Worker 及进程环境变量注入 |
 

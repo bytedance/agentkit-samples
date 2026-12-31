@@ -98,6 +98,14 @@ python run.py run-sse --prompt "上一轮我要求你回复什么？只输出标
 
 `create-session` 通过 APIG 调用 `POST /v1/sessions`；`run-sse` 向 `/events` 提交消息，再按回执序号订阅 `/events/stream`。
 
+使用 [AX / Substrate 后端](../../self_host/ax-substrate/README.md) 时，跳过本目录的
+`python run.py dispatcher`，按该示例创建 Substrate 并部署集群内 Dispatcher。
+本目录的 `create-environment` 仍创建 `SelfHosted`，Agent 和 Session 仍绑定这个 ID。
+接入变量 `AGENTKIT_ENVIRONMENT_ID` 使用本轮 SelfHosted ID，
+`AGENTKIT_ENVIRONMENT_BASE_URL` 使用 `create-route` 的 APIG Endpoint，
+`AGENTKIT_ENVIRONMENT_KEY` 使用 `create-api-key` 保存的 Environment API Key。
+模型地址 `https://ark.cn-beijing.volces.com/api/v3` 和模型 Runtime secret 不用于此连接。
+
 要验证沙箱，发送「用 bash 执行 `echo SELFHOST_SANDBOX_OK`，只回复真实命令输出」。检查 `user.tool_result.tool_use_id` 与 `agent.tool_use.id` 相同、`is_error` 为 `false`，且工具结果包含 `SELFHOST_SANDBOX_OK`。如需验证 Dispatcher 是否复用工具实例，再发一轮工具请求。
 
 ## 清理资源

@@ -1,0 +1,27 @@
+# 控制面账号配置沿用 ../../agent_infra/config.yaml，不在此文件保存密钥。
+substrate:
+  name: ax-substrate-selfhost
+  vke_cluster_id: "" # 必填：同账号、同地域、尚未绑定 Environment 的已有 VKE 集群
+  snapshot_storage_type: RustFS # RustFS 或 TOS
+  # snapshot_tos_config:
+  #   Bucket: your-snapshot-bucket
+  #   Region: cn-beijing
+  #   Endpoint: tos-cn-beijing.ivolces.com
+  #   RoleName: your-snapshot-role
+  # artifact_storage: # 可选：沿用 AKX Config.ArtifactStorage 原生字段，Tos/Efs 二选一
+  #   Tos:
+  #     Bucket: your-artifact-bucket
+  #     Region: cn-beijing
+  #     Endpoint: tos-cn-beijing.ivolces.com
+  #     RoleName: your-artifact-role
+dispatcher:
+  # 必填：kubectl config get-contexts 中目标集群的准确 context，部署前核对 cluster ID。
+  context: ""
+  # 来自 AKX master 的北京默认镜像 DML；其他地域需替换为可拉取的 OMA/vke-ax 镜像。
+  image: temp-cr-images-cn-beijing.cr.volces.com/vefaas-public/dispatcher@sha256:f42c8ddf92a9b7ff8225523a29ee1e3f13856d6577c525aba38a5ba933483e2e
+  worker_image: enterprise-public-cn-beijing.cr.volces.com/vefaas-public/agentkit-selfhostsandbox@sha256:83022b2eaa8ecadaace3940882e1c3ef4c75c8c3433895397e0b4a7b57c47508
+  # 同集群 AX，无需 AX 网关 Key；不关闭 Guest TLS 验证。
+  ax_server: http://ax-server.ax-system.svc:8080
+  ax_guest_proxy: https://atenet-guest-proxy.ate-system.svc:443
+  atespace: default
+  workspace: harness-infra
