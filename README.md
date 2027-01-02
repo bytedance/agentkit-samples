@@ -28,6 +28,7 @@ AgentKit 代码工坊为让您快速上手 AgentKit 平台，提供了不同入�
 |---|---|---|
 | [S01 基础新建](python/enterprise-agentic-ai-platform-blueprint/samples/launch-new-basic/README.md) | 从最小应用模板发布一个 Agent，验证入站鉴权和模型接入 | Runtime 就绪；授权调用返回预期结果；匿名调用被拒绝；按要求核对 Trace |
 | [S02 默认订单 Demo](python/enterprise-agentic-ai-platform-blueprint/samples/launch-existing-basic/README.md) | 用仓库提供的源码交付订单查询 Agent，无需准备原服务 | 核对[五组订单用例](python/enterprise-agentic-ai-platform-blueprint/samples/launch-existing-basic/fixtures/requests.yaml)、业务输出和 `lookup_order` 的工具结果 |
+| [S03 固定订单 Demo](python/enterprise-agentic-ai-platform-blueprint/samples/launch-new-tool-mcp/README.md) | 新建 MCP 查单链路，可选复用模型路由 | 授权查单返回预期订单，未授权请求被拒绝 |
 | [S04 OpenViking FAQ（预览）](python/enterprise-agentic-ai-platform-blueprint/samples/launch-new-knowledge-qa/README.md) | 引用已有 FAQ 做员工答疑 | 核对出处、转人工、跨 Runtime 续读和用户隔离 |
 
 ## ➤ 样例列表

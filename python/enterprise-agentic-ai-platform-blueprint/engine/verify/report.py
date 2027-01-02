@@ -60,12 +60,14 @@ KNOWN_EVIDENCE = DEFINED_EVIDENCE + PLANNED_EVIDENCE
 EVIDENCE_FIELDS = (
     "request_id",
     "trace_id",
+    "trace_parent_id",
     "audit_id",
     "plan_summary",
     "resource_ids",
     "observed_at",
     "stage_durations",
     "compared_cases",
+    "trace_proof",
 )
 REFERENCE_FIELDS = tuple(f for f in EVIDENCE_FIELDS if f != "observed_at")
 
@@ -586,7 +588,7 @@ def _validate_evidence(where, evidence):
             "REPORT_EVIDENCE_FIELD_UNKNOWN",
             f"{where}.evidence.{key}",
         )
-        if key in ("request_id", "trace_id", "audit_id"):
+        if key in ("request_id", "trace_id", "trace_parent_id", "audit_id"):
             _require(
                 isinstance(value, str),
                 "REPORT_FIELD_INVALID",
@@ -609,6 +611,12 @@ def _validate_evidence(where, evidence):
                 isinstance(value, (str, dict)),
                 "REPORT_FIELD_INVALID",
                 f"{where}.evidence.plan_summary",
+            )
+        elif key == "trace_proof":
+            _require(
+                isinstance(value, dict),
+                "REPORT_FIELD_INVALID",
+                f"{where}.evidence.trace_proof",
             )
         elif key == "compared_cases":
             _require(

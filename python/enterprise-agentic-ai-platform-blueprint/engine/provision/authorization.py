@@ -31,10 +31,13 @@ LAUNCH_REFERENCE_ARGS = (
 )
 
 
-def launch_selection_digest(args):
+def launch_selection_digest(args, scenario=None):
+    keys = LAUNCH_REFERENCE_ARGS + (
+        ("run_name", "token_quota") if scenario == "s03" else ()
+    )
     return digest(
         json.dumps(
-            {key: getattr(args, key, None) for key in LAUNCH_REFERENCE_ARGS},
+            {key: getattr(args, key, None) for key in keys},
             sort_keys=True,
         ).encode()
     )
@@ -48,7 +51,7 @@ def valid_scope_keys(scope, scenario):
         return True
     selected = scope.get(LAUNCH_SELECTION_FIELD)
     return (
-        scenario in ("s01", "s02")
+        scenario in ("s01", "s02", "s03")
         and set(scope) == required | {LAUNCH_SELECTION_FIELD}
         and isinstance(selected, str)
         and len(selected) == 64
@@ -71,7 +74,8 @@ def check_launch_scope_selection(args, scenario):
     if LAUNCH_SELECTION_FIELD in scope:
         require(
             not getattr(args, "config", None)
-            and scope[LAUNCH_SELECTION_FIELD] == launch_selection_digest(args),
+            and scope[LAUNCH_SELECTION_FIELD]
+            == launch_selection_digest(args, scenario),
             "SCOPE_AUTHORIZATION_LAUNCH_SELECTION_CHANGED",
         )
 

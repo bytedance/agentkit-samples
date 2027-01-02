@@ -98,7 +98,7 @@
         "allowed_regions": ["cn-beijing"],
         "basis": "entry-enforced",
         "platform_reason": "UNKNOWN",
-        "sources": ["samples/launch-new-tool-mcp/deploy.py", "samples/launch-new-tool-mcp/delivery.py", "engine/bootstrap/inputs.py", "docs/customer-deployment.md", "README.md"],
+        "sources": ["samples/launch-new-tool-mcp/deploy.py", "samples/launch-new-tool-mcp/delivery/delivery.py", "engine/bootstrap/inputs.py", "docs/customer-deployment.md", "README.md"],
         "note": "入口对其他地域返回 S03_TARGET_INVALID。仓库内没有说明这是云平台限制还是实现选择。"
       },
       "validated": [],

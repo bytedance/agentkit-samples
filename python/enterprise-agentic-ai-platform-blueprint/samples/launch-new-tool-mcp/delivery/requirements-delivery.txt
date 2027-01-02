@@ -1,0 +1,5 @@
+-r ../../../engine/requirements.txt
+mcp==1.26.0
+httpx==0.28.1
+httpcore==1.0.9
+dnspython==2.8.0

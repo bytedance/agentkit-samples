@@ -62,7 +62,7 @@ PARSER_FILES = {
     ),
     "s03": (
         "samples/launch-new-tool-mcp/deploy.py",
-        "samples/launch-new-tool-mcp/delivery.py",
+        "samples/launch-new-tool-mcp/delivery/delivery.py",
     ),
     "s04": (
         "samples/launch-new-knowledge-qa/deploy.py",
@@ -751,7 +751,7 @@ def _items():
             refs=(
                 "samples/launch-new-basic/deploy.py",
                 S02_REPLAY,
-                "samples/launch-new-tool-mcp/delivery.py",
+                "samples/launch-new-tool-mcp/delivery/delivery.py",
                 S06_BOT,
             ),
         )
@@ -771,7 +771,7 @@ def _items():
             refs=(
                 "samples/launch-new-basic/delivery/customer.py",
                 S02_REPLAY,
-                "samples/launch-new-tool-mcp/delivery.py",
+                "samples/launch-new-tool-mcp/delivery/delivery.py",
                 S05_DELIVERY + ": validate_args()",
             ),
         )
@@ -794,7 +794,7 @@ def _items():
                 "engine/provision/destroy.py: run_destroy()",
                 "samples/launch-new-basic/delivery/customer.py",
                 "samples/launch-existing-basic/deploy.py",
-                "samples/launch-new-tool-mcp/cleanup.py",
+                "samples/launch-new-tool-mcp/delivery/cleanup.py",
                 "samples/launch-new-knowledge-qa/delivery/cleanup.py",
                 S05_DELIVERY,
             ),

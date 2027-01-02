@@ -29,7 +29,28 @@ READ_ACTIONS = {
 }
 # GetGatewayInstance currently returns Public_Standard; keep Public for older responses/fixtures.
 PUBLIC_GATEWAY_EGRESS_TYPES = frozenset({"Public_Standard", "Public"})
-PREVIEW_SCENARIOS = frozenset({"s01", "s02"})
+PREVIEW_SCENARIOS = frozenset({"s01", "s02", "s03", "s05"})
+PAIRED_REFERENCE_SCENARIOS = frozenset({"s03", "s05"})
+
+
+def require_test_cleanup_scope(grant, addresses):
+    require(
+        all(
+            {"create", "delete"}
+            <= set(grant.scope["resource_actions"].get(address, []))
+            for address in addresses
+        ),
+        "MODEL_TEST_REQUIRES_CLEANUP_SCOPE",
+    )
+
+
+def require_gateway_capacity(cloud, region, count):
+    limit, used = cloud.quota("agentkit", "gateway_instance", region)
+    if limit is not None and used is not None:
+        emit_diagnostic(
+            "model_gateway_instance_quota", limit=limit, used=used, required=count
+        )
+        require(used + count <= limit, "MODEL_GATEWAY_INSTANCE_QUOTA_EXHAUSTED")
 
 
 def require_write_only_provider(schema):
@@ -347,7 +368,7 @@ def upstream_key(cloud, cfg):
     return key, {"source": "Ark/GetApiKey", "expires_at": expiry}
 
 
-def ensure(args, cloud, *, scenario):
+def ensure(args, cloud, *, scenario, after_creation=None):
     from engine.provision.customer import CustomerTerraform, provisioning_receipt, save
     from engine.provision.discovery import private_directory
     from engine.provision.authorization import scope_authorization
@@ -356,6 +377,19 @@ def ensure(args, cloud, *, scenario):
     directory = private_directory(directory)
     config_path = directory / "config.json"
     preview = scenario in PREVIEW_SCENARIOS
+    mode = getattr(args, "mode", getattr(args, "action", "deploy"))
+    require(mode != "verify", "MODEL_DEPENDENCIES_NOT_CREATED")
+    if scenario in PAIRED_REFERENCE_SCENARIOS:
+        require(mode in ("preflight", "deploy"), "MODEL_NEW_ROUTE_REQUIRES_DEPLOY")
+        require_gateway_capacity(
+            cloud,
+            args.region,
+            1
+            + int(
+                scenario == "s05"
+                and bool(getattr(args, "create_runtime_gateway", False))
+            ),
+        )
     require(not config_path.is_symlink(), "MODEL_DEPENDENCY_CONFIG_SYMLINK")
     if config_path.exists():
         cfg = json.loads(config_path.read_text())
@@ -396,8 +430,6 @@ def ensure(args, cloud, *, scenario):
         save(
             config_path, cfg, [os.environ.get(k) for k in (*CREDENTIALS, "ARK_API_KEY")]
         )
-    mode = getattr(args, "mode", getattr(args, "action", "deploy"))
-    require(mode != "verify", "MODEL_DEPENDENCIES_NOT_CREATED")
     # A rejected Provider must not bind the persistent run to its binary path.
     with tempfile.TemporaryDirectory(prefix="model-provider-probe-") as probe:
         candidate = CustomerTerraform(
@@ -462,6 +494,8 @@ def ensure(args, cloud, *, scenario):
             require(tf.authorization is not None, "SCOPE_AUTHORIZATION_REQUIRED")
             tf.authorization.remaining_attempts()
             cloud.account()
+            if scenario in PAIRED_REFERENCE_SCENARIOS:
+                require_test_cleanup_scope(tf.authorization, model_actions(cfg))
             require(
                 all(
                     "create"
@@ -499,13 +533,15 @@ def ensure(args, cloud, *, scenario):
             )
         tf.env["TF_VAR_upstream_api_key"] = key
     allowed = model_actions(cfg)
-    tf.phase(
+    review = tf.phase(
         "model-dependencies",
         allowed,
         cloud.account,
         apply=apply,
         **({"fresh_plan": True} if preview and apply else {}),
     )
+    if after_creation is not None:
+        after_creation(tf, "model-dependencies", review)
     provisioning_receipt(tf, record_phase="model-dependencies")
     route = verified_route(cloud, tf.outputs().get("model_route"), cfg["model_name"])
     tf.phase(
@@ -587,13 +623,13 @@ def require_preview_route(run, selected=None):
     return route
 
 
-def select(args, cloud, *, scenario, before_create=None):
+def select(args, cloud, *, scenario, before_create=None, after_creation=None):
     """Resolve an exact reference, or use Terraform to create missing dependencies."""
     preview = scenario in PREVIEW_SCENARIOS
     require(
         not args.model_provider_id or args.gateway_id, "MODEL_REFERENCE_PAIR_REQUIRED"
     )
-    if not preview:
+    if not preview or scenario in PAIRED_REFERENCE_SCENARIOS:
         require(
             bool(args.gateway_id) == bool(args.model_provider_id),
             "MODEL_REFERENCE_PAIR_REQUIRED",
@@ -620,6 +656,12 @@ def select(args, cloud, *, scenario, before_create=None):
         if routes:
             return routes[0]
         require(not args.gateway_id, "MODEL_SELECTED_REFERENCE_NOT_FOUND")
+    if (
+        scenario in PAIRED_REFERENCE_SCENARIOS
+        and getattr(args, "mode", "deploy") == "plan"
+    ):
+        raise Blocked("MODEL_NEW_ROUTE_REQUIRES_DEPLOY")
     if before_create is not None:
         before_create()
-    return ensure(args, cloud, scenario=scenario)
+    options = {"after_creation": after_creation} if after_creation is not None else {}
+    return ensure(args, cloud, scenario=scenario, **options)

@@ -3,6 +3,7 @@
   "scenarios": {
     "s01": "samples/launch-new-basic",
     "s02": "samples/launch-existing-basic",
+    "s03": "samples/launch-new-tool-mcp",
     "s04": "samples/launch-new-knowledge-qa"
   },
   "terraform_roots": [
@@ -13,7 +14,8 @@
     "modules/build-dependencies",
     "modules/build-dependencies/references",
     "modules/model-dependencies",
-    "samples/launch-new-knowledge-qa/terraform/customer"
+    "samples/launch-new-knowledge-qa/terraform/customer",
+    "samples/launch-new-tool-mcp/terraform"
   ],
   "files": {
     ".gitignore": {
@@ -30,7 +32,7 @@
     },
     "README.md": {
       "group": "candidate-documentation",
-      "sha256": "997483c1c297b05948abc2315217d924864f33bf60fb66c06cddfa54cdf44ceb"
+      "sha256": "0024c0f71b4dd8aef6989c29b444c7bf5a322eca63ff210dd27a10b1e6af390f"
     },
     "THIRD-PARTY-NOTICES.md": {
       "group": "release-legal",
@@ -50,7 +52,7 @@
     },
     "deploy.py": {
       "group": "entrypoint:scoped-to-s01-s02-s04",
-      "sha256": "1e57923a23f37d1195b09a7a1a46b2944fdee060247043fccdde312c814f1900"
+      "sha256": "e74729dcab8fb2bf08270486a957f5b49937108bc9ca41b6c016018af3521bd5"
     },
     "docs/customer-deployment.md": {
       "group": "candidate-documentation",
@@ -82,7 +84,7 @@
     },
     "engine/bootstrap/inputs.py": {
       "group": "shared-engine",
-      "sha256": "205245e14069b0ff864a5712b570b80fbc0cf5a0e6a26d415cf939e9ad909243"
+      "sha256": "dd155cba274e3e670271ab3a142ca80571e94719d844376092ce6debb1d27308"
     },
     "engine/bootstrap/official_provider.py": {
       "group": "shared-engine",
@@ -134,7 +136,7 @@
     },
     "engine/provision/authorization.py": {
       "group": "shared-engine",
-      "sha256": "21b0390d37f8a02ce4200df89c0da7212ad8a723667ad762d2ac0b24ebfb3034"
+      "sha256": "e0501aef186695f1a39adb854d175a5784674f5c903ac889adae144cf0125f58"
     },
     "engine/provision/build_dependencies.py": {
       "group": "shared-engine",
@@ -143,6 +145,10 @@
     "engine/provision/cloud.py": {
       "group": "shared-engine",
       "sha256": "ed564717f4f665f7796de75d11b7b2bc35085c91de853c225dfdada7e806aaea"
+    },
+    "engine/provision/cr_reference.py": {
+      "group": "shared-engine",
+      "sha256": "caa7ffc0e7befbad547d216b8edb03eec4245707e2ed035be4f8e528bb84782c"
     },
     "engine/provision/customer.py": {
       "group": "shared-engine",
@@ -156,9 +162,13 @@
       "group": "shared-engine",
       "sha256": "ca96dff1cb27339444a09ce56dc2305f91c881586b1b9fc90d50ef2cc7ca4b56"
     },
-    "engine/provision/model_dependencies.py": {
+    "engine/provision/identity_credentials.py": {
       "group": "shared-engine",
-      "sha256": "41b8403b81bb6a8c39ec0dd1bac18a2171ce8bff2c0a82a4c935a5fd65044d5c"
+      "sha256": "40332e55d8f4c02cd66fd10b89c474517888989c476c2dd7295936e37136cf80"
+    },
+    "engine/provision/model_dependencies.py": {
+      "group": "shared-engine:preview-model-selection",
+      "sha256": "f376b08de61ec554f4b931bc06d1130ad6f2df85732031cdadd6c9a04b3089bb"
     },
     "engine/provision/model_handoff.py": {
       "group": "shared-engine",
@@ -187,6 +197,10 @@
     "engine/requirements.txt": {
       "group": "shared-config",
       "sha256": "c980385980c09f62145b18081eb447150250e6a5922b297f70c71b81f684ba19"
+    },
+    "engine/runtime_mcp_key.py": {
+      "group": "shared-engine",
+      "sha256": "70e6fe330f5900162e5436bc366c159701663ff51e20669bfab2e024d1f9815a"
     },
     "engine/runtime_model_key.py": {
       "group": "shared-engine",
@@ -248,17 +262,25 @@
       "group": "shared-engine",
       "sha256": "37f13e1b155491b90d49f9f4d5f895724e6fed743b8b88f1675f5719be31d87f"
     },
+    "engine/verify/mcp_probe.py": {
+      "group": "shared-engine",
+      "sha256": "607ca285c7119b9dbb55079803a7416d9ab3de3ac1eedf32ac7d7bb4c4b701cc"
+    },
     "engine/verify/oidc.py": {
       "group": "shared-engine",
       "sha256": "429c46ce4a2725e6eb12202d3ba70b64112c36ed3f738e6bbdaaa2df83b4fbff"
     },
     "engine/verify/report.py": {
       "group": "shared-engine",
-      "sha256": "28dfdec60ff6769419f070c3d9aa98a0e7e4f47edb69128b71e5262757ff3a22"
+      "sha256": "5bdb79f55877faa8ef4b9011e0d27852de8abc878ba7051e136a8a31d41c50d0"
     },
     "engine/verify/report_adapters.py": {
       "group": "shared-engine",
       "sha256": "0a686801d7c782f40f62894a2df940a86c47bbeab6a0e1964438ea019e757cdd"
+    },
+    "engine/verify/runtime_trace.py": {
+      "group": "shared-engine",
+      "sha256": "3771d6e285743623be0d155de2817e529cd4f2ea64db7786f098f52065766294"
     },
     "engine/verify/security_probe.py": {
       "group": "shared-engine",
@@ -302,7 +324,11 @@
     },
     "modules/region-support.json": {
       "group": "shared-config",
-      "sha256": "6c934253efa40ca527aecac3c97a6dae063047b2adfc9216c3f8f2018f8656b5"
+      "sha256": "e305c780f8ecceacbd1b1538ac0aba92d76595c3c61251ca28f7eaa66da6f59e"
+    },
+    "ruff.toml": {
+      "group": "candidate-configuration",
+      "sha256": "c551cbad7769d3bee525b85cffaea75e42a222c8f8b1626e098f97586ab691d6"
     },
     "samples/launch-existing-basic/README.md": {
       "group": "candidate-documentation",
@@ -651,6 +677,126 @@
     "samples/launch-new-knowledge-qa/terraform/hosted-runtime/publish_image.py": {
       "group": "sample:s04",
       "sha256": "5e528f44ec71fd6375be0c193c3a852264da22c1a0cd7b31425dd54471e627f4"
+    },
+    "samples/launch-new-tool-mcp/README.md": {
+      "group": "candidate-documentation",
+      "sha256": "02ffce85ba5e670099349c4f301680392fcf7637a747660648fae0574feaaeeb"
+    },
+    "samples/launch-new-tool-mcp/case.yaml": {
+      "group": "s03",
+      "sha256": "fc12edbcfb154eaf3edd7e092609cf5868be5a53de03b0ac61e9a3e3dda3cdaa"
+    },
+    "samples/launch-new-tool-mcp/delivery/cleanup.py": {
+      "group": "s03",
+      "sha256": "e704248627a554d637e3b6c376f914c3017d24cff9190c14202f01225e9fac04"
+    },
+    "samples/launch-new-tool-mcp/delivery/delivery.py": {
+      "group": "s03:preview-model-discovery",
+      "sha256": "abb239312a24ed31b3684f61bf39ff14c82220454e3c108cb76b0886b8d56877"
+    },
+    "samples/launch-new-tool-mcp/delivery/gateway_http.py": {
+      "group": "s03",
+      "sha256": "933ac12390e7eec33fb01774a0ac7baca5d8505fde39349aaf53a9a24434b9be"
+    },
+    "samples/launch-new-tool-mcp/delivery/input_binding.py": {
+      "group": "s03",
+      "sha256": "5379c2d6178782dfffb657acfd20bdffb67ecd623573274127cd450cbd3c9e70"
+    },
+    "samples/launch-new-tool-mcp/delivery/probe.py": {
+      "group": "s03",
+      "sha256": "5130cdddcd06b9e866961b57d08257971ea470cdbcd6c8558ca71ff2635f867d"
+    },
+    "samples/launch-new-tool-mcp/delivery/recovery.py": {
+      "group": "s03",
+      "sha256": "21bd0daf1ebbe54de1ae3a4a3a904e3e04ec472c82f08ac09e3d5f2521d26dfb"
+    },
+    "samples/launch-new-tool-mcp/delivery/requirements-delivery.txt": {
+      "group": "s03",
+      "sha256": "794865c37d854c588d47208d488e930bb1a3a6163ad5c517551f67a5cda4d887"
+    },
+    "samples/launch-new-tool-mcp/delivery/run_evidence.py": {
+      "group": "s03:preview-run-evidence",
+      "sha256": "6d88adfee899a5d63afadf66ff7205db47df3c5350d69734713f809deded10c4"
+    },
+    "samples/launch-new-tool-mcp/delivery/unified_report.py": {
+      "group": "s03",
+      "sha256": "a1e3985f399973a161c1689e3e1241d885e860572984893b186d665fe4836cf3"
+    },
+    "samples/launch-new-tool-mcp/deploy.py": {
+      "group": "s03",
+      "sha256": "7bc8366919b8a9a7530acf1587fa361e14baeb90924b6710ce17c648efbe67fb"
+    },
+    "samples/launch-new-tool-mcp/fixtures/probe.json": {
+      "group": "s03",
+      "sha256": "c656b937aaa10d9255d1df2dfb67c98649a7a4e6c8076eec5b819ffbf8cacbc8"
+    },
+    "samples/launch-new-tool-mcp/fixtures/requests.yaml": {
+      "group": "s03",
+      "sha256": "a5ba5151c23c029a526f2278a74abf16b88590a1de4b0871ce6fdfa7f03a8e69"
+    },
+    "samples/launch-new-tool-mcp/resources.yaml": {
+      "group": "s03",
+      "sha256": "945c7deb85bafe61dff6294ea2545cde151f89278e8a4b6a6175e8fd9e220320"
+    },
+    "samples/launch-new-tool-mcp/runtime/.dockerignore": {
+      "group": "s03",
+      "sha256": "65ddc72a91e8fabc425081af6ff06818a2873dd4a04df4aeeb3b9f97ba99e35e"
+    },
+    "samples/launch-new-tool-mcp/runtime/Dockerfile": {
+      "group": "s03",
+      "sha256": "34e407158919c8c0cc58fd891d29e0226c8c82a54897f61fa5c9a8227b2443e5"
+    },
+    "samples/launch-new-tool-mcp/runtime/backend_app.py": {
+      "group": "s03",
+      "sha256": "7df248b062b8f30f0c4e17a03c4821586ff025aba16dc151766fd3ef2962b85f"
+    },
+    "samples/launch-new-tool-mcp/runtime/build-inputs.json": {
+      "group": "s03",
+      "sha256": "1d3316083ed75ec794e367751b12263506aeeaf3b0b84b50c832f749ccabbd2d"
+    },
+    "samples/launch-new-tool-mcp/runtime/launch.py": {
+      "group": "s03",
+      "sha256": "83c694e87580a31d70bfeccfbc45de8f91b4a1909a464502d0da1d2afea71aee"
+    },
+    "samples/launch-new-tool-mcp/runtime/requirements.lock": {
+      "group": "s03",
+      "sha256": "0944ed067f1bf4c55700214a7f7088adfbb9d9e6f689adc3c9ecb9e67a77604c"
+    },
+    "samples/launch-new-tool-mcp/runtime/requirements.txt": {
+      "group": "s03",
+      "sha256": "ba9603822b6c17604293db43d8e14d0700327aca378c96ede64b3219e3bee223"
+    },
+    "samples/launch-new-tool-mcp/runtime/runtime-wheels.json": {
+      "group": "s03",
+      "sha256": "6ab1e4eb8dce910300f36da57a56c4853431d2e38ddc71c1c338d6d2d501303b"
+    },
+    "samples/launch-new-tool-mcp/runtime/runtime_app.py": {
+      "group": "s03",
+      "sha256": "056374c8a5e1d79d9da9ef2f90a004d6a336aa8157782db37615ef3b2eb1749f"
+    },
+    "samples/launch-new-tool-mcp/runtime/seed_dependencies.py": {
+      "group": "s03",
+      "sha256": "345fc5aa907258d91db1116c70ed46660702320cf75c5a2f8fe7219c9bb8f079"
+    },
+    "samples/launch-new-tool-mcp/runtime/server.py": {
+      "group": "s03",
+      "sha256": "b357b3673b3dc91892996d04b6fd5970c9c538b0fe82d19148ef322f4a249f73"
+    },
+    "samples/launch-new-tool-mcp/terraform/.terraform.lock.hcl": {
+      "group": "terraform:samples/launch-new-tool-mcp/terraform",
+      "sha256": "3ec6e6ca4bf1776b3ac28acbb31fb07cff6b0a1c45afdded301eb0f9396ae93a"
+    },
+    "samples/launch-new-tool-mcp/terraform/image_artifact.py": {
+      "group": "s03",
+      "sha256": "dca6e329be874537136a3e42736675dbcb7cd5e8533e225f29b80667d2be7c57"
+    },
+    "samples/launch-new-tool-mcp/terraform/main.tf": {
+      "group": "terraform:samples/launch-new-tool-mcp/terraform",
+      "sha256": "c1264603c6e134f474458865cb44ede27e221f2a75e6d7a14383a5eff65e1475"
+    },
+    "samples/launch-new-tool-mcp/terraform/rotation.tf": {
+      "group": "terraform:samples/launch-new-tool-mcp/terraform",
+      "sha256": "c8959b65543034bf6d15949e345d9c8198dfc3c39e15b5c9b86530b00e10058a"
     }
   }
 }

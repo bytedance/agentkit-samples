@@ -1,0 +1,5 @@
+{
+  "direct_tools": ["lookup_order", "shipping_policy"],
+  "request": {"order_id": "DEMO-1001"},
+  "result": {"order_id": "DEMO-1001", "status": "shipped"}
+}

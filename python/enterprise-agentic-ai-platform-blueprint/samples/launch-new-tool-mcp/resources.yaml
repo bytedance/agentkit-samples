@@ -1,0 +1,39 @@
+apiVersion: agentinfra.example/v1alpha1
+kind: SampleResources
+metadata:
+  name: launch-new-tool-mcp
+spec:
+  resources:
+    agent: {mode: create, from: delivery, inputs: [application-and-tags, tool-and-access-policy], ready: 部署的 VeADK 版本能选择获准的订单工具。, terraform: blocked, gaps: [TF-02]}
+    runtime: {mode: create, from: delivery, inputs: [target-environment, deployment-role, runtime-role, private-network], ready: Runtime 可访问获准的工具集入口。, terraform: blocked, gaps: [TF-02]}
+    model-gateway-key:
+      mode: reference
+      from: integration
+      when: 启用 VeADK 模型路径。
+      inputs: [model-endpoint, model-budget, model-api-key]
+      ready: 获准的模型接入点可以选择预期工具。
+      terraform: input
+      gaps: [TF-03]
+    mcp-gateway:
+      mode: reference
+      from: integration
+      inputs: [gateway, target-environment, private-network, gateway-client-auth]
+      ready: 获准客户端可以访问工具集 HTTPS 入口，无凭据请求被拒。
+      terraform: input
+      gaps: [TF-08]
+    mcp-tool-binding:
+      mode: create
+      from: delivery
+      inputs: [gateway, mcp-backend, tool-and-access-policy, mcp-backend-auth]
+      ready: 读回 MCP 服务和工具集，仅发布订单工具，已获准的查询返回夹具结果。
+      terraform: blocked
+      gaps: [TF-08]
+    credential-binding:
+      mode: configure
+      from: integration
+      inputs: [gateway-client-auth, mcp-backend-auth, credential-store, identity-workload]
+      ready: 探针获准取用入站 Key，Gateway 可单独取用后端凭据，拒绝可审计。
+      terraform: blocked
+      gaps: [TF-08, TF-17]
+    trace: {mode: configure, from: delivery, inputs: [trace-workspace], ready: 工具请求可关联 Trace 和审计。, terraform: blocked, gaps: [TF-04, TF-13]}
+    tags: {mode: configure, from: delivery, inputs: [application-and-tags], ready: 受支持资源记录交付归属。, terraform: blocked, gaps: [TF-04]}

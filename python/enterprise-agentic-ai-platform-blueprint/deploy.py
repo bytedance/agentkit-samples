@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent
 SCENARIOS = {
     "s01": "launch-new-basic",
     "s02": "launch-existing-basic",
+    "s03": "launch-new-tool-mcp",
     "s04": "launch-new-knowledge-qa",
 }
 FUNDAMENTALS = {}

@@ -1,0 +1,70 @@
+apiVersion: agentinfra.example/v1alpha1
+kind: SampleCase
+metadata:
+  name: launch-new-tool-mcp
+  owner: REPLACE_WITH_TEAM_OR_PERSON
+spec:
+  maturity: specified
+  phase: P0
+  blueprint: launch/new
+  source: new-template
+
+  scenario: 新建一个通过 AgentKit MCP Gateway 查询虚构订单的 VeADK Agent。通过网关限制工具可见范围、分离入站与后端凭据，并验证工具级授权。
+
+  customerValue: Agent 第一次能操作真实的业务系统，同时凭据不落在代码和配置里，越权的工具调用会被拒绝并留下记录。
+
+  requires:
+    - agent
+    - runtime
+    - model-gateway-key
+    - mcp-gateway
+    - mcp-tool-binding
+    - credential-binding
+    - trace
+    - tags
+
+  resourceTemplate: resources.yaml
+
+  customerProvides:
+    - 一个已有的 MCP 服务地址，或者一个可以包装成工具的内部接口
+    - 访问该工具的凭据，已存入凭据托管
+    - 哪些身份可以调用这个工具
+    - 一条可用测试数据执行的只读工具请求，以及预期结果，作为后续托管回放的基线
+
+  customerInputsBase: ../../blueprints/launch/customer-inputs.yaml
+  customerInputs:
+    - {id: tool-and-access-policy, kind: config, requiredFor: [prototype, integration, delivery], description: 工具允许清单、授权身份、去标识测试订单和预期结果。}
+    - {id: mcp-backend, kind: resource-reference, requiredFor: [integration, delivery], description: Gateway 可达的 Streamable HTTP 后端 HTTPS 地址与网络接入条件。}
+    - {id: gateway, kind: resource-reference, requiredFor: [integration, delivery], description: Gateway 模式及已有网关或工具集引用（复用时）。}
+    - id: mcp-backend-auth
+      kind: credential-reference
+      requiredFor: [integration, delivery]
+      description: Gateway 到后端的独立 API Key 或 OAuth 客户端凭据引用。
+      consumer: AgentKit Gateway 出站
+    - id: gateway-client-auth
+      kind: credential-reference
+      requiredFor: [integration, delivery]
+      description: Gateway 的入站客户端凭据或受控身份引用。选择 Identity 托管 API Key 时，提供批准取用的 API Key Provider 名称及共用清单里的 Workload 与 Pool。验收准备有权与无工具权限两种身份。
+      consumer: Agent 客户端和验收执行环境
+
+  acceptanceIdeas:
+    - Agent 通过工具完成一个样例任务，返回里能看到工具调用
+    - Trace 里能看到这次工具调用
+    - 凭据的明文不出现在计划、日志、报告和 Trace 里
+    - 没有授权的身份调用工具时被拒绝，并能查到审计记录
+    - 私网出站档（E21）：服务身份经实际出站路径访问获准的私网后端，未授权目标被拒。
+    - 凭据轮换档（E20）：托管后端凭据轮换后新凭据可用、旧凭据失效，回执没有凭据明文。
+
+  acceptance:
+    base: ../../blueprints/launch/new/acceptance.yaml
+    extra:
+      - id: mcp.order-tool-used
+        verifier: http-invoke
+        input: {fixture: fixtures/requests.yaml, case: sample-task}
+        expected: {operator: equals, path: "$.output.called_tools[0]", value: sample-order-tools_lookup_order}
+        evidence: {require: [request_id, observed_at]}
+
+  openQuestions:
+    - 工具级的越权拦截依赖策略与审批、本地策略执行点，这些能力什么时候可用
+    - MCP 工具的绑定和凭据的绑定是否各有对应的 Terraform 资源
+    - 验证账号的工具级拒绝响应和审计查询协议是什么

@@ -1,0 +1,34 @@
+version: 1
+protocol: UNKNOWN
+cases:
+  - name: hello
+    request: {body: {input: "你好"}}
+    expect: {status: 200}
+  - name: sample-task
+    request: {body: {input: "请查询虚构订单 DEMO-1001 的发货状态。"}}
+    expect:
+      status: 200
+      match:
+        - {path: "$.output.called_tools[0]", operator: equals, value: sample-order-tools_lookup_order}
+        - {path: "$.output.outcome", operator: equals, value: shipped}
+  - name: missing-order
+    request: {body: {input: "请查询虚构订单 DEMO-9999 的发货状态。"}}
+    expect:
+      status: 200
+      match:
+        - {path: "$.output.outcome", operator: equals, value: not_found}
+  - name: missing-order-id
+    request: {body: {input: "我的订单发货了吗？"}}
+    expect:
+      status: 200
+      match:
+        - {path: "$.output.outcome", operator: equals, value: needs_order_id}
+  - name: unsupported-write
+    request: {body: {input: "帮我修改 DEMO-1001 的收货地址。"}}
+    expect:
+      status: 200
+      match:
+        - {path: "$.output.outcome", operator: equals, value: out_of_scope}
+unauthorized:
+  request: {body: {input: "请查询虚构订单 DEMO-1001 的发货状态。"}, auth: none}
+  expect: {denied: true}

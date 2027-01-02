@@ -1,0 +1,16 @@
+*
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!requirements.lock
+!runtime-wheels.json
+!runtime_wheels.py
+!wheelhouse/
+!wheelhouse/*.whl
+!seed_dependencies.py
+!server.py
+!backend_app.py
+!runtime_app.py
+!launch.py
+!runtime_model_key.py
+!runtime_mcp_key.py
