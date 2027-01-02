@@ -8,6 +8,7 @@
 |---|---|---|
 | [S01 基础新建](samples/launch-new-basic/README.md) | 从最小应用模板发布一个 Agent，验证入站鉴权和模型接入 | Runtime 就绪；授权调用返回预期结果；匿名调用被拒绝；按要求核对 Trace |
 | [S02 默认订单 Demo](samples/launch-existing-basic/README.md) | 用仓库提供的源码交付订单查询 Agent，无需准备原服务 | 核对[五组订单用例](samples/launch-existing-basic/fixtures/requests.yaml)、业务输出和 `lookup_order` 的工具结果 |
+| [S04 OpenViking FAQ（预览）](samples/launch-new-knowledge-qa/README.md) | 引用已有 FAQ 做员工答疑 | 核对出处、转人工、跨 Runtime 续读和用户隔离 |
 
 S02 默认范围是仓库自带的订单应用；不包含客户镜像迁入、生产流量切换或回退验收。已选样例的详细运行步骤、Provision 用户流程、资源 API 序列图和 OpenAPI 清单都在样例首页。
 
@@ -38,7 +39,7 @@ python3 deploy.py "$CASE" --mode preflight --region "$REGION" --run-dir "$RUN_DI
 
 | 目录或文件 | 内容 |
 |---|---|
-| [样例](samples/) | S01、S02 的运行入口、业务用例和 Terraform 根 |
+| [样例](samples/) | S01、S02 和 S04 的运行入口、业务用例和 Terraform 根 |
 | [共享模块](modules/) | 模型依赖、构建依赖和云构建配置 |
 | [交付引擎](engine/) | 本地预检、Terraform 编排、镜像检查、验收和报告 |
 | [验收契约](blueprints/launch/) | 样例输入及默认验收断言 |

@@ -2,7 +2,8 @@
   "schema_version": 1,
   "scenarios": {
     "s01": "samples/launch-new-basic",
-    "s02": "samples/launch-existing-basic"
+    "s02": "samples/launch-existing-basic",
+    "s04": "samples/launch-new-knowledge-qa"
   },
   "terraform_roots": [
     "samples/launch-new-basic/terraform",
@@ -11,7 +12,8 @@
     "samples/launch-existing-basic/terraform/image",
     "modules/build-dependencies",
     "modules/build-dependencies/references",
-    "modules/model-dependencies"
+    "modules/model-dependencies",
+    "samples/launch-new-knowledge-qa/terraform/customer"
   ],
   "files": {
     ".gitignore": {
@@ -28,7 +30,7 @@
     },
     "README.md": {
       "group": "candidate-documentation",
-      "sha256": "399cbf596a7626a537dae2f76648aa785c6fac6b6adbcd7e285e5adc09c71c5e"
+      "sha256": "997483c1c297b05948abc2315217d924864f33bf60fb66c06cddfa54cdf44ceb"
     },
     "THIRD-PARTY-NOTICES.md": {
       "group": "release-legal",
@@ -47,8 +49,8 @@
       "sha256": "3980d7dcc834e69248cc039d5f2f9b17b858f4bcecc8b06413202ce6df149fab"
     },
     "deploy.py": {
-      "group": "entrypoint:scoped-to-s01-s02",
-      "sha256": "85cc9a704bd860d8d92a4caeba5cc49c32c200167f09986c186072ebd321edca"
+      "group": "entrypoint:scoped-to-s01-s02-s04",
+      "sha256": "1e57923a23f37d1195b09a7a1a46b2944fdee060247043fccdde312c814f1900"
     },
     "docs/customer-deployment.md": {
       "group": "candidate-documentation",
@@ -76,11 +78,11 @@
     },
     "engine/bootstrap/doctor.py": {
       "group": "shared-engine",
-      "sha256": "574d8cb8522c9a21c5d4046d2e7ef23c138b8bf80631f813d3d331944b980001"
+      "sha256": "fdcd8621bd7a159f15b34af497866eab1ae5554fede58d5822d767a188e4a2d6"
     },
     "engine/bootstrap/inputs.py": {
       "group": "shared-engine",
-      "sha256": "5a63fdd9ae699cca75231b900d591a08d5b86a801740a972b359c3961c43e1f9"
+      "sha256": "205245e14069b0ff864a5712b570b80fbc0cf5a0e6a26d415cf939e9ad909243"
     },
     "engine/bootstrap/official_provider.py": {
       "group": "shared-engine",
@@ -113,6 +115,14 @@
     "engine/build/cloud_image.py": {
       "group": "shared-engine",
       "sha256": "8a0cacfcf4d5c996c7b182d0be9b33769895313f23baedf5a4c25e86f3062d57"
+    },
+    "engine/build/read_cr_image.py": {
+      "group": "shared:s04",
+      "sha256": "c5bd3bdb3b590745b6d926d19074b1a97c403be18fc9776040e8cfd8aaf137ee"
+    },
+    "engine/build/runtime_wheels.py": {
+      "group": "shared:s04",
+      "sha256": "83d1ccd01f2f78ee0b8d987e3ad02bfc7e8358f2aa31627728ad7dc3c0d2e7e5"
     },
     "engine/errors.py": {
       "group": "shared-engine",
@@ -292,7 +302,7 @@
     },
     "modules/region-support.json": {
       "group": "shared-config",
-      "sha256": "5e841f86eb4edc35d4dc83c0d113846d225ab352ec9c5e599ac15e01c304071e"
+      "sha256": "6c934253efa40ca527aecac3c97a6dae063047b2adfc9216c3f8f2018f8656b5"
     },
     "samples/launch-existing-basic/README.md": {
       "group": "candidate-documentation",
@@ -505,6 +515,142 @@
     "samples/launch-new-basic/terraform/runtime.tf": {
       "group": "terraform:samples/launch-new-basic/terraform",
       "sha256": "cd1449d34ba043eefe3d790719d35c529a9a30b824434708b36b4ab8e559e495"
+    },
+    "samples/launch-new-knowledge-qa/README.md": {
+      "group": "sample:s04",
+      "sha256": "6dacdd89ba47c62894b586c768da2b1fedbd3d84bf116b83868f043a23b769dc"
+    },
+    "samples/launch-new-knowledge-qa/case.yaml": {
+      "group": "sample:s04",
+      "sha256": "2355cb7f5f986045642458e2a15f4bc9c811749d121336d24a982338da16d880"
+    },
+    "samples/launch-new-knowledge-qa/customer-config.example.json": {
+      "group": "sample:s04",
+      "sha256": "914559529f74021433a9452ca474d5ccccc94f084795a6678abeb869f5535d87"
+    },
+    "samples/launch-new-knowledge-qa/delivery/cleanup.py": {
+      "group": "sample:s04",
+      "sha256": "f33feb6aaceb6038dd22fde501e91e2ada6ff985aae1029c401a3c59a275eadf"
+    },
+    "samples/launch-new-knowledge-qa/delivery/customer_delivery.py": {
+      "group": "sample:s04",
+      "sha256": "9ae3f5cabdd2454a9d3600dbe076ffdb81d82f76c9483259a0b901a9e28d9659"
+    },
+    "samples/launch-new-knowledge-qa/delivery/customer_foundation.py": {
+      "group": "sample:s04",
+      "sha256": "6bc3b297ca47d4163edb392e0a88dee0d9f85727c2ea92c35d6cf46dce9c1639"
+    },
+    "samples/launch-new-knowledge-qa/delivery/delivery.py": {
+      "group": "sample:s04",
+      "sha256": "a34541d789d2e7f1c162ca437db4340998ee45743c80e5d9378248acb94b9a31"
+    },
+    "samples/launch-new-knowledge-qa/delivery/delivery_login.py": {
+      "group": "sample:s04",
+      "sha256": "fdf82547ddd8db4fd32699c84779fca38b9f122249472bb669e35a50a3eddb8c"
+    },
+    "samples/launch-new-knowledge-qa/delivery/hosted_verify.py": {
+      "group": "sample:s04",
+      "sha256": "660aa3e22f7bcd0b71398d02db12b32377b9887f077cf374fc4f2770ee765adc"
+    },
+    "samples/launch-new-knowledge-qa/delivery/image_build.py": {
+      "group": "sample:s04",
+      "sha256": "879a245dc976cf0058788414d750e37940013b336e3baaa5f8792485a8dd1851"
+    },
+    "samples/launch-new-knowledge-qa/delivery/openviking_verify.py": {
+      "group": "sample:s04",
+      "sha256": "3b9d217f19056a98700a96b642d2f2d901880a104a8937cfa729386ee431c5f2"
+    },
+    "samples/launch-new-knowledge-qa/delivery/provider_package.py": {
+      "group": "sample:s04",
+      "sha256": "2cc9561e3253d54fa4c8f2c61c0bc1f384e845e20ca2623f2940d1826087b12e"
+    },
+    "samples/launch-new-knowledge-qa/delivery/requirements-delivery.txt": {
+      "group": "sample:s04",
+      "sha256": "6896835572a043bb98290f976890bc0716eeec8f6517cac512062228c1872eaf"
+    },
+    "samples/launch-new-knowledge-qa/delivery/unified_report.py": {
+      "group": "sample:s04",
+      "sha256": "0b2e616aa3d7bd36fad6b45ddcf205b54496baeeab8ba7d74488fa6a185cd585"
+    },
+    "samples/launch-new-knowledge-qa/deploy.py": {
+      "group": "sample:s04",
+      "sha256": "7d2a363d84f453d051dbfbd5f0fbd5fe5c4dec9a839c52cd8dc025216edc745f"
+    },
+    "samples/launch-new-knowledge-qa/docs/user-guide.md": {
+      "group": "sample:s04",
+      "sha256": "1d56bfdd5bbb204acadf71aff85c9dd0b08706c86e4c4806a3578cefeb4d8ab9"
+    },
+    "samples/launch-new-knowledge-qa/fixtures/requests.yaml": {
+      "group": "sample:s04",
+      "sha256": "39a72ce1d57c1fa367247b754c3a1ac0876f46a48754ad014a992cc33b26bb9c"
+    },
+    "samples/launch-new-knowledge-qa/resources.yaml": {
+      "group": "sample:s04",
+      "sha256": "1f19eb9a0b887115c484a8dd348c8d1d7d58283b7d289b6474537515edd9eb89"
+    },
+    "samples/launch-new-knowledge-qa/runtime/.dockerignore": {
+      "group": "sample:s04",
+      "sha256": "74228b7e84f97eebc0c9a0a25c195277c4605cc76c3263239cac0d69e7a7b3a4"
+    },
+    "samples/launch-new-knowledge-qa/runtime/Dockerfile": {
+      "group": "sample:s04",
+      "sha256": "7b67fba986789cba2e38ebc521aff52572aa852735f26d5669e14fd4e369a352"
+    },
+    "samples/launch-new-knowledge-qa/runtime/agent.py": {
+      "group": "sample:s04",
+      "sha256": "6fc964ec0e116b6c005f2290a4d5e5325cc70430f941bc7142e71902ef70fbf3"
+    },
+    "samples/launch-new-knowledge-qa/runtime/fixtures/faq.json": {
+      "group": "sample:s04",
+      "sha256": "9e8f22da814bcaefea6defd35d5ac9366f3d9a65b17f083c7aa440721de27aa7"
+    },
+    "samples/launch-new-knowledge-qa/runtime/hosted_app.py": {
+      "group": "sample:s04",
+      "sha256": "5c76a4d5583975934a767f60251d2f1ada29040ee72d98944234eb6c68dd5755"
+    },
+    "samples/launch-new-knowledge-qa/runtime/hosted_logic.py": {
+      "group": "sample:s04",
+      "sha256": "47ed205e41a17944f66498828fd04148e736e8daf6cf93e9d9c985d64ed0c9af"
+    },
+    "samples/launch-new-knowledge-qa/runtime/oidc_app.py": {
+      "group": "sample:s04",
+      "sha256": "1030cebc6e05d02ac06b1f99dbff22563734ce026de6a8c77d28a9ab614b2970"
+    },
+    "samples/launch-new-knowledge-qa/runtime/openviking_client.py": {
+      "group": "sample:s04",
+      "sha256": "a6b95080e6614378eaede6c9be4dc648495b8ddcd441a11e54834a27ff24f607"
+    },
+    "samples/launch-new-knowledge-qa/runtime/requirements-hosted.txt": {
+      "group": "sample:s04",
+      "sha256": "81ecddfb747db1e905d2c52157f05efbfad8ba94f90b681e0e925f8b93326c65"
+    },
+    "samples/launch-new-knowledge-qa/runtime/runtime-wheels.json": {
+      "group": "sample:s04",
+      "sha256": "e0be7e261d9ccd38fbd17832a08edb95d69ea67fb8eccab67558de2d79ad1577"
+    },
+    "samples/launch-new-knowledge-qa/terraform/customer/.terraform.lock.hcl": {
+      "group": "sample:s04",
+      "sha256": "f784375b03f6749ff78965fd9777921fbdb6b22bd6a20fbf68f7d82222c955c4"
+    },
+    "samples/launch-new-knowledge-qa/terraform/customer/cloud-image.tf": {
+      "group": "sample:s04",
+      "sha256": "fd915d97f8e0f551143a409fc4206b330b7b967d2121162d4d6aad0e5429b4eb"
+    },
+    "samples/launch-new-knowledge-qa/terraform/customer/main.tf": {
+      "group": "sample:s04",
+      "sha256": "ae3217807c5a2a3d01d600e05b2b82b7cf0b34450bf9042c7bf33c349b17a33d"
+    },
+    "samples/launch-new-knowledge-qa/terraform/customer/publish_image.py": {
+      "group": "sample:s04",
+      "sha256": "9de1880512cb542435b4e61a3e2a4d39926c2ca87fb290b214415a02fe1fe3a2"
+    },
+    "samples/launch-new-knowledge-qa/terraform/customer/runtime.tf": {
+      "group": "sample:s04",
+      "sha256": "b0b78b2e0905653da2419dab7b69ce619627718aef16fa8e72884fd8177d4398"
+    },
+    "samples/launch-new-knowledge-qa/terraform/hosted-runtime/publish_image.py": {
+      "group": "sample:s04",
+      "sha256": "5e528f44ec71fd6375be0c193c3a852264da22c1a0cd7b31425dd54471e627f4"
     }
   }
 }

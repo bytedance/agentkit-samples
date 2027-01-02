@@ -1612,9 +1612,9 @@ def check_s04(ctx):
     if not isinstance(cfg, dict) or cfg.get("schema_version") != 2:
         return ctx.add(
             "s04.schema",
-            "unknown",
-            "S04_LEGACY_CONFIG",
-            "非 v2 配置由场景解析器校验，doctor 不判断其字段。",
+            "blocked",
+            "S04_PUBLIC_V2_CONFIG_REQUIRED",
+            "公开 S04 入口只接受 schema_version 为 2 的引用配置。",
             "required",
             ["--config"],
         )

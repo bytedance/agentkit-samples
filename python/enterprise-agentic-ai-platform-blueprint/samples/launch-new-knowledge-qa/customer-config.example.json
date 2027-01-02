@@ -1,0 +1,26 @@
+{
+  "schema_version": 2,
+  "environment": "customer-test",
+  "name": "s04-customer-demo",
+  "references": {
+    "network": {
+      "vpc_id": "vpc-example",
+      "subnet_id": "subnet-example"
+    },
+    "session_store_id": "ss-example",
+    "identity": {
+      "pool_uid": "11111111-1111-4111-8111-111111111111",
+      "user_a_uid": "22222222-2222-4222-8222-222222222222",
+      "user_b_uid": "33333333-3333-4333-8333-333333333333"
+    }
+  },
+  "openviking": {
+    "collection_id": "ov-example",
+    "space_id": "default",
+    "user_id": "s04-demo-user",
+    "agent_id": "s04-demo-agent",
+    "knowledge_uri": "viking://resources/s04-demo/faq",
+    "key_secret_name": "s04-demo-openviking",
+    "key_version_id": "11111111-2222-3333-4444-555555555555"
+  }
+}

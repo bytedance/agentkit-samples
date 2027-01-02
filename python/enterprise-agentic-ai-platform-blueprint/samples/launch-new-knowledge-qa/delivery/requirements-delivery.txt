@@ -1,0 +1,8 @@
+-r ../../../engine/requirements.txt
+httpx==0.28.1
+volcengine==1.0.229
+volcenginesdk-kms==5.0.59
+PyJWT[crypto]==2.10.1
+playwright==1.64.0
+tos==2.9.3
+volcenginesdk-vpc==5.0.59

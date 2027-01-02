@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!requirements-hosted.txt
+!runtime-wheels.json
+!runtime_wheels.py
+!wheelhouse/
+!wheelhouse/*.whl
+!hosted_app.py
+!hosted_logic.py
+!openviking_client.py
+!oidc_app.py
+!blueprint_oidc.py
+!agent.py
+!fixtures/
+!fixtures/faq.json

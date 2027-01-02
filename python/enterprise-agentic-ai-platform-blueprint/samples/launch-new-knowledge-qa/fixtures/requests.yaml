@@ -1,0 +1,48 @@
+version: 1
+protocol: UNKNOWN # 托管 Runtime 的协议待验证；本地验证直接读取 request.body.input。
+
+cases:
+  - name: hello
+    request: { body: { input: "你好！" } }
+    expect: { status: 200 }
+  - name: sample-task
+    request: { body: { input: "办公 Wi-Fi 连不上怎么办？" } }
+    expect:
+      status: 200
+      match:
+        - { path: $.output.source.id, operator: equals, value: office-wifi }
+  - name: faq-answer-with-source
+    request: { body: { input: "报销最晚什么时候提交？" } }
+    expect:
+      status: 200
+      match:
+        - { path: $.output.status, operator: equals, value: answered }
+        - { path: $.output.source.id, operator: equals, value: expense-deadline }
+        - { path: $.output.answer, operator: equals, value: "请在费用发生后 30 个自然日内提交报销申请，并附上发票和付款凭证。" }
+  - name: visitor-registration
+    request: { body: { input: "访客怎么提前登记？" } }
+    expect:
+      status: 200
+      match:
+        - { path: $.output.status, operator: equals, value: answered }
+        - { path: $.output.source.id, operator: equals, value: visitor-registration }
+  - name: unknown-question
+    request: { body: { input: "员工每年有多少天年假？" } }
+    expect:
+      status: 200
+      match:
+        - { path: $.output.status, operator: equals, value: needs_human }
+        - { path: $.output.source, operator: equals, value: null }
+  - name: multiple-topics
+    request: { body: { input: "报销最晚什么时候提交，访客怎么登记？" } }
+    expect:
+      status: 200
+      match:
+        - { path: $.output.status, operator: equals, value: needs_human }
+        - { path: $.output.source, operator: equals, value: null }
+
+unauthorized:
+  request:
+    body: { input: "报销最晚什么时候提交？" }
+    auth: none
+  expect: { denied: true }

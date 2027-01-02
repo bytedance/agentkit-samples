@@ -1,0 +1,42 @@
+apiVersion: agentinfra.example/v1alpha1
+kind: SampleCase
+metadata:
+  name: launch-new-knowledge-qa
+  owner: REPLACE_WITH_TEAM_OR_PERSON
+spec:
+  maturity: specified
+  phase: P0
+  blueprint: launch/new
+  source: new-template
+  scenario: 通过现有 OpenViking FAQ 返回有出处的答案，未命中引导人工咨询，两名测试用户验证会话隔离。
+  customerValue: 可验证 FAQ 来源和跨 Runtime 续读，再替换成批准的语料和测试用户。
+  requires: [agent, runtime, identity-test-users, knowledge-binding, credential-binding, session-store, trace, tags]
+  resourceTemplate: resources.yaml
+  customerProvides:
+    - 已导入批准 FAQ 的北京 OpenViking 语料引用及固定 KMS Secret 版本
+    - 同一 UserPool 中两个已确认用户及私有环境中的登录密码
+    - 明确的非生产账号、北京地域、业务变更和清理授权
+  customerInputsBase: ../../blueprints/launch/customer-inputs.yaml
+  customerInputs:
+    - {id: openviking-faq, kind: resource-reference, requiredFor: [delivery], description: 已导入 FAQ 的 collections ID、数据作用域及 viking URI。}
+    - {id: openviking-kms, kind: credential-reference, requiredFor: [delivery], description: KMS Secret 名称与固定版本 ID；不填写密钥值。, consumer: S04 Writer 和 Reader Runtime}
+    - {id: s04-test-identities, kind: resource-reference, requiredFor: [delivery], description: references.identity 的池及 A/B 用户 UID。}
+    - {id: s04-test-login, kind: credential-reference, requiredFor: [delivery], description: S04_LOGIN_A_PASSWORD 和 S04_LOGIN_B_PASSWORD 通过私有环境注入。, consumer: S04 自动浏览器登录}
+    - {id: s04-session-store, kind: resource-reference, requiredFor: [delivery], when: 默认引用现有网络和会话库；如需创建须明确授权。, description: VPC、子网及 Session Store 引用。}
+  acceptanceIdeas:
+    - FAQ 命中有 OpenViking 来源，未命中引导人工。
+    - 同一身份跨 Runtime 续读，另一身份与匿名调用被拒。
+    - 同请求 Trace 可核对，完成后完整计划无变更且保留引用资源。
+  acceptance:
+    base: ../../blueprints/launch/new/acceptance.yaml
+    extra:
+      - id: faq.answer-with-source
+        verifier: http-invoke
+        input: { fixture: fixtures/requests.yaml, case: faq-answer-with-source }
+        expected: { operator: equals, path: $.output.source.id, value: expense-deadline }
+        evidence: { require: [trace_id, observed_at] }
+      - id: faq.unknown-needs-human
+        verifier: http-invoke
+        input: { fixture: fixtures/requests.yaml, case: unknown-question }
+        expected: { operator: equals, path: $.output.status, value: needs_human }
+        evidence: { require: [trace_id, observed_at] }

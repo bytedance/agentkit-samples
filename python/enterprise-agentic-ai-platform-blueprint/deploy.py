@@ -12,7 +12,11 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parent
-SCENARIOS = {"s01": "launch-new-basic", "s02": "launch-existing-basic"}
+SCENARIOS = {
+    "s01": "launch-new-basic",
+    "s02": "launch-existing-basic",
+    "s04": "launch-new-knowledge-qa",
+}
 FUNDAMENTALS = {}
 OPS = {}
 ENTRIES = SCENARIOS
@@ -198,32 +202,8 @@ def main(argv=None):
         if args.scenario not in {"s01", "s02"}:
             return blocked(args.scenario, "INDEPENDENT_SCENARIO_INVALID")
         return engine("verify.environment").main(args.scenario, options)
-    # Application composition is independently runnable; it never bootstraps Terraform.
-    applications = {
-        "s03": {"--customer-support": "customer_support.py"},
-        "s04": {"--customer-knowledge": "customer_knowledge.py"},
-        "s06": {
-            "--employee-pilot": "employee_pilot.py",
-            "--business-workflow": "business_workflow.py",
-        },
-        "s07": {"--research-report": "research_report.py"},
-    }
-    selected = [
-        (flag, name)
-        for flag, name in applications.get(args.scenario, {}).items()
-        if flag in options
-    ]
-    if len(selected) > 1:
-        return blocked(args.scenario, "CUSTOMER_APPLICATION_FLAGS_CONFLICT")
-    if selected:
-        flag, name = selected[0]
-        return subprocess.run(
-            [
-                sys.executable,
-                str(ROOT / "samples" / ENTRIES[args.scenario] / name),
-                *[o for o in options if o != flag],
-            ]
-        ).returncode
+    if any(option.split("=", 1)[0] == "--customer-knowledge" for option in options):
+        return blocked(args.scenario, "SCENARIO_ENTRY_UNAVAILABLE")
     if "--version-regression" in options:
         return blocked(args.scenario, "SCENARIO_ENTRY_UNAVAILABLE")
     if args.scenario in {"f02", "f03"} and any(

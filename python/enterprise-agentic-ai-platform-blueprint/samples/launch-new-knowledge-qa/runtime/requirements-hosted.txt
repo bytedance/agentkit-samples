@@ -1,0 +1,10 @@
+veadk-python==1.1.29
+agentkit-sdk-python==0.9.2
+certifi==2026.6.17
+google-adk==2.14.1
+google-genai==2.34.0
+mcp==1.26.0
+asyncpg==0.30.0
+httpx==0.28.1
+PyJWT[crypto]==2.13.0
+uvicorn==0.44.0

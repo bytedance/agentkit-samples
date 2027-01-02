@@ -1,0 +1,14 @@
+apiVersion: agentinfra.example/v1alpha1
+kind: SampleResources
+metadata:
+  name: launch-new-knowledge-qa
+spec:
+  resources:
+    agent: {mode: create, from: delivery, inputs: [application-and-tags, openviking-faq], ready: FAQ 问答应用镜像包含指定输入与摘要。}
+    runtime: {mode: create, from: delivery, inputs: [target-environment, deployment-role, s04-session-store], ready: Writer 与 Reader 共享会话存储，授权用户可请求。}
+    identity-test-users: {mode: reference, from: integration, inputs: [s04-test-identities, s04-test-login], ready: 既有同池两名确认用户通过本轮创建的 Client 登录。}
+    knowledge-binding: {mode: reference, from: integration, inputs: [openviking-faq], ready: 读取指定 FAQ 子树，匹配的回答有来源。}
+    credential-binding: {mode: reference, from: integration, inputs: [openviking-kms], ready: Runtime 只读取固定 Secret 版本。}
+    session-store: {mode: configure, from: delivery, inputs: [s04-session-store], ready: 默认引用现有 Session Store，只有授权且显式启用时才创建缺失依赖。}
+    trace: {mode: configure, from: delivery, inputs: [trace-workspace], ready: 以同请求 Trace ID 查询应用 Span。}
+    tags: {mode: configure, from: delivery, inputs: [application-and-tags], ready: 回读支持标签资源的部署归属。}

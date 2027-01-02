@@ -1,0 +1,186 @@
+{
+  "schema_version": 1,
+  "target": "linux/amd64-cp313",
+  "wheels": [
+    {
+      "filename": "a2a_sdk-0.3.26-py3-none-any.whl",
+      "bytes": 151016,
+      "sha256": "754e0573f6d33b225c1d8d51f640efa69cbbed7bdfb06ce9c3540ea9f58d4a91",
+      "url": "https://mirrors.volces.com/pypi/packages/dd/d5/51f4ee1bf3b736add42a542d3c8a3fd3fa85f3d36c17972127defc46c26f/a2a_sdk-0.3.26-py3-none-any.whl"
+    },
+    {
+      "filename": "agentkit_sdk_python-0.9.2-py3-none-any.whl",
+      "bytes": 831170,
+      "sha256": "8d0a8fe63ede180ff1026e9c3c51e40190ada11d3822016aea8d322adcbac177",
+      "url": "https://mirrors.volces.com/pypi/packages/f8/89/e4e45cc8478d7d1d8a531ecf9b204eab17bc48bf0b1ac42338dbdac014d4/agentkit_sdk_python-0.9.2-py3-none-any.whl"
+    },
+    {
+      "filename": "authlib-1.10.0-py3-none-any.whl",
+      "bytes": 395457,
+      "sha256": "6bd720624b7c8ff9ac2bf31ef88d7e957be6f2f0feccea5062a0aae713abe701",
+      "url": "https://files.pythonhosted.org/packages/9c/a2/eac4b72d1519d48490ad74bf1132321301331d861677efbb8153f29e65f2/authlib-1.10.0-py3-none-any.whl"
+    },
+    {
+      "filename": "certifi-2026.6.17-py3-none-any.whl",
+      "bytes": 133289,
+      "sha256": "2227dcbaafe0d2f59279d1762ddddc37783ed4354594f194ffc31d20f41fc3db",
+      "url": "https://mirrors.volces.com/pypi/packages/ef/2f/c5464532e965badff2f4c4c1a3a83f5697f0d7c407ed0cda44aaa99bb451/certifi-2026.6.17-py3-none-any.whl"
+    },
+    {
+      "filename": "charset_normalizer-3.5.3-cp313-cp313-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+      "bytes": 256179,
+      "sha256": "656b9744bac4493561d28b56d7d646afd7a8471254ef7004d849aa8368020037",
+      "url": "https://files.pythonhosted.org/packages/21/59/0a22abdaa8c34c1daa886001c3f238e9b09dbaeaa75febf7f8f203520774/charset_normalizer-3.5.3-cp313-cp313-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
+    },
+    {
+      "filename": "courlan-1.5.0-py3-none-any.whl",
+      "bytes": 64860,
+      "sha256": "a5b121409f864e6ddf39a026ebafabf59c64511d11b336ae30ad4034bbd42b77",
+      "url": "https://files.pythonhosted.org/packages/8b/59/4f564893812e0b1f2775437f43bb6b9d492e36c659dd3a1f52a29a0b189e/courlan-1.5.0-py3-none-any.whl"
+    },
+    {
+      "filename": "dateparser-1.5.1-py3-none-any.whl",
+      "bytes": 376770,
+      "sha256": "1d312d2dbc3cddd61fe96d336af733b54bd01d7beb5657a432c7d1c2a144a5c8",
+      "url": "https://files.pythonhosted.org/packages/81/f0/1efe5925fb65ba58628656ae19bea27764f6e6817ecbc756c98746fce8e1/dateparser-1.5.1-py3-none-any.whl"
+    },
+    {
+      "filename": "google_adk-2.14.1-py3-none-any.whl",
+      "bytes": 5302763,
+      "sha256": "a92783e99babba5611163ce8fb4ced3ce6c5e630a34f15a3460bc577571a41a3",
+      "url": "https://mirrors.volces.com/pypi/packages/53/47/fd40131a2ea09a2084e97253759d1325f1becab8185a6676961c7e48033a/google_adk-2.14.1-py3-none-any.whl"
+    },
+    {
+      "filename": "google_auth-2.63.7-py3-none-any.whl",
+      "bytes": 283441,
+      "sha256": "f16b9bebc3ce358cbc1196d2ce052c8aad0742a0ab869ec07f85de586abb6058",
+      "url": "https://files.pythonhosted.org/packages/7a/f0/f735cbd6be62225e1ad0672eb96840dee2513dbe3ade2b69d69050abf0de/google_auth-2.63.7-py3-none-any.whl"
+    },
+    {
+      "filename": "google_genai-2.34.0-py3-none-any.whl",
+      "bytes": 1258155,
+      "sha256": "a4cb02aebc4c357f863d2938132f0e3f7967fc5e00b8a4078673f68aad340665",
+      "url": "https://mirrors.volces.com/pypi/packages/2e/42/c24db865d9231b1c672ea26242a4dcf340e200bb1a9823dce4aa9c4c07a4/google_genai-2.34.0-py3-none-any.whl"
+    },
+    {
+      "filename": "htmldate-1.11.0-py3-none-any.whl",
+      "bytes": 33365,
+      "sha256": "2a5a0d80cce38d3f986a64bb9ab64ba03e5953159b38fd78a841492131ead348",
+      "url": "https://files.pythonhosted.org/packages/42/f8/6139fc95b889f44e9a4b373778f10315ade81b395a6298adf3c08415de64/htmldate-1.11.0-py3-none-any.whl"
+    },
+    {
+      "filename": "joserfc-1.8.0-py3-none-any.whl",
+      "bytes": 73147,
+      "sha256": "176b836ac7ed9a46a88629e24076314b475f33a75d0bad7f26146e572eed7c79",
+      "url": "https://mirrors.volces.com/pypi/packages/5e/7e/7ffaae13415e8f51c8e8d5d1845f2de7a27ebf2717e97a38d7e7446d6030/joserfc-1.8.0-py3-none-any.whl"
+    },
+    {
+      "filename": "justext-5.1.1-py3-none-any.whl",
+      "bytes": 813326,
+      "sha256": "d8ddf24bbf8d780f75fa754ba7ab711607172aa7f62cc5500f0ee26b2fcb86fe",
+      "url": "https://files.pythonhosted.org/packages/1a/75/6148e571618cfd48244ce626ee49be2a171ace60fe94fcf63cc8ba730b79/justext-5.1.1-py3-none-any.whl"
+    },
+    {
+      "filename": "lxml-6.2.1-cp313-cp313-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl",
+      "bytes": 5261248,
+      "sha256": "81307344fdc473cb0755f9162dde016dee27eb33de29066b87c35a2c4b6cc169",
+      "url": "https://files.pythonhosted.org/packages/88/41/0d91bfe45f8a2c6895a2e9e62d9f90b33191d43d1a68b2bdae310e662d58/lxml-6.2.1-cp313-cp313-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl"
+    },
+    {
+      "filename": "opentelemetry_api-1.42.1-py3-none-any.whl",
+      "bytes": 61311,
+      "sha256": "51a69edacadbc03a8950ace1c4c21099cacc538820ac2c9e36277e78cebba714",
+      "url": "https://mirrors.volces.com/pypi/packages/a3/ca/9520cc1f3dfbbd03ac5903bbf55833e257bc64b1cf30fa8b0d6df374d821/opentelemetry_api-1.42.1-py3-none-any.whl"
+    },
+    {
+      "filename": "opentelemetry_exporter_otlp-1.42.1-py3-none-any.whl",
+      "bytes": 6733,
+      "sha256": "aedd54545bb0587cd45210abdc8be545af9c01413f3307786e276df1e3c83bee",
+      "url": "https://files.pythonhosted.org/packages/6c/4d/c26080295a36fd22e201fefd7cb9c22cd203189b1af8cd73b158382b7ad8/opentelemetry_exporter_otlp-1.42.1-py3-none-any.whl"
+    },
+    {
+      "filename": "opentelemetry_exporter_otlp_proto_common-1.42.1-py3-none-any.whl",
+      "bytes": 17327,
+      "sha256": "f48d395ab815b444da118868977e9798ea354c25737d5cf39578ae894011c140",
+      "url": "https://files.pythonhosted.org/packages/d6/43/2375e7612e1121a4518c17603b6e0b03ad94f565aafad53f464dc5be2bf6/opentelemetry_exporter_otlp_proto_common-1.42.1-py3-none-any.whl"
+    },
+    {
+      "filename": "opentelemetry_exporter_otlp_proto_grpc-1.42.1-py3-none-any.whl",
+      "bytes": 19617,
+      "sha256": "0ae1177e2038b18a929b3098215243631ef91136cba26b7e2b12790ceb7e87cc",
+      "url": "https://files.pythonhosted.org/packages/89/2b/28ba5b128f47fe8c3bab541000d6feb4b5a9bd26623ca013406f01c0fb60/opentelemetry_exporter_otlp_proto_grpc-1.42.1-py3-none-any.whl"
+    },
+    {
+      "filename": "opentelemetry_exporter_otlp_proto_http-1.42.1-py3-none-any.whl",
+      "bytes": 21793,
+      "sha256": "00a16da1b312a1d6c7233d600d557c91df71125af73020f3b9a7765bd699d59d",
+      "url": "https://files.pythonhosted.org/packages/d3/96/82cb223a1502f0787d4bbff12907f5f8d870a50731febcd5818d93ef9555/opentelemetry_exporter_otlp_proto_http-1.42.1-py3-none-any.whl"
+    },
+    {
+      "filename": "opentelemetry_instrumentation-0.63b1-py3-none-any.whl",
+      "bytes": 35577,
+      "sha256": "f1986716d52cc316ea5f60189098726a9071d8ecc0eee96c9ed110be08bade9c",
+      "url": "https://files.pythonhosted.org/packages/35/a1/9314e621c143e4d82a5bf7a43c2ff7a745d31023506336857607c8c543cc/opentelemetry_instrumentation-0.63b1-py3-none-any.whl"
+    },
+    {
+      "filename": "opentelemetry_instrumentation_logging-0.63b1-py3-none-any.whl",
+      "bytes": 15993,
+      "sha256": "6b3aac8d18bc897468814d5ce4ed00f9d43588c583b4ba2288267e191b96d944",
+      "url": "https://files.pythonhosted.org/packages/b6/71/1ba447311adf33023be14a1a309852c4cf74219f095d0055a54c1824d9ff/opentelemetry_instrumentation_logging-0.63b1-py3-none-any.whl"
+    },
+    {
+      "filename": "opentelemetry_proto-1.42.1-py3-none-any.whl",
+      "bytes": 71782,
+      "sha256": "dedb74cba2886c59c7789b227a7a670613025a07489040050aedff6e5c0fb43c",
+      "url": "https://mirrors.volces.com/pypi/packages/41/9d/171c02c84a76940b7e601805b3bb536985aded9168fbcc9ba52f0a730fa2/opentelemetry_proto-1.42.1-py3-none-any.whl"
+    },
+    {
+      "filename": "opentelemetry_sdk-1.42.1-py3-none-any.whl",
+      "bytes": 170907,
+      "sha256": "083cd4bbfaa5aa7b5a9e552430d9951219967cfb27aa61feb13a77aba1fc839d",
+      "url": "https://mirrors.volces.com/pypi/packages/8f/6b/4287766cfbde577ae2272e8884abac325aeaac0d64f41c61d5b8cc595105/opentelemetry_sdk-1.42.1-py3-none-any.whl"
+    },
+    {
+      "filename": "opentelemetry_semantic_conventions-0.63b1-py3-none-any.whl",
+      "bytes": 203713,
+      "sha256": "dfe5ef4dee82586b746f522b818ceb298d00b3d59f660042bd79404bff8d0682",
+      "url": "https://mirrors.volces.com/pypi/packages/cb/7a/7fe66f5f3682b1dd47d88cc4e11f1c6c0966b737de2d16671146e23c39a5/opentelemetry_semantic_conventions-0.63b1-py3-none-any.whl"
+    },
+    {
+      "filename": "python_docx-1.2.0-py3-none-any.whl",
+      "bytes": 252987,
+      "sha256": "3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7",
+      "url": "https://mirrors.volces.com/pypi/packages/d0/00/1e03a4989fa5795da308cd774f05b704ace555a70f9bf9d3be057b680bcf/python_docx-1.2.0-py3-none-any.whl"
+    },
+    {
+      "filename": "qrcode-8.3.1-py3-none-any.whl",
+      "bytes": 68622,
+      "sha256": "2676ce398e63997f1b56398940dd7371188de4953c6443f42f4d039f17a0f905",
+      "url": "https://files.pythonhosted.org/packages/cb/3b/1d8a6af6db744ba52478a23957c081691a16276bd81543abf99635b64ad1/qrcode-8.3.1-py3-none-any.whl"
+    },
+    {
+      "filename": "trafilatura-2.0.0-py3-none-any.whl",
+      "bytes": 132557,
+      "sha256": "77eb5d1e993747f6f20938e1de2d840020719735690c840b9a1024803a4cd51d",
+      "url": "https://mirrors.volces.com/pypi/packages/8a/b6/097367f180b6383a3581ca1b86fcae284e52075fa941d1232df35293363c/trafilatura-2.0.0-py3-none-any.whl"
+    },
+    {
+      "filename": "urllib3-2.8.1-py3-none-any.whl",
+      "bytes": 137362,
+      "sha256": "12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435",
+      "url": "https://files.pythonhosted.org/packages/2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl"
+    },
+    {
+      "filename": "veadk_python-1.1.29-py3-none-any.whl",
+      "bytes": 20242724,
+      "sha256": "35451b56a1bcd080534bbba232ea841537cde76f1cfa1d09691b2385adfe934b",
+      "url": "https://mirrors.volces.com/pypi/packages/fc/11/4fcd37afc833d2995d9a14ee74658fe4fb199854d099723211cca07c529b/veadk_python-1.1.29-py3-none-any.whl"
+    },
+    {
+      "filename": "vikingdb_python_sdk-0.1.36-py3-none-any.whl",
+      "bytes": 52781,
+      "sha256": "2bbed6416d79abb09e40fe9004c2eef82174adc968637f8e961137590382bf89",
+      "url": "https://files.pythonhosted.org/packages/83/9f/702a807819d8f9ddd802dae4850ccc35568348f3bbeaa338b5ddf8bf899a/vikingdb_python_sdk-0.1.36-py3-none-any.whl"
+    }
+  ]
+}

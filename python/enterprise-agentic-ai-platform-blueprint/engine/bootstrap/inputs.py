@@ -66,7 +66,7 @@ PARSER_FILES = {
     ),
     "s04": (
         "samples/launch-new-knowledge-qa/deploy.py",
-        "samples/launch-new-knowledge-qa/delivery.py",
+        "samples/launch-new-knowledge-qa/delivery/delivery.py",
     ),
     "s05": ("samples/launch-new-code-sandbox/delivery.py",),
     "s06": (
@@ -94,7 +94,7 @@ F01 = "samples/fundamentals/userpool-runtime/deploy.py"
 F01_TF = "samples/fundamentals/userpool-runtime/terraform"
 F01_LOGIN = "samples/fundamentals/userpool-runtime/stage2_login.py"
 S02_REPLAY = "samples/launch-existing-basic/delivery/s02_replay.py"
-S04_FOUNDATION = "samples/launch-new-knowledge-qa/customer_foundation.py"
+S04_FOUNDATION = "samples/launch-new-knowledge-qa/delivery/customer_foundation.py"
 S05_DELIVERY = "samples/launch-new-code-sandbox/delivery.py"
 S06_BOT = "samples/launch-new-feishu-sales/customer_bot.py"
 S06_SECRET = "samples/launch-new-feishu-sales/independent_delivery.py"
@@ -795,9 +795,26 @@ def _items():
                 "samples/launch-new-basic/delivery/customer.py",
                 "samples/launch-existing-basic/deploy.py",
                 "samples/launch-new-tool-mcp/cleanup.py",
-                "samples/launch-new-knowledge-qa/cleanup.py",
+                "samples/launch-new-knowledge-qa/delivery/cleanup.py",
                 S05_DELIVERY,
             ),
+        )
+    )
+    add(
+        InputSpec(
+            id="s04.destroy-preview-approval",
+            title="S04 销毁预览摘要",
+            cases=("s04",),
+            category="authorization",
+            requirement="conditional",
+            modes=("destroy",),
+            condition="使用 --yes 执行清理；有效删除范围授权无需填写",
+            provide=(cli("--plan-approval"),),
+            value_format="上次预览返回的 64 位 SHA-256 审批摘要",
+            source="同运行目录执行 --mode destroy 的 approval_binding",
+            on_omit="blocked",
+            omit_note="--yes 不带摘要：S04_DESTROY_APPROVAL_REQUIRED",
+            refs=("samples/launch-new-knowledge-qa/delivery/cleanup.py",),
         )
     )
     add(
@@ -1113,7 +1130,7 @@ def _items():
             on_omit="blocked",
             omit_note="argparse 必填；权限过宽：S04_PRIVATE_CONFIG_PERMISSIONS",
             refs=(
-                "samples/launch-new-knowledge-qa/delivery.py: read_private()",
+                "samples/launch-new-knowledge-qa/delivery/delivery.py: read_private()",
                 S04_FOUNDATION + ": validate()",
             ),
         )
@@ -1192,7 +1209,7 @@ def _items():
             on_omit="blocked",
             omit_note="S04_CUSTOMER_LOGIN_PASSWORDS_REQUIRED",
             refs=(
-                "samples/launch-new-knowledge-qa/customer_delivery.py: login_passwords()",
+                "samples/launch-new-knowledge-qa/delivery/customer_delivery.py: login_passwords()",
             ),
         )
     )
@@ -1287,7 +1304,7 @@ def _items():
             category="acceptance",
             requirement="optional",
             provide=(cli("--login"),),
-            value_format="v2 使用 browser-auto；历史 v1 引用路径另支持 browser 或 token",
+            value_format="公开 v2 仅支持 browser-auto",
             source="—",
             on_omit="default",
             default="browser-auto",
@@ -1303,8 +1320,8 @@ def _items():
             requirement="optional",
             condition="仅本地运行 agent.py --ark；托管 FAQ Demo 不需要",
             provide=(
-                env("ARK_API_KEY", "samples/launch-new-knowledge-qa/agent.py"),
-                env("ARK_MODEL", "samples/launch-new-knowledge-qa/agent.py"),
+                env("ARK_API_KEY", "samples/launch-new-knowledge-qa/runtime/agent.py"),
+                env("ARK_MODEL", "samples/launch-new-knowledge-qa/runtime/agent.py"),
             ),
             value_format="字符串",
             source="模型管理员",
@@ -1313,7 +1330,7 @@ def _items():
             default="不使用",
             refs=(
                 "samples/launch-new-knowledge-qa/docs/user-guide.md#部署入参",
-                "samples/launch-new-knowledge-qa/agent.py",
+                "samples/launch-new-knowledge-qa/runtime/agent.py",
             ),
         )
     )

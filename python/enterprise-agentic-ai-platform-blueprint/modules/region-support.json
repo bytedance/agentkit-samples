@@ -124,7 +124,7 @@
         "allowed_regions": ["cn-beijing"],
         "basis": "entry-enforced",
         "platform_reason": "UNKNOWN",
-        "sources": ["samples/launch-new-knowledge-qa/customer_foundation.py", "engine/bootstrap/inputs.py", "docs/customer-deployment.md", "README.md"],
+        "sources": ["samples/launch-new-knowledge-qa/delivery/customer_foundation.py", "engine/bootstrap/inputs.py", "docs/customer-deployment.md", "README.md"],
         "note": "配置校验要求 region 为 cn-beijing，否则返回 S04_CUSTOMER_CONFIG_SCOPE。仓库内没有说明这是云平台限制还是实现选择。"
       },
       "validated": [
